@@ -102,6 +102,30 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
     expect(store.records.has("ari")).toBe(true)
   })
 
+  it("refuses when the orphan holds a non-none initiativePolicy, or when target holds one and orphan carries extra ids", async () => {
+    const orphanWithPolicy = new MemoryStore([
+      owner({ trustLevel: "stranger", initiativePolicy: "reactive_only" }),
+      person({ id: "target", name: "Target", trustLevel: "stranger" }),
+    ])
+    expect((await linkExternalId(orphanWithPolicy, "target", { provider: "telegram-user", externalId: "42" })).status).toBe(
+      "conflict_requires_operator",
+    )
+
+    const targetWithPolicy = new MemoryStore([
+      person({ id: "target", name: "Target", trustLevel: "stranger", initiativePolicy: "proactive" }),
+      person({
+        id: "orphan",
+        name: "Orphan",
+        trustLevel: "stranger",
+        externalIds: [ariTelegram, { provider: "github", externalId: "extra-user", linkedAt: NOW }],
+      }),
+    ])
+    expect((await linkExternalId(targetWithPolicy, "target", { provider: "telegram-user", externalId: "42" })).status).toBe(
+      "conflict_requires_operator",
+    )
+    expect(targetWithPolicy.records.has("orphan")).toBe(true)
+  })
+
   it("merges a plain orphan but keeps the target's own trust, never the orphan's", async () => {
     const store = new MemoryStore([owner({ trustLevel: "stranger" }), person({ id: "t", name: "Target", trustLevel: "stranger" })])
     const result = await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })

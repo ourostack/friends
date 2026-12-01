@@ -9,7 +9,18 @@ import type { GrantStore } from "../grant-store"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink, ControlPlaneAuditRecord } from "../audit"
 import { resolveAgentIdentity } from "../identity"
-import type { IdentityProvider, TrustLevel, NoteProvenance, AgentMeta, ShareScope, AgentAttribution } from "../types"
+import type {
+  IdentityProvider,
+  TrustLevel,
+  AdmissionState,
+  InitiativePolicy,
+  RelationshipPolicyPrimitive,
+  RelationshipPolicyProvenance,
+  NoteProvenance,
+  AgentMeta,
+  ShareScope,
+  AgentAttribution,
+} from "../types"
 import { isIdentityProvider, isShareScope } from "../types"
 import { FriendResolver } from "../resolver"
 import { describeTrustContext } from "../trust-explanation"
@@ -20,7 +31,9 @@ import type { GroupContextParticipant } from "../group-context"
 import { accumulateFriendTokens } from "../tokens"
 import type { UsageData } from "../tokens"
 import { applyFriendNote } from "../notes"
+import { setRelationshipPreference, removeRelationshipPreference } from "../relationship-policy"
 import { setFriendTrust } from "../trust-mutation"
+import { setFriendAccess } from "../access-mutation"
 import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
@@ -135,10 +148,18 @@ function isSharedPayload(envelope: { notes?: unknown; outcomes?: unknown }): boo
   return notesOk && (envelope.outcomes === undefined || Array.isArray(envelope.outcomes))
 }
 
-const IDENTITY_PROVIDER_LIST = "aad, local, teams-conversation, imessage-handle, email-address, a2a-agent or telegram-user"
+const IDENTITY_PROVIDER_LIST = "aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user or github"
 
 const MISSION_STATUSES: ReadonlySet<string> = new Set(["active", "succeeded", "partial", "failed", "abandoned"])
 const INVALID_LIST = Symbol("invalid list")
+
+function parseOptionalBool(v: unknown): boolean | undefined | "invalid" {
+  if (v === undefined) return undefined
+  if (typeof v === "boolean") return v
+  if (v === "true") return true
+  if (v === "false") return false
+  return "invalid"
+}
 
 /** A list argument, given as a list or as its JSON text: undefined when absent, INVALID_LIST when it isn't a list of
  * items that pass `ok`. */
@@ -156,6 +177,13 @@ function listArg(v: unknown, ok: (item: unknown) => boolean): unknown[] | undefi
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
+const isGroupParticipant = (v: unknown): v is GroupContextParticipant =>
+  isRecord(v) &&
+  isIdentityProvider(v.provider) &&
+  typeof v.externalId === "string" &&
+  v.externalId.trim() !== "" &&
+  (v.displayName === undefined || typeof v.displayName === "string") &&
+  (v.kind === undefined || v.kind === "human" || v.kind === "agent")
 const isParticipant = (v: unknown): boolean =>
   isRecord(v) && (v.agentId === undefined || typeof v.agentId === "string") && (v.agentName === undefined || typeof v.agentName === "string") &&
   (!!v.agentId || !!v.agentName)
@@ -316,6 +344,44 @@ export async function dispatchTool(
       return { result, isError: result.ok === false }
     }
 
+    case "set_preference": {
+      const friendId = coerceString(args.friendId).trim()
+      const key = coerceString(args.key).trim()
+      if (!friendId || !key) {
+        return {
+          result: { ok: false, status: "invalid", message: "set_preference needs friendId and key" },
+          isError: true,
+        }
+      }
+      const remove = parseOptionalBool(args.remove)
+      const override = parseOptionalBool(args.override)
+      if (remove === "invalid" || override === "invalid") {
+        return {
+          result: { ok: false, status: "invalid", message: "remove and override must be booleans" },
+          isError: true,
+        }
+      }
+      if (remove) {
+        if (args.value !== undefined || args.expiresAt !== undefined) {
+          return {
+            result: { ok: false, status: "invalid", message: "remove cannot be combined with value or expiresAt" },
+            isError: true,
+          }
+        }
+        const result = await removeRelationshipPreference(store, friendId, { key })
+        return { result, isError: result.ok === false }
+      }
+      const result = await setRelationshipPreference(store, friendId, {
+        key,
+        value: args.value as RelationshipPolicyPrimitive,
+        provenance: args.provenance as RelationshipPolicyProvenance,
+        source: coerceString(args.source),
+        expiresAt: args.expiresAt === undefined ? undefined : coerceString(args.expiresAt),
+        override: override === true,
+      })
+      return { result, isError: result.ok === false }
+    }
+
     case "record_interaction": {
       const usage = parseMaybeJson<UsageData>(args.usage)
       const outcome = parseMaybeJson<{ missionId: string; result: "success" | "partial" | "failed"; note?: string; provenance?: NoteProvenance }>(args.outcome)
@@ -367,11 +433,22 @@ export async function dispatchTool(
     }
 
     case "upsert_group": {
-      const participants = parseMaybeJson<GroupContextParticipant[]>(args.participants) ?? []
+      const groupExternalId = coerceString(args.groupExternalId).trim()
+      const participants = listArg(args.participants, isGroupParticipant)
+      if (groupExternalId === "" || participants === INVALID_LIST) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message: `upsert_group needs a non-empty groupExternalId and participants [{ provider, externalId, displayName?, kind? }] with provider one of ${IDENTITY_PROVIDER_LIST}`,
+          },
+          isError: true,
+        }
+      }
       const results = await upsertGroupContextParticipants({
         store,
-        participants,
-        groupExternalId: coerceString(args.groupExternalId),
+        participants: (participants as GroupContextParticipant[] | undefined) ?? [],
+        groupExternalId,
       })
       return { result: results, isError: false }
     }
@@ -387,6 +464,46 @@ export async function dispatchTool(
         actor: auditActor,
         originSense: auditOriginSense,
       })
+      return { result, isError: result.ok === false }
+    }
+
+    case "set_access": {
+      const friendId = coerceString(args.friendId).trim()
+      if (!friendId) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message: "set_access needs friendId and at least one of admissionState, initiativePolicy, or capabilityProfileId",
+          },
+          isError: true,
+        }
+      }
+      const senseType = controlContext?.senseType ?? "local"
+      if (senseType !== "local") {
+        return {
+          result: {
+            ok: false,
+            status: "downgraded",
+            message: "set_access commits inline only from a local owner session; ask the owner to apply this access change locally",
+          },
+          isError: true,
+        }
+      }
+      const result = await setFriendAccess(
+        store,
+        friendId,
+        {
+          admissionState: args.admissionState as AdmissionState | undefined,
+          initiativePolicy: args.initiativePolicy as InitiativePolicy | undefined,
+          capabilityProfileId: args.capabilityProfileId as string | null | undefined,
+        },
+        {
+          ...(audit ? { sink: audit } : {}),
+          actor: auditActor,
+          originSense: auditOriginSense,
+        },
+      )
       return { result, isError: result.ok === false }
     }
 

@@ -38,9 +38,11 @@ public enum OuroActions {
         "get_friend": .read,
         "list_friends": .read,
         "save_note": .write,
+        "set_preference": .write,
         "record_interaction": .write,
         "upsert_group": .write,
         "set_trust": .write,
+        "set_access": .consequential,
         "link_identity": .write,
         "unlink_identity": .write,
         "onboard_agent": .write,
@@ -116,7 +118,7 @@ public struct ResolvePartyIntent: AppIntent {
     public static let title: LocalizedStringResource = "Resolve party"
     public static let description = IntentDescription("Find or create the friend record for an external identity.")
 
-    @Parameter(title: "Provider", description: "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent")
+    @Parameter(title: "Provider", description: "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github")
     public var provider: String
     @Parameter(title: "External id", description: "the external identity within the provider")
     public var externalId: String
@@ -737,6 +739,131 @@ extension SaveNoteButton where Label == Text {
     }
 }
 
+// MARK: set_preference (write)
+
+public enum SetPreferenceProvenanceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case stated = "stated"
+    case observed = "observed"
+    case `default` = "default"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Provenance"
+    public static let caseDisplayRepresentations: [SetPreferenceProvenanceValue: DisplayRepresentation] = [
+        .stated: "stated",
+        .observed: "observed",
+        .`default`: "default",
+    ]
+}
+
+public struct SetPreferenceInput: Codable, Sendable, Hashable {
+    public var friendId: String
+    public var key: String
+    public var provenance: SetPreferenceProvenanceValue?
+    public var source: String?
+    public var expiresAt: String?
+    public var override: Bool?
+    public var remove: Bool?
+    public init(friendId: String, key: String, provenance: SetPreferenceProvenanceValue? = nil, source: String? = nil, expiresAt: String? = nil, override: Bool? = nil, remove: Bool? = nil) {
+        self.friendId = friendId
+        self.key = key
+        self.provenance = provenance
+        self.source = source
+        self.expiresAt = expiresAt
+        self.override = override
+        self.remove = remove
+    }
+}
+
+public struct SetPreferenceOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Set preference: Set or remove a typed relationship policy preference on a friend.
+@MainActor
+public enum SetPreferenceAction {
+    public static let id = "set_preference"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (SetPreferenceInput) async throws -> SetPreferenceOutput)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (SetPreferenceInput, Result<SetPreferenceOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: SetPreferenceInput) async throws -> SetPreferenceOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct SetPreferenceIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Set preference"
+    public static let description = IntentDescription("Set or remove a typed relationship policy preference on a friend.")
+
+    @Parameter(title: "Friend", description: "friend uuid or name")
+    public var friendId: String
+    @Parameter(title: "Key", description: "preference key (rejects __proto__, constructor, prototype)")
+    public var key: String
+    @Parameter(title: "Provenance", description: "how the preference was established (stated > observed > default); required when setting")
+    public var provenance: SetPreferenceProvenanceValue?
+    @Parameter(title: "Source", description: "where this preference came from, e.g. owner:stdio or session-1; required when setting")
+    public var source: String?
+    @Parameter(title: "Expires at", description: "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true")
+    public var expiresAt: String?
+    @Parameter(title: "Override", description: "set true to replace an active higher-provenance preference")
+    public var override: Bool?
+    @Parameter(title: "Remove", description: "set true to delete the preference key instead of setting it")
+    public var remove: Bool?
+
+    public init() {}
+
+    public init(_ input: SetPreferenceInput) {
+        self.init()
+        self.friendId = input.friendId
+        self.key = input.key
+        self.provenance = input.provenance
+        self.source = input.source
+        self.expiresAt = input.expiresAt
+        self.override = input.override
+        self.remove = input.remove
+    }
+
+    public var input: SetPreferenceInput {
+        SetPreferenceInput(friendId: friendId, key: key, provenance: provenance, source: source, expiresAt: expiresAt, override: override, remove: remove)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<SetPreferenceOutput, any Error>
+        do { result = .success(try await SetPreferenceAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = SetPreferenceAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for set_preference: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct SetPreferenceButton<Label: View>: View {
+    public let input: SetPreferenceInput
+    let label: Label
+
+    public init(_ input: SetPreferenceInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: SetPreferenceIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Set or remove a typed relationship policy preference on a friend."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension SetPreferenceButton where Label == Text {
+    public init(_ input: SetPreferenceInput) {
+        self.init(input) { Text(verbatim: "Set preference") }
+    }
+}
+
 // MARK: record_interaction (write)
 
 public struct RecordInteractionInput: Codable, Sendable, Hashable {
@@ -1010,6 +1137,137 @@ extension SetTrustButton where Label == Text {
     }
 }
 
+// MARK: set_access (consequential)
+
+public enum SetAccessAdmissionStateValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case unverified = "unverified"
+    case active = "active"
+    case revoked = "revoked"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Admission state"
+    public static let caseDisplayRepresentations: [SetAccessAdmissionStateValue: DisplayRepresentation] = [
+        .unverified: "unverified",
+        .active: "active",
+        .revoked: "revoked",
+    ]
+}
+
+public enum SetAccessInitiativePolicyValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case none = "none"
+    case reactiveOnly = "reactive_only"
+    case requestFollowUpOnly = "request_follow_up_only"
+    case proactive = "proactive"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Initiative policy"
+    public static let caseDisplayRepresentations: [SetAccessInitiativePolicyValue: DisplayRepresentation] = [
+        .none: "none",
+        .reactiveOnly: "reactive_only",
+        .requestFollowUpOnly: "request_follow_up_only",
+        .proactive: "proactive",
+    ]
+}
+
+public struct SetAccessInput: Codable, Sendable, Hashable {
+    public var friendId: String
+    public var admissionState: SetAccessAdmissionStateValue?
+    public var initiativePolicy: SetAccessInitiativePolicyValue?
+    public var capabilityProfileId: String?
+    public init(friendId: String, admissionState: SetAccessAdmissionStateValue? = nil, initiativePolicy: SetAccessInitiativePolicyValue? = nil, capabilityProfileId: String? = nil) {
+        self.friendId = friendId
+        self.admissionState = admissionState
+        self.initiativePolicy = initiativePolicy
+        self.capabilityProfileId = capabilityProfileId
+    }
+}
+
+public struct SetAccessOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Set access: Update a friend's admission state, initiative policy, or capability profile.
+@MainActor
+public enum SetAccessAction {
+    public static let id = "set_access"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (SetAccessInput) async throws -> SetAccessOutput)?
+    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
+    public static let confirmation: LocalizedStringResource = "Update this friend's admission, initiative policy, or capability profile?"
+    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
+    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
+    public static var confirm: (@MainActor @Sendable (SetAccessInput) async throws -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (SetAccessInput, Result<SetAccessOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: SetAccessInput) async throws -> SetAccessOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct SetAccessIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Set access"
+    public static let description = IntentDescription("Update a friend's admission state, initiative policy, or capability profile.")
+
+    @Parameter(title: "Friend", description: "friend uuid or name")
+    public var friendId: String
+    @Parameter(title: "Admission state", description: "admission lifecycle state")
+    public var admissionState: SetAccessAdmissionStateValue?
+    @Parameter(title: "Initiative policy", description: "outreach initiative policy")
+    public var initiativePolicy: SetAccessInitiativePolicyValue?
+    @Parameter(title: "Capability profile", description: "capability profile identifier, or null to clear it")
+    public var capabilityProfileId: String?
+
+    public init() {}
+
+    public init(_ input: SetAccessInput) {
+        self.init()
+        self.friendId = input.friendId
+        self.admissionState = input.admissionState
+        self.initiativePolicy = input.initiativePolicy
+        self.capabilityProfileId = input.capabilityProfileId
+    }
+
+    public var input: SetAccessInput {
+        SetAccessInput(friendId: friendId, admissionState: admissionState, initiativePolicy: initiativePolicy, capabilityProfileId: capabilityProfileId)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Consequential: the person says yes before it acts.
+        if let confirm = SetAccessAction.confirm { try await confirm(self.input) } else { try await requestConfirmation(result: .result(dialog: IntentDialog(SetAccessAction.confirmation))) }
+        let input = self.input
+        let result: Result<SetAccessOutput, any Error>
+        do { result = .success(try await SetAccessAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = SetAccessAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for set_access: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct SetAccessButton<Label: View>: View {
+    public let input: SetAccessInput
+    let label: Label
+
+    public init(_ input: SetAccessInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: SetAccessIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Update a friend's admission state, initiative policy, or capability profile."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension SetAccessButton where Label == Text {
+    public init(_ input: SetAccessInput) {
+        self.init(input) { Text(verbatim: "Set access") }
+    }
+}
+
 // MARK: link_identity (write)
 
 public enum LinkIdentityProviderValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
@@ -1020,6 +1278,7 @@ public enum LinkIdentityProviderValue: String, Codable, Sendable, Hashable, Case
     case emailAddress = "email-address"
     case a2aAgent = "a2a-agent"
     case telegramUser = "telegram-user"
+    case github = "github"
     public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Provider"
     public static let caseDisplayRepresentations: [LinkIdentityProviderValue: DisplayRepresentation] = [
         .aad: "aad",
@@ -1029,6 +1288,7 @@ public enum LinkIdentityProviderValue: String, Codable, Sendable, Hashable, Case
         .emailAddress: "email-address",
         .a2aAgent: "a2a-agent",
         .telegramUser: "telegram-user",
+        .github: "github",
     ]
 }
 
@@ -1168,7 +1428,7 @@ public struct UnlinkIdentityIntent: AppIntent {
 
     @Parameter(title: "Friend", description: "friend uuid or name")
     public var friendId: String
-    @Parameter(title: "Provider", description: "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent")
+    @Parameter(title: "Provider", description: "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github")
     public var provider: String
     @Parameter(title: "External id", description: "the external identity within the provider")
     public var externalId: String

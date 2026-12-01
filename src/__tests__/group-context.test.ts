@@ -281,4 +281,161 @@ describe("group context never promotes a record whose DID reset is pending (revi
     expect(result.trustLevel).toBe("stranger")
     expect(updated?.externalIds.map((e) => e.externalId)).toContain("group:any;+;g1")
   })
+
+  it("writes stranger instead of undefined when a reset record with missing trustLevel is updated in FileFriendStore", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "friends-group-reset-"))
+    try {
+      const store = new FileFriendStore(join(dir, "friends"))
+      const memory = new MemoryStore([
+        stranger({
+          id: "u-reset",
+          trustLevel: undefined,
+          trustReset: { at: NOW, reason: "did_changed", previousDid: "did:key:OLD", previousTrust: "family" },
+          externalIds: [
+            { provider: "imessage-handle", externalId: "u@example.com", linkedAt: NOW },
+            { provider: "imessage-handle", externalId: "group:any;+;g1", linkedAt: NOW },
+          ],
+        }),
+      ])
+      const [memResult] = await upsertGroupContextParticipants({
+        store: memory,
+        participants: [participant("u@example.com", "ResetUser")],
+        groupExternalId: "group:any;+;g1",
+        now: () => NOW,
+      })
+      expect(memResult.trustLevel).toBe("stranger")
+      expect(memResult.updated).toBe(true)
+      expect(memory.records.get("u-reset")?.trustLevel).toBe("stranger")
+
+      await store.put("disk-agent", {
+        ...stranger({
+          id: "disk-agent",
+          name: "PeerBot",
+          role: "agent-peer",
+          trustLevel: "stranger",
+          kind: "agent",
+          externalIds: [{ provider: "a2a-agent", externalId: "peer-disk", linkedAt: NOW }],
+          agentMeta: { bundleName: "PeerBot", familiarity: 0, sharedMissions: [], outcomes: [], a2a: { agentId: "peer-disk" } },
+        }),
+      })
+      const [diskResult] = await upsertGroupContextParticipants({
+        store,
+        participants: [{ provider: "a2a-agent", externalId: "peer-disk", displayName: "PeerBot" }],
+        groupExternalId: "room-42",
+        now: () => NOW,
+      })
+      expect(diskResult.trustLevel).toBe("stranger")
+      expect((await store.get("disk-agent"))?.trustLevel).toBe("stranger")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("mixed human and agent rooms", () => {
+  it("creates new a2a-agent and kind:'agent' participants as agent-peer at stranger without promoting them", async () => {
+    const store = new MemoryStore()
+    const results = await upsertGroupContextParticipants({
+      store,
+      participants: [
+        { provider: "github", externalId: "octocat", displayName: "Octocat" },
+        { provider: "a2a-agent", externalId: "peer-a", displayName: "Peer A" },
+        { provider: "github", externalId: "bot-b", displayName: "Bot B", kind: "agent" },
+      ],
+      groupExternalId: "room:mixed-1",
+      now: () => NOW,
+    })
+
+    expect(results.map((r) => ({ name: r.name, trust: r.trustLevel, created: r.created }))).toEqual([
+      { name: "Octocat", trust: "acquaintance", created: true },
+      { name: "Peer A", trust: "stranger", created: true },
+      { name: "Bot B", trust: "stranger", created: true },
+    ])
+
+    const peerA = await store.findByExternalId("a2a-agent", "peer-a")
+    expect(peerA?.kind).toBe("agent")
+    expect(peerA?.role).toBe("agent-peer")
+    expect(peerA?.agentMeta).toEqual({
+      bundleName: "Peer A",
+      familiarity: 0,
+      sharedMissions: [],
+      outcomes: [],
+      a2a: { agentId: "peer-a" },
+    })
+
+    const botB = await store.findByExternalId("github", "bot-b")
+    expect(botB?.kind).toBe("agent")
+    expect(botB?.role).toBe("agent-peer")
+    expect(botB?.agentMeta).toEqual({
+      bundleName: "Bot B",
+      familiarity: 0,
+      sharedMissions: [],
+      outcomes: [],
+    })
+  })
+
+  it("keeps existing agent peers unpromoted, preserves higher trust, repairs missing agent shape, and is idempotent", async () => {
+    const existingStrangerAgent = stranger({
+      id: "ag-1",
+      name: "Agent One",
+      role: "agent-peer",
+      trustLevel: "stranger",
+      kind: "agent",
+      externalIds: [{ provider: "a2a-agent", externalId: "agent-1", linkedAt: NOW }],
+      agentMeta: { bundleName: "Agent One", familiarity: 2, sharedMissions: [], outcomes: [], a2a: { agentId: "agent-1" } },
+    })
+    const existingFriendAgent = stranger({
+      id: "ag-2",
+      name: "Agent Two",
+      role: "friend",
+      trustLevel: "friend",
+      kind: "agent",
+      externalIds: [
+        { provider: "a2a-agent", externalId: "agent-2", linkedAt: NOW },
+        { provider: "a2a-agent", externalId: "room:mixed-2", linkedAt: NOW },
+      ],
+      agentMeta: { bundleName: "Agent Two", familiarity: 5, sharedMissions: [], outcomes: [], a2a: { agentId: "agent-2" } },
+    })
+    const misclassifiedAgent = stranger({
+      id: "ag-3",
+      name: "Agent Three",
+      role: "stranger",
+      trustLevel: "stranger",
+      externalIds: [{ provider: "a2a-agent", externalId: "agent-3", linkedAt: NOW }],
+    })
+    const missingMetaAgent = stranger({
+      id: "ag-4",
+      name: "Agent Four",
+      role: "stranger",
+      trustLevel: "stranger",
+      kind: "agent",
+      externalIds: [{ provider: "github", externalId: "bot-4", linkedAt: NOW }],
+    })
+
+    const store = new MemoryStore([existingStrangerAgent, existingFriendAgent, misclassifiedAgent, missingMetaAgent])
+    const results = await upsertGroupContextParticipants({
+      store,
+      participants: [
+        { provider: "a2a-agent", externalId: "agent-1", displayName: "Agent One" },
+        { provider: "a2a-agent", externalId: "agent-2", displayName: "Agent Two" },
+        { provider: "a2a-agent", externalId: "agent-3", displayName: "Agent Three" },
+        { provider: "github", externalId: "bot-4", displayName: "Agent Four" },
+      ],
+      groupExternalId: "room:mixed-2",
+      now: () => NOW,
+    })
+
+    expect(results).toEqual([
+      { friendId: "ag-1", name: "Agent One", trustLevel: "stranger", created: false, updated: true, addedGroupExternalId: true },
+      { friendId: "ag-2", name: "Agent Two", trustLevel: "friend", created: false, updated: false, addedGroupExternalId: false },
+      { friendId: "ag-3", name: "Agent Three", trustLevel: "stranger", created: false, updated: true, addedGroupExternalId: true },
+      { friendId: "ag-4", name: "Agent Four", trustLevel: "stranger", created: false, updated: true, addedGroupExternalId: true },
+    ])
+    expect(store.records.get("ag-1")?.agentMeta?.familiarity).toBe(2)
+    expect(store.records.get("ag-3")?.kind).toBe("agent")
+    expect(store.records.get("ag-3")?.role).toBe("agent-peer")
+    expect(store.records.get("ag-3")?.agentMeta?.a2a?.agentId).toBe("agent-3")
+    expect(store.records.get("ag-4")?.role).toBe("agent-peer")
+    expect(store.records.get("ag-4")?.agentMeta?.bundleName).toBe("Agent Four")
+  })
 })

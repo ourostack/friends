@@ -2,14 +2,15 @@ import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
-import type { FriendRecord, IdentityProvider, TrustLevel } from "./types"
+import type { AgentMeta, FriendRecord, IdentityProvider, TrustLevel } from "./types"
 
 const CURRENT_SCHEMA_VERSION = 1
 
 export interface GroupContextParticipant {
-  provider: "imessage-handle" | "aad" | "teams-conversation"
+  provider: IdentityProvider
   externalId: string
   displayName?: string
+  kind?: "human" | "agent"
 }
 
 export interface GroupContextUpsertResult {
@@ -57,8 +58,23 @@ function createGroupExternalId(provider: IdentityProvider, groupExternalId: stri
   }
 }
 
-function shouldPromoteToAcquaintance(friend: FriendRecord): boolean {
-  // A record whose DID reset is pending stays at stranger until the owner raises it.
+function isAgentParticipant(participant: GroupContextParticipant, existing?: FriendRecord): boolean {
+  return participant.provider === "a2a-agent" || participant.kind === "agent" || existing?.kind === "agent"
+}
+
+function buildDefaultAgentMeta(bundleName: string, participant: GroupContextParticipant): AgentMeta {
+  return {
+    bundleName,
+    familiarity: 0,
+    sharedMissions: [],
+    outcomes: [],
+    ...(participant.provider === "a2a-agent" ? { a2a: { agentId: participant.externalId } } : {}),
+  }
+}
+
+function shouldPromoteToAcquaintance(friend: FriendRecord, participant: GroupContextParticipant): boolean {
+  // Cold agents and records whose DID reset is pending stay at stranger until the owner raises trust.
+  if (isAgentParticipant(participant, friend)) return false
   return (friend.trustLevel ?? "stranger") === "stranger" && friend.trustReset === undefined
 }
 
@@ -92,6 +108,38 @@ function createAcquaintanceRecord(
   }
 }
 
+function createAgentRecord(
+  participant: GroupContextParticipant,
+  groupExternalId: string,
+  linkedAt: string,
+): FriendRecord {
+  const name = normalizeDisplayName(participant.externalId, participant.displayName)
+  return {
+    id: randomUUID(),
+    name,
+    role: "agent-peer",
+    trustLevel: "stranger",
+    connections: [],
+    externalIds: [
+      {
+        provider: participant.provider,
+        externalId: participant.externalId,
+        linkedAt,
+      },
+      createGroupExternalId(participant.provider, groupExternalId, linkedAt),
+    ],
+    tenantMemberships: [],
+    toolPreferences: {},
+    notes: buildNameNotes(name, linkedAt),
+    totalTokens: 0,
+    createdAt: linkedAt,
+    updatedAt: linkedAt,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    kind: "agent",
+    agentMeta: buildDefaultAgentMeta(name, participant),
+  }
+}
+
 export async function upsertGroupContextParticipants(input: {
   store: FriendStore
   participants: GroupContextParticipant[]
@@ -122,12 +170,14 @@ export async function upsertGroupContextParticipants(input: {
     const existing = await input.store.findByExternalId(participant.provider, participant.externalId)
 
     if (!existing) {
-      const created = createAcquaintanceRecord(participant, groupExternalId, linkedAt)
+      const created = isAgentParticipant(participant)
+        ? createAgentRecord(participant, groupExternalId, linkedAt)
+        : createAcquaintanceRecord(participant, groupExternalId, linkedAt)
       await input.store.put(created.id, created)
       results.push({
         friendId: created.id,
         name: created.name,
-        trustLevel: "acquaintance",
+        trustLevel: created.trustLevel!,
         created: true,
         updated: false,
         addedGroupExternalId: true,
@@ -136,24 +186,35 @@ export async function upsertGroupContextParticipants(input: {
     }
 
     const hasGroupExternalId = existing.externalIds.some((externalId) => externalId.externalId === groupExternalId)
-    const promoteToAcquaintance = shouldPromoteToAcquaintance(existing)
+    const isAgent = isAgentParticipant(participant, existing)
+    const promoteToAcquaintance = shouldPromoteToAcquaintance(existing, participant)
+    const needsAgentShape = isAgent && (existing.kind !== "agent" || existing.agentMeta === undefined)
+    // Fall back to stranger when trustLevel is missing so writing the record never normalizes it to friend.
     const trustLevel: TrustLevel = promoteToAcquaintance
       ? "acquaintance"
-      : existing.trustLevel!
+      : existing.trustLevel ?? "stranger"
     const role = promoteToAcquaintance
       ? "acquaintance"
-      : existing.role
+      : needsAgentShape
+        ? "agent-peer"
+        : existing.role
 
     const updatedExternalIds = hasGroupExternalId
       ? existing.externalIds
       : [...existing.externalIds, createGroupExternalId(participant.provider, groupExternalId, linkedAt)]
 
-    const updated = promoteToAcquaintance || !hasGroupExternalId
+    const updated = promoteToAcquaintance || !hasGroupExternalId || needsAgentShape || existing.trustLevel === undefined
     const record: FriendRecord = updated
       ? {
           ...existing,
           role,
           trustLevel,
+          ...(isAgent
+            ? {
+                kind: "agent" as const,
+                agentMeta: existing.agentMeta ?? buildDefaultAgentMeta(existing.name, participant),
+              }
+            : {}),
           externalIds: updatedExternalIds,
           updatedAt: linkedAt,
         }

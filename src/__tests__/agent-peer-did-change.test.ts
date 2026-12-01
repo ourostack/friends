@@ -155,6 +155,7 @@ describe("upsertAgentPeer — a DID change resets authority (audit finding 3)", 
     ["a capability profile", { trustLevel: "stranger" as const, capabilityProfileId: "p" }],
     ["a legacy grant", { trustLevel: "stranger" as const, delegationGrant: { scope: "principal_commands" as const, grantedAt: NOW, source: "operator" } }],
     ["active admission", { trustLevel: "stranger" as const, admissionState: "active" as const }],
+    ["non-none initiative policy", { trustLevel: "stranger" as const, initiativePolicy: "proactive" as const }],
   ]) {
     it(`a DID-less record holding authority (${label}) loses it when it adopts its first DID`, async () => {
       const record = familyPeer()
@@ -163,11 +164,13 @@ describe("upsertAgentPeer — a DID change resets authority (audit finding 3)", 
       delete record.capabilityProfileId
       delete record.delegationGrant
       record.admissionState = "unverified"
+      record.initiativePolicy = "none"
       Object.assign(record, patch)
       const store = new MemoryStore([record])
       const result = await upsertAgentPeer(store, { name: "Claude Code", agentId: "peer-1", a2a: { did: "did:key:EVIL" } })
       expect(result.trustLevel).toBe("stranger")
       expect(result.admissionState).toBe("unverified")
+      expect(result.initiativePolicy).toBe("none")
       expect(result.capabilityProfileId).toBeUndefined()
       expect(result.delegationGrant).toBeUndefined()
       expect(result.didChanged).toBe(true)

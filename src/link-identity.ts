@@ -91,7 +91,8 @@ export async function linkExternalId(
     currentTrust !== "stranger" ||
     current.admissionState === "active" ||
     current.capabilityProfileId !== undefined ||
-    current.delegationGrant !== undefined
+    current.delegationGrant !== undefined ||
+    (current.initiativePolicy !== undefined && current.initiativePolicy !== "none")
   for (const orphan of orphans) {
     // Folding the orphan's other ids onto an authority-holding target would hand those
     // ids the target's authority.
@@ -117,6 +118,7 @@ export async function linkExternalId(
       orphan.delegationGrant !== undefined ||
       orphan.admissionState === "active" ||
       orphan.admissionState === "revoked" ||
+      (orphan.initiativePolicy !== undefined && orphan.initiativePolicy !== "none") ||
       (orphan.trustLevel ?? "stranger") !== currentTrust
     ) {
       emitNervesEvent({
@@ -129,7 +131,7 @@ export async function linkExternalId(
       return {
         ok: false,
         status: "conflict_requires_operator",
-        message: `external id is held by "${orphan.name}" (${orphan.id}), which has a capability profile, delegation grant, active or revoked admission, or a different trust level than "${current.name}" (${current.id}); it cannot be merged without an operator decision`,
+        message: `external id is held by "${orphan.name}" (${orphan.id}), which has a capability profile, delegation grant, initiative policy, active or revoked admission, or a different trust level than "${current.name}" (${current.id}); it cannot be merged without an operator decision`,
       }
     }
   }
