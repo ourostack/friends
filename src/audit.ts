@@ -11,21 +11,24 @@ import * as fsPromises from "fs/promises"
 import * as path from "path"
 import { emitNervesEvent } from "./observability"
 import type { TrustBasis } from "./trust-explanation"
-import type { TrustLevel } from "./types"
+import type { AdmissionState, InitiativePolicy, TrustLevel } from "./types"
 
 /** One append-only control-plane audit record. Captures a single control-plane
  * mutation: WHO (`actor`), to WHOM (`targetId` / optional `targetDid`), the resulting
  * `level`, the `basis` it was granted on, the `originSense` it came through, and WHEN
  * (`ts`). The `action` discriminates the mutation kind: `"set_trust"` (a trust-level
- * change — the `setFriendTrust` mutation + the `onboard_agent` trust seat) or
- * `"connect"` (an owner linking one of their own agents into the fleet via `connect_to`
- * — p11 inc2; additive, the JSONL append is value-agnostic so only the type widened). */
+ * change — the `setFriendTrust` mutation + the `onboard_agent` trust seat),
+ * `"connect"` (an owner linking one of their own agents into the fleet via `connect_to`),
+ * or `"set_access"` (an independent access mutation via `setFriendAccess`). */
 export interface ControlPlaneAuditRecord {
-  action: "set_trust" | "connect"
+  action: "set_trust" | "connect" | "set_access"
   targetId: string
   targetDid?: string
   level: TrustLevel
   basis?: TrustBasis
+  admissionState?: AdmissionState
+  initiativePolicy?: InitiativePolicy
+  capabilityProfileId?: string | null
   actor: string
   originSense?: string
   ts: string

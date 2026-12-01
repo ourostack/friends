@@ -63,7 +63,8 @@ export async function upsertAgentPeer(
       ((existing.trustLevel !== undefined && existing.trustLevel !== "stranger") ||
         existing.capabilityProfileId !== undefined ||
         existing.delegationGrant !== undefined ||
-        existing.admissionState === "active"),
+        existing.admissionState === "active" ||
+        (existing.initiativePolicy !== undefined && existing.initiativePolicy !== "none")),
   )
   const dropped = Boolean(existing && suppliedDid && (previousDid ? suppliedDid !== previousDid : holdsAuthority))
   const didChanged = dropped
@@ -114,7 +115,7 @@ export async function upsertAgentPeer(
     role: "agent-peer",
     trustLevel,
     ...(didChanged
-      ? { admissionState: "unverified" as const, trustReset }
+      ? { admissionState: "unverified" as const, initiativePolicy: "none" as const, trustReset }
       : {}),
     kind: "agent",
     agentMeta: {

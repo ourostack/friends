@@ -5,10 +5,11 @@ import { emitNervesEvent } from "./observability"
 
 // -- Identity Provider --
 // Closed union: "aad" (Azure AD / Teams), "local" (CLI / OS),
-// "teams-conversation" (fallback), "imessage-handle" (BlueBubbles/iMessage)
-export type IdentityProvider = "aad" | "local" | "teams-conversation" | "imessage-handle" | "email-address" | "a2a-agent" | "telegram-user"
+// "teams-conversation" (fallback), "imessage-handle" (BlueBubbles/iMessage),
+// "email-address", "a2a-agent", "telegram-user", "github"
+export type IdentityProvider = "aad" | "local" | "teams-conversation" | "imessage-handle" | "email-address" | "a2a-agent" | "telegram-user" | "github"
 
-const IDENTITY_PROVIDERS: ReadonlySet<string> = new Set<IdentityProvider>(["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user"])
+const IDENTITY_PROVIDERS: ReadonlySet<string> = new Set<IdentityProvider>(["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user", "github"])
 
 export function isIdentityProvider(value: unknown): value is IdentityProvider {
   emitNervesEvent({

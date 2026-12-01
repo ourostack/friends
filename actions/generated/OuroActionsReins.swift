@@ -32,6 +32,10 @@ extension SaveNoteInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "type": .oneOf(["name", "tool_preference", "note"]), "key": .string, "content": .string, "override": .oneOf(["true", "false"])], required: ["friendId", "type", "content"]) }
 }
 
+extension SetPreferenceInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "key": .string, "provenance": .oneOf(["stated", "observed", "default"]), "source": .string, "expiresAt": .string, "override": .boolean, "remove": .boolean], required: ["friendId", "key"]) }
+}
+
 extension RecordInteractionInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "familiarityDelta": .string], required: ["friendId"]) }
 }
@@ -44,8 +48,12 @@ extension SetTrustInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["friendId", "trustLevel"]) }
 }
 
+extension SetAccessInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "admissionState": .oneOf(["unverified", "active", "revoked"]), "initiativePolicy": .oneOf(["none", "reactive_only", "request_follow_up_only", "proactive"]), "capabilityProfileId": .string], required: ["friendId"]) }
+}
+
 extension LinkIdentityInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "provider": .oneOf(["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user"]), "externalId": .string, "tenantId": .string], required: ["friendId", "provider", "externalId"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "provider": .oneOf(["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user", "github"]), "externalId": .string, "tenantId": .string], required: ["friendId", "provider", "externalId"]) }
 }
 
 extension UnlinkIdentityInput: ReinsInput {
@@ -168,6 +176,11 @@ extension ReinsAction {
         ReinsAction("saveNote", "Save note", input: SaveNoteInput.self) { input in _ = try await SaveNoteAction.run(input) }
     }
 
+    /// Set preference: Set or remove a typed relationship policy preference on a friend.
+    public static func setPreference() -> ReinsAction {
+        ReinsAction("setPreference", "Set preference", input: SetPreferenceInput.self) { input in _ = try await SetPreferenceAction.run(input) }
+    }
+
     /// Record interaction: Record a turn with a friend: token usage and any shared-mission outcome.
     public static func recordInteraction() -> ReinsAction {
         ReinsAction("recordInteraction", "Record interaction", input: RecordInteractionInput.self) { input in _ = try await RecordInteractionAction.run(input) }
@@ -181,6 +194,11 @@ extension ReinsAction {
     /// Set trust: Set how much a friend is trusted.
     public static func setTrust() -> ReinsAction {
         ReinsAction("setTrust", "Set trust", input: SetTrustInput.self) { input in _ = try await SetTrustAction.run(input) }
+    }
+
+    /// Set access: Update a friend's admission state, initiative policy, or capability profile.
+    public static func setAccess() -> ReinsAction {
+        ReinsAction("setAccess", "Set access", input: SetAccessInput.self) { input in _ = try await SetAccessAction.run(input) }
     }
 
     /// Link identity: Attach an external identity to a friend.

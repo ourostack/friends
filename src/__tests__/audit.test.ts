@@ -76,6 +76,26 @@ describe("ControlPlaneAuditRecord.action — additive widening to include 'conne
     // the value-agnostic JSONL append carries both actions in one log, in order
     expect(second.action).toBe("set_trust")
   })
+
+  it("accepts and round-trips action:'set_access' with optional access fields", async () => {
+    dirConnect = mkdtempSync(join(tmpdir(), "friends-audit-access-"))
+    const filePath = auditPathFor(join(dirConnect, "friends"))
+    const sink = new FileAuditSink(filePath)
+    const accessRecord: ControlPlaneAuditRecord = {
+      action: "set_access",
+      targetId: "peer-2",
+      level: "friend",
+      admissionState: "active",
+      initiativePolicy: "reactive_only",
+      capabilityProfileId: null,
+      actor: "owner:stdio",
+      originSense: "stdio",
+      ts: NOW,
+    }
+    await sink.append(accessRecord)
+    const parsed = JSON.parse(readFileSync(filePath, "utf-8").trim()) as ControlPlaneAuditRecord
+    expect(parsed).toEqual(accessRecord)
+  })
 })
 
 describe("MemoryAuditSink", () => {

@@ -94,6 +94,28 @@ describe("resolveRoom", () => {
     expect(view.members[0].knownVia).toBe("group_only")
   })
 
+  it("tags knownVia group_only for non-prefixed room ids when no other direct external id exists", async () => {
+    const roomId = "channel-room-42"
+    const onlyRoom = member({
+      id: "r-only",
+      externalIds: [
+        { provider: "teams-conversation", externalId: roomId, linkedAt: NOW },
+        { provider: "aad", externalId: "group:other;+;g2", linkedAt: NOW },
+      ],
+    })
+    const directInRoom = member({
+      id: "r-direct",
+      externalIds: [
+        { provider: "github", externalId: "octocat", linkedAt: NOW },
+        { provider: "teams-conversation", externalId: roomId, linkedAt: NOW },
+      ],
+    })
+    const store = new MemoryStore([onlyRoom, directInRoom])
+    const view = await resolveRoom(store, roomId)
+    expect(view.members.find((m) => m.friend.id === "r-only")?.knownVia).toBe("group_only")
+    expect(view.members.find((m) => m.friend.id === "r-direct")?.knownVia).toBe("direct")
+  })
+
   it("returns an empty member list for an unknown room", async () => {
     const store = new MemoryStore([member()])
     const view = await resolveRoom(store, "group:nonexistent;+;zzz")

@@ -34,12 +34,13 @@ describe("TRUSTED_LEVELS / isTrustedLevel", () => {
 
 describe("isIdentityProvider", () => {
   it("accepts every known provider", () => {
-    for (const p of ["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user"]) {
+    for (const p of ["aad", "local", "teams-conversation", "imessage-handle", "email-address", "a2a-agent", "telegram-user", "github"]) {
       expect(isIdentityProvider(p)).toBe(true)
     }
   })
-  it("keeps the provider type closed while admitting Telegram users", () => {
+  it("keeps the provider type closed while admitting Telegram and GitHub users", () => {
     expectTypeOf<"telegram-user">().toMatchTypeOf<IdentityProvider>()
+    expectTypeOf<"github">().toMatchTypeOf<IdentityProvider>()
     expectTypeOf<"slack">().not.toMatchTypeOf<IdentityProvider>()
   })
   it("rejects unknown strings and non-strings", () => {

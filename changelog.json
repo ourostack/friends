@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.31",
+      "changes": [
+        "Add github to IdentityProvider, expose set_preference and set_access MCP tools with library helpers (setRelationshipPreference, removeRelationshipPreference, setFriendAccess) and Ouro AX cards, harden initiativePolicy authority resets and link-merge guards, support mixed human and agent rooms in upsertGroupContextParticipants and upsert_group without auto-promoting agents or normalizing undefined trustLevel to friend, and classify group_only members accurately in resolveRoom for non-prefixed room ids."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.30",
       "changes": [
         "A message can carry a signed approval answer, approvalAnswer { relayToken, decision }, where the only decision this version accepts is deny; a receiver refuses any other as malformed. It is held to the delegated rules (bound, at most 10 minutes old), refused alongside onBehalfOf, refused on any kind but message, and refused by receiveMessage when no verifier, or the TOFU one, is given."

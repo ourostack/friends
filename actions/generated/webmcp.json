@@ -11,7 +11,7 @@
         "properties": {
           "provider": {
             "type": "string",
-            "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent"
+            "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github"
           },
           "externalId": {
             "type": "string",
@@ -162,7 +162,7 @@
     {
       "name": "save_note",
       "title": "Save note",
-      "description": "Save a friend's name, a tool preference, or a general note. Use override='true' to overwrite an existing value.",
+      "description": "Save a friend's name, an integration tool preference, or a general note (for typed relationshipPolicy preferences, use set_preference). Use override='true' to overwrite an existing value.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -212,6 +212,75 @@
       }
     },
     {
+      "name": "set_preference",
+      "title": "Set preference",
+      "description": "Set or remove a typed relationshipPolicy preference (string, finite number, or boolean) with stated/observed/default provenance, source, version, and optional ISO expiry. Active higher-provenance entries (stated > observed > default) require override=true to replace; pass remove=true without value or expiresAt to delete a key. For freeform notes or integration tool preferences, use save_note.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendId": {
+            "type": "string",
+            "description": "friend uuid or name"
+          },
+          "key": {
+            "type": "string",
+            "description": "preference key (rejects __proto__, constructor, prototype)"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "string preference value"
+              },
+              {
+                "type": "number",
+                "description": "finite numeric preference value"
+              },
+              {
+                "type": "boolean",
+                "description": "boolean preference value"
+              }
+            ],
+            "description": "primitive preference value (string, finite number, or boolean); omit when remove is true"
+          },
+          "provenance": {
+            "type": "string",
+            "description": "how the preference was established (stated > observed > default); required when setting",
+            "enum": [
+              "stated",
+              "observed",
+              "default"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "where this preference came from, e.g. owner:stdio or session-1; required when setting"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true"
+          },
+          "override": {
+            "type": "boolean",
+            "description": "set true to replace an active higher-provenance preference"
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "set true to delete the preference key instead of setting it"
+          }
+        },
+        "required": [
+          "friendId",
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "consequentialHint": false
+      }
+    },
+    {
       "name": "record_interaction",
       "title": "Record interaction",
       "description": "Record a turn with a friend: accumulate token usage and/or append a shared-mission outcome (bumping familiarity).",
@@ -251,7 +320,7 @@
     {
       "name": "upsert_group",
       "title": "Upsert group",
-      "description": "Upsert shared-group participant context: link each participant to the group, promoting strangers to acquaintances.",
+      "description": "Upsert shared-group participant context: link each participant to the group, promoting human strangers to acquaintances while keeping a2a-agent or kind='agent' participants as agent-peer at stranger.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -261,7 +330,7 @@
           },
           "participants": {
             "type": "array",
-            "description": "participants [{ provider, externalId, displayName? }]"
+            "description": "participants [{ provider, externalId, displayName?, kind? }]"
           }
         },
         "required": [
@@ -277,7 +346,7 @@
     {
       "name": "set_trust",
       "title": "Set trust",
-      "description": "Set a friend's trust level (also mirrors it onto the record's role).",
+      "description": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -307,6 +376,57 @@
       }
     },
     {
+      "name": "set_access",
+      "title": "Set access",
+      "description": "Update independent control-plane access fields on a friend record (admissionState, initiativePolicy, and/or capabilityProfileId, passing null to clear capabilityProfileId) without changing trustLevel. Audits action 'set_access', commits inline only from a local owner session, and blocks authority-granting updates while a DID trustReset is pending. For coarse trust tier changes, use set_trust.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendId": {
+            "type": "string",
+            "description": "friend uuid or name"
+          },
+          "admissionState": {
+            "type": "string",
+            "description": "admission lifecycle state",
+            "enum": [
+              "unverified",
+              "active",
+              "revoked"
+            ]
+          },
+          "initiativePolicy": {
+            "type": "string",
+            "description": "outreach initiative policy",
+            "enum": [
+              "none",
+              "reactive_only",
+              "request_follow_up_only",
+              "proactive"
+            ]
+          },
+          "capabilityProfileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "capability profile identifier, or null to clear it"
+          }
+        },
+        "required": [
+          "friendId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "consequentialHint": true
+      },
+      "_meta": {
+        "ouro.bot/confirm": "Update this friend's admission, initiative policy, or capability profile?"
+      }
+    },
+    {
       "name": "link_identity",
       "title": "Link identity",
       "description": "Link an external identity to a friend, merging any orphan record that already holds it (cross-channel unification): the orphan's notes and other ids move onto the friend and the orphan record is deleted. An id the friend already holds answers ok with status noop, or retry_unsupported when the store can't list records to finish an interrupted merge.",
@@ -327,7 +447,8 @@
               "imessage-handle",
               "email-address",
               "a2a-agent",
-              "telegram-user"
+              "telegram-user",
+              "github"
             ]
           },
           "externalId": {
@@ -363,7 +484,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent"
+            "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github"
           },
           "externalId": {
             "type": "string",

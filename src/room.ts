@@ -34,8 +34,10 @@ function isGroupExternalId(externalId: string): boolean {
   return externalId.startsWith("group:")
 }
 
-function knownViaFor(friend: FriendRecord): RoomKnownVia {
-  const hasNonGroupIdentity = friend.externalIds.some((ext) => !isGroupExternalId(ext.externalId))
+function knownViaFor(friend: FriendRecord, groupExternalId: string): RoomKnownVia {
+  const hasNonGroupIdentity = friend.externalIds.some(
+    (ext) => ext.externalId !== groupExternalId && !isGroupExternalId(ext.externalId),
+  )
   return hasNonGroupIdentity ? "direct" : "group_only"
 }
 
@@ -53,7 +55,7 @@ export async function resolveRoom(
     .map((friend) => ({
       friend,
       trust: describeTrustContext({ friend, channel, isGroupChat: true }),
-      knownVia: knownViaFor(friend),
+      knownVia: knownViaFor(friend, groupExternalId),
     }))
 
   emitNervesEvent({

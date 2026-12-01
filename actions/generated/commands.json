@@ -10,7 +10,7 @@
       "flags": {
         "provider": {
           "type": "string",
-          "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent",
+          "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github",
           "required": true
         },
         "external-id": {
@@ -115,7 +115,7 @@
     },
     {
       "name": "save-note",
-      "summary": "Save a friend's name, a tool preference, or a general note. Use override='true' to overwrite an existing value.",
+      "summary": "Save a friend's name, an integration tool preference, or a general note (for typed relationshipPolicy preferences, use set_preference). Use override='true' to overwrite an existing value.",
       "effect": "private",
       "flags": {
         "friend-id": {
@@ -157,6 +157,52 @@
       }
     },
     {
+      "name": "set-preference",
+      "summary": "Set or remove a typed relationshipPolicy preference (string, finite number, or boolean) with stated/observed/default provenance, source, version, and optional ISO expiry. Active higher-provenance entries (stated > observed > default) require override=true to replace; pass remove=true without value or expiresAt to delete a key. For freeform notes or integration tool preferences, use save_note.",
+      "effect": "private",
+      "flags": {
+        "friend-id": {
+          "type": "string",
+          "description": "friend uuid or name",
+          "required": true
+        },
+        "key": {
+          "type": "string",
+          "description": "preference key (rejects __proto__, constructor, prototype)",
+          "required": true
+        },
+        "value": {
+          "type": "string",
+          "description": "primitive preference value (string, finite number, or boolean); omit when remove is true, as JSON."
+        },
+        "provenance": {
+          "type": "enum",
+          "description": "how the preference was established (stated > observed > default); required when setting",
+          "values": [
+            "stated",
+            "observed",
+            "default"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "description": "where this preference came from, e.g. owner:stdio or session-1; required when setting"
+        },
+        "expires-at": {
+          "type": "string",
+          "description": "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true"
+        },
+        "override": {
+          "type": "boolean",
+          "description": "set true to replace an active higher-provenance preference"
+        },
+        "remove": {
+          "type": "boolean",
+          "description": "set true to delete the preference key instead of setting it"
+        }
+      }
+    },
+    {
       "name": "record-interaction",
       "summary": "Record a turn with a friend: accumulate token usage and/or append a shared-mission outcome (bumping familiarity).",
       "effect": "private",
@@ -186,7 +232,7 @@
     },
     {
       "name": "upsert-group",
-      "summary": "Upsert shared-group participant context: link each participant to the group, promoting strangers to acquaintances.",
+      "summary": "Upsert shared-group participant context: link each participant to the group, promoting human strangers to acquaintances while keeping a2a-agent or kind='agent' participants as agent-peer at stranger.",
       "effect": "private",
       "flags": {
         "group-external-id": {
@@ -196,14 +242,14 @@
         },
         "participants": {
           "type": "string",
-          "description": "participants [{ provider, externalId, displayName? }], as JSON.",
+          "description": "participants [{ provider, externalId, displayName?, kind? }], as JSON.",
           "required": true
         }
       }
     },
     {
       "name": "set-trust",
-      "summary": "Set a friend's trust level (also mirrors it onto the record's role).",
+      "summary": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
       "effect": "private",
       "flags": {
         "friend-id": {
@@ -221,6 +267,41 @@
             "stranger"
           ],
           "required": true
+        }
+      }
+    },
+    {
+      "name": "set-access",
+      "summary": "Update independent control-plane access fields on a friend record (admissionState, initiativePolicy, and/or capabilityProfileId, passing null to clear capabilityProfileId) without changing trustLevel. Audits action 'set_access', commits inline only from a local owner session, and blocks authority-granting updates while a DID trustReset is pending. For coarse trust tier changes, use set_trust.",
+      "effect": "others",
+      "flags": {
+        "friend-id": {
+          "type": "string",
+          "description": "friend uuid or name",
+          "required": true
+        },
+        "admission-state": {
+          "type": "enum",
+          "description": "admission lifecycle state",
+          "values": [
+            "unverified",
+            "active",
+            "revoked"
+          ]
+        },
+        "initiative-policy": {
+          "type": "enum",
+          "description": "outreach initiative policy",
+          "values": [
+            "none",
+            "reactive_only",
+            "request_follow_up_only",
+            "proactive"
+          ]
+        },
+        "capability-profile-id": {
+          "type": "string",
+          "description": "capability profile identifier, or null to clear it"
         }
       }
     },
@@ -244,7 +325,8 @@
             "imessage-handle",
             "email-address",
             "a2a-agent",
-            "telegram-user"
+            "telegram-user",
+            "github"
           ],
           "required": true
         },
@@ -271,7 +353,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent",
+          "description": "identity provider, e.g. aad, local, teams-conversation, imessage-handle, email-address, a2a-agent, telegram-user, github",
           "required": true
         },
         "external-id": {
