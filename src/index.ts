@@ -216,6 +216,25 @@ export type { WhoamiResult } from "./whoami"
 
 export { resolveRoom } from "./room"
 
+// -- OpenClaw Multiplayer role projection (pure, fail-closed) --
+export {
+  OPENCLAW_ROLE_DEFINITIONS,
+  projectTrustLevelToOpenClawRole,
+  projectFriendToOpenClawRole,
+  buildOpenClawGatewayRolesConfig,
+} from "./openclaw/role-projection"
+export type {
+  OpenClawRoleName,
+  OpenClawInvitedPermission,
+  OpenClawRoleSessionsPolicy,
+  OpenClawRoleDefinition,
+  OpenClawRoleProjectionReason,
+  ProjectOpenClawRoleInput,
+  ProjectedOpenClawRole,
+  OpenClawGatewayRolesConfig,
+  BuildOpenClawGatewayRolesOptions,
+} from "./openclaw/role-projection"
+
 // -- Cross-agent moat (N12): consent · share · import --
 // The consent posture is a one-line swap: DEFAULT_CONSENT_POLICY in consent.ts
 // (the SWAP POINT). strictPolicy / trustImpliedPolicy / tieredPolicy are the

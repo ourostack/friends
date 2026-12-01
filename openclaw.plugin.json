@@ -1,0 +1,60 @@
+{
+  "id": "friends",
+  "name": "Friends",
+  "entry": "dist/openclaw/index.js",
+  "activation": {
+    "onStartup": true
+  },
+  "description": "The who's-who / identity / relationship substrate for agents — trust ladder (family/friend/acquaintance/stranger), multi-party and multi-agent, consumed via the FriendStore interface + FriendResolver.",
+  "contracts": {
+    "tools": [
+      "resolve_party",
+      "describe_trust",
+      "assess_standing",
+      "explain_standing",
+      "get_friend",
+      "list_friends",
+      "save_note",
+      "set_preference",
+      "record_interaction",
+      "upsert_group",
+      "set_trust",
+      "set_access",
+      "link_identity",
+      "unlink_identity",
+      "onboard_agent",
+      "connect_to",
+      "whoami",
+      "channel_caps",
+      "resolve_room",
+      "share_profile",
+      "import_profile",
+      "grant_share",
+      "revoke_share",
+      "list_shares",
+      "record_mission",
+      "get_mission",
+      "list_missions",
+      "share_mission",
+      "import_mission",
+      "coordinate",
+      "import_coordination",
+      "get_coordination",
+      "send_result",
+      "import_result"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "friendsDir": {
+        "type": "string",
+        "minLength": 1
+      },
+      "readOnly": {
+        "type": "boolean"
+      }
+    }
+  }
+}

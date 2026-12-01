@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.31"
+const expectedVersion = "0.1.0-alpha.32"
 const expectedChanges = [
-  "Add github to IdentityProvider, expose set_preference and set_access MCP tools with library helpers (setRelationshipPreference, removeRelationshipPreference, setFriendAccess) and Ouro AX cards, harden initiativePolicy authority resets and link-merge guards, support mixed human and agent rooms in upsertGroupContextParticipants and upsert_group without auto-promoting agents or normalizing undefined trustLevel to friend, and classify group_only members accurately in resolveRoom for non-prefixed room ids."
+  "Add single-base OpenClaw plugin support (openclaw.plugin.json and @ouro.bot/friends/openclaw) reusing canonical actions/generated/mcp.json schemas and dispatchTool with readOnly filtering, plus fail-closed trust-tier projection onto OpenClaw Multiplayer gateway.roles (projectTrustLevelToOpenClawRole, projectFriendToOpenClawRole, buildOpenClawGatewayRolesConfig).",
 ]
 
 describe("release metadata", () => {
