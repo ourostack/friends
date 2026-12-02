@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.33",
+      "changes": [
+        "Declare openclaw.extensions (./dist/openclaw/index.js) in package.json so OpenClaw discovers and loads the native plugin entrypoint directly from both source checkouts and installed npm packages."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.32",
       "changes": [
         "Add single-base OpenClaw plugin support (openclaw.plugin.json and @ouro.bot/friends/openclaw) reusing canonical actions/generated/mcp.json schemas and dispatchTool with readOnly filtering, plus fail-closed trust-tier projection onto OpenClaw Multiplayer gateway.roles (projectTrustLevelToOpenClawRole, projectFriendToOpenClawRole, buildOpenClawGatewayRolesConfig)."

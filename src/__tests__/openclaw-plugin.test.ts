@@ -65,6 +65,7 @@ describe("openclaw.plugin.json manifest lockstep", () => {
       description: string
       files: string[]
       exports: Record<string, unknown>
+      openclaw?: { extensions?: string[] }
     }
     const manifest = JSON.parse(readFileSync(join(repoRoot, "openclaw.plugin.json"), "utf8")) as {
       id: string
@@ -84,6 +85,7 @@ describe("openclaw.plugin.json manifest lockstep", () => {
     expect(manifest.configSchema.additionalProperties).toBe(false)
     expect(pkg.files).toContain("openclaw.plugin.json")
     expect(pkg.exports["./openclaw"]).toBeDefined()
+    expect(pkg.openclaw?.extensions).toEqual([`./${manifest.entry}`])
     expect(friendsOpenClawPlugin.id).toBe("friends")
     expect(friendsOpenClawPlugin.version).toBe(pkg.version)
     expect(friendsOpenClawPlugin.tools).toEqual(canonicalNames)
