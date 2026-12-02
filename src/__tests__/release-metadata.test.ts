@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.32"
+const expectedVersion = "0.1.0-alpha.33"
 const expectedChanges = [
-  "Add single-base OpenClaw plugin support (openclaw.plugin.json and @ouro.bot/friends/openclaw) reusing canonical actions/generated/mcp.json schemas and dispatchTool with readOnly filtering, plus fail-closed trust-tier projection onto OpenClaw Multiplayer gateway.roles (projectTrustLevelToOpenClawRole, projectFriendToOpenClawRole, buildOpenClawGatewayRolesConfig).",
+  "Declare openclaw.extensions (./dist/openclaw/index.js) in package.json so OpenClaw discovers and loads the native plugin entrypoint directly from both source checkouts and installed npm packages.",
 ]
 
 describe("release metadata", () => {
