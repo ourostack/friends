@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.34"
+const expectedVersion = "0.1.0-alpha.35"
 const expectedChanges = [
-  "Close the remaining audit findings: an unreadable store now fails closed instead of reading as empty (no stranger is promoted to family on a permission or I/O error, and an unsaved first-contact record is never returned); FileFriendStore.put takes expectedGeneration and refuses stale writes with StaleRecordError, with retryOnStale applied to every read-modify-write helper so token accounting cannot undo a trust downgrade; FileGrantStore writes atomically; the MCP server attributes tool calls to agent:stdio, verifies import_* envelopes against the signer's did:key (the fromAgentId and trustOfSource arguments are removed), and links connect_to peers at stranger unless the owner confirms family; README documents delegation, the threat model and the corrected tool count.",
+  "Add the canonical Rust core (crates/ouro-friends: data model, FileFriendStore with atomic writes and compare-and-set, FileGrantStore, FriendResolver, JCS Ed25519 signing and X25519 sealed A2A envelopes), cross-language golden vectors in fixtures/golden replayed by both cargo test and vitest, and an optional WebAssembly binding with a typed TypeScript bridge (loadRustCore, exported from @ouro.bot/friends/a2a-client). Nothing native is published: the bridge returns null when the wasm build is absent, and the TypeScript implementation, custom FriendStore implementations, subpaths and the friends-mcp binary are unchanged.",
 ]
 
 describe("release metadata", () => {

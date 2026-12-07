@@ -1,0 +1,18 @@
+[package]
+name = "ouro-friends-wasm"
+description = "wasm-bindgen binding over the ouro-friends core for the @ouro.bot/friends TypeScript bridge."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ouro-friends = { path = "../ouro-friends", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+getrandom = { version = "0.2", features = ["custom"] }
+wasm-bindgen = "=0.2.100"
