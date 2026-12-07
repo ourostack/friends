@@ -1,5 +1,6 @@
 // setFriendAccess — control-plane mutation for independent access fields
 // (admissionState, initiativePolicy, capabilityProfileId) without touching trustLevel.
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { AdmissionState, FriendRecord, InitiativePolicy } from "./types"
@@ -42,6 +43,7 @@ export async function setFriendAccess(
   input: SetFriendAccessInput,
   ctx?: SetFriendAccessContext,
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.access_set",
@@ -125,7 +127,7 @@ export async function setFriendAccess(
     updatedAt,
   }
 
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
 
   if (ctx?.sink) {
     const targetDid = resolveAgentIdentity(current.agentMeta).did
@@ -145,4 +147,5 @@ export async function setFriendAccess(
   }
 
   return { ok: true, status: "updated", record: updated }
+  })
 }

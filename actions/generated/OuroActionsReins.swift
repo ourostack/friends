@@ -65,7 +65,7 @@ extension OnboardAgentInput: ReinsInput {
 }
 
 extension ConnectToInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["agentId": .string, "did": .string, "name": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"]), "proof": .string], required: []) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["agentId": .string, "did": .string, "name": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"]), "operatorConfirmed": .boolean, "proof": .string], required: []) }
 }
 
 extension WhoamiInput: ReinsInput {
@@ -85,7 +85,7 @@ extension ShareProfileInput: ReinsInput {
 }
 
 extension ImportProfileInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["fromAgentId": .string, "trustOfSource": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["fromAgentId", "trustOfSource"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
 extension GrantShareInput: ReinsInput {
@@ -117,7 +117,7 @@ extension ShareMissionInput: ReinsInput {
 }
 
 extension ImportMissionInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["fromAgentId": .string, "trustOfSource": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["fromAgentId", "trustOfSource"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
 extension CoordinateInput: ReinsInput {
@@ -125,7 +125,7 @@ extension CoordinateInput: ReinsInput {
 }
 
 extension ImportCoordinationInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["fromAgentId": .string, "trustOfSource": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["fromAgentId", "trustOfSource"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
 extension GetCoordinationInput: ReinsInput {
@@ -137,7 +137,7 @@ extension SendResultInput: ReinsInput {
 }
 
 extension ImportResultInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["fromAgentId": .string, "trustOfSource": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["fromAgentId", "trustOfSource"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
 extension ReinsAction {

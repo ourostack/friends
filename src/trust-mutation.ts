@@ -3,6 +3,7 @@
 // Sets a friend's trust level. Mirrors the harness behavior of writing BOTH
 // `trustLevel` and `role` to the same level (so the record's coarse role tracks
 // its trust). A missing friend is a normal `not_found` result, never a throw.
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { FriendRecord, TrustLevel } from "./types"
@@ -30,6 +31,7 @@ export async function setFriendTrust(
   level: TrustLevel,
   ctx?: SetFriendTrustContext,
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.trust_set",
@@ -59,7 +61,7 @@ export async function setFriendTrust(
     role: level,
     updatedAt,
   }
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
 
   // Bug B — append one control-plane audit record on the successful mutation. The
   // `targetDid` is the record's durable identity DID (identity.did, falling back to
@@ -88,4 +90,5 @@ export async function setFriendTrust(
   }
 
   return { ok: true, status: "updated", record: updated, ...(suspendsDelegation ? { delegationSuspended: true } : {}) }
+  })
 }

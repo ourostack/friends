@@ -364,7 +364,7 @@ export async function importProfileShare(
   }
 
   const updated = applyEnvelopeToRecord(existing, input.envelope, input.fromAgentId, now)
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: existing.recordGeneration })
   emitNervesEvent({
     component: "friends",
     event: "friends.profile_share_imported",

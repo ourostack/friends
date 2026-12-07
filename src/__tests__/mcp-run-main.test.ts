@@ -106,7 +106,7 @@ describe("runMain", () => {
     const lines = readFileSync(auditFile, "utf-8").trim().split("\n").filter(Boolean)
     expect(lines).toHaveLength(1)
     const rec = JSON.parse(lines[0]) as { action: string; targetId: string; level: string; actor: string; originSense: string }
-    expect(rec).toMatchObject({ action: "set_trust", targetId: friendId, level: "friend", actor: "owner:stdio", originSense: "stdio" })
+    expect(rec).toMatchObject({ action: "set_trust", targetId: friendId, level: "friend", actor: "agent:stdio", originSense: "stdio" })
 
     server!.stop()
     stdin.destroy()

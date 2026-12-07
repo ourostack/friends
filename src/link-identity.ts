@@ -8,6 +8,7 @@
 // are folded in, and the orphan is deleted after the target is written. An orphan
 // holding a capability profile, delegation grant or active admission is refused
 // (`conflict_requires_operator`). A missing friend is a normal `not_found` result.
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { ExternalId, FriendRecord, IdentityProvider } from "./types"
@@ -24,6 +25,7 @@ export async function linkExternalId(
   friendId: string,
   input: LinkExternalIdInput,
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.identity_linked",
@@ -157,10 +159,11 @@ export async function linkExternalId(
   // The target keeps its own trust. Write the merged target BEFORE deleting the
   // orphans, so a failure between the two steps leaves both records, not neither.
   const updated: FriendRecord = { ...current, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
   for (const orphan of orphans) await store.delete(orphan.id)
 
   return { ok: true, status: orphans.length > 0 ? "merged" : "linked", record: updated }
+  })
 }
 
 export interface UnlinkExternalIdInput {
@@ -173,6 +176,7 @@ export async function unlinkExternalId(
   friendId: string,
   input: UnlinkExternalIdInput,
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.identity_unlinked",
@@ -198,7 +202,8 @@ export async function unlinkExternalId(
   // bring the id back on the next read.
   await store.releaseExternalId?.(current.id, current.externalIds[idx])
   const updated: FriendRecord = { ...current, externalIds: filtered, updatedAt: new Date().toISOString() }
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
 
   return { ok: true, status: "unlinked", record: updated }
+  })
 }

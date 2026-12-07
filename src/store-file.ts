@@ -9,7 +9,9 @@ import { capStructuredRecordString } from "./util/cap-string"
 import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
 import { isSafeRecordId } from "./util/safe-id"
+import { StaleRecordError } from "./store"
 import type {
+  PutOptions,
   ExternalIdClaimInput,
   ExternalIdClaimResult,
   ExternalIdClaimStore,
@@ -54,6 +56,22 @@ type CommittedExternalIdClaim = ExternalIdClaimJournalBase & {
 }
 
 type ExternalIdClaimJournal = PendingExternalIdClaim | CommittedExternalIdClaim
+
+const recordLocks = new Map<string, Promise<unknown>>()
+
+/** Runs `task` after every earlier task on the same file in this process, so the read-check-write of a
+ * compare-and-set put can't interleave with another put to that record. */
+async function withRecordLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = recordLocks.get(key) ?? Promise.resolve()
+  const run = previous.then(task, task)
+  const tail = run.catch(() => undefined)
+  recordLocks.set(key, tail)
+  try {
+    return await run
+  } finally {
+    if (recordLocks.get(key) === tail) recordLocks.delete(key)
+  }
+}
 
 export class FileFriendStore implements ExternalIdClaimStore {
   private readonly friendsPath: string
@@ -121,15 +139,24 @@ export class FileFriendStore implements ExternalIdClaimStore {
     return match
   }
 
-  async put(id: string, record: FriendRecord): Promise<void> {
+  async put(id: string, record: FriendRecord, options: PutOptions = {}): Promise<void> {
     if (!isSafeRecordId(id) || record.id !== id) throw new Error("friend record id is invalid")
+    await withRecordLock(path.join(this.friendsPath, `${id}.json`), () => this.putLocked(id, record, options))
+  }
+
+  private async putLocked(id: string, record: FriendRecord, options: PutOptions): Promise<void> {
     const existing = await this.readJson(path.join(this.friendsPath, `${id}.json`))
+    // A record from before generations were stamped reads as generation 0 and its next write is 1, so a reader that
+    // saw 0 can't be confused with one that saw the first stamped write.
+    const storedGeneration = existing === null ? undefined
+      : Number.isSafeInteger(existing.recordGeneration) && (existing.recordGeneration as number) >= 0 ? existing.recordGeneration as number : 0
+    if (options.expectedGeneration !== undefined && options.expectedGeneration !== storedGeneration) {
+      throw new StaleRecordError(id)
+    }
     const existingIncarnation = typeof existing?.recordIncarnation === "string" && existing.recordIncarnation
       ? existing.recordIncarnation
       : undefined
-    const existingGeneration = Number.isSafeInteger(existing?.recordGeneration) && (existing?.recordGeneration as number) >= 0
-      ? existing?.recordGeneration as number
-      : -1
+    const existingGeneration = storedGeneration ?? -1
     await this.writeJson(
       path.join(this.friendsPath, `${id}.json`),
       this.normalize({
@@ -188,8 +215,11 @@ export class FileFriendStore implements ExternalIdClaimStore {
       this.assertFriendsDirectoryIdentity()
       entries = await fsPromises.readdir(this.friendsPath)
       this.assertFriendsDirectoryIdentity()
-    } catch {
-      return false
+    } catch (error: unknown) {
+      // Only a directory that is truly absent is an empty store. An unreadable one must not read as "no friends yet":
+      // the first friend is imprinted as family, so a permission or I/O error has to fail closed.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+      throw error
     }
 
     return entries.some((entry) => entry.endsWith(".json"))

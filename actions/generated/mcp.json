@@ -261,7 +261,7 @@
           },
           "source": {
             "type": "string",
-            "description": "where this preference came from, e.g. owner:stdio or session-1; required when setting"
+            "description": "where this preference came from, e.g. agent:stdio or session-1; required when setting"
           },
           "expiresAt": {
             "type": "string",
@@ -568,7 +568,7 @@
     {
       "name": "connect_to",
       "title": "Connect to",
-      "description": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default family for own-fleet). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
+      "description": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -586,13 +586,17 @@
           },
           "trustLevel": {
             "type": "string",
-            "description": "the trust to link at (default family for own-fleet linked agents)",
+            "description": "the trust to link at (default stranger; family needs operatorConfirmed)",
             "enum": [
               "family",
               "friend",
               "acquaintance",
               "stranger"
             ]
+          },
+          "operatorConfirmed": {
+            "type": "boolean",
+            "description": "set true only after the owner has explicitly approved linking this agent as family"
           },
           "proof": {
             "type": "string",
@@ -724,26 +728,10 @@
           "envelope": {
             "type": "object",
             "description": "the ProfileShareEnvelope to import"
-          },
-          "fromAgentId": {
-            "type": "string",
-            "description": "the agent the envelope arrived from (join-key agentId)"
-          },
-          "trustOfSource": {
-            "type": "string",
-            "description": "this agent's resolved trust in the source agent — the acceptance cap",
-            "enum": [
-              "family",
-              "friend",
-              "acquaintance",
-              "stranger"
-            ]
           }
         },
         "required": [
-          "envelope",
-          "fromAgentId",
-          "trustOfSource"
+          "envelope"
         ]
       },
       "annotations": {
@@ -995,26 +983,10 @@
           "envelope": {
             "type": "object",
             "description": "the MissionShareEnvelope to import"
-          },
-          "fromAgentId": {
-            "type": "string",
-            "description": "the agent the envelope arrived from (join-key agentId)"
-          },
-          "trustOfSource": {
-            "type": "string",
-            "description": "this agent's resolved trust in the source agent — the acceptance cap",
-            "enum": [
-              "family",
-              "friend",
-              "acquaintance",
-              "stranger"
-            ]
           }
         },
         "required": [
-          "envelope",
-          "fromAgentId",
-          "trustOfSource"
+          "envelope"
         ]
       },
       "annotations": {
@@ -1091,26 +1063,10 @@
           "envelope": {
             "type": "object",
             "description": "the CoordinationEnvelope to import"
-          },
-          "fromAgentId": {
-            "type": "string",
-            "description": "the agent the envelope arrived from (join-key agentId)"
-          },
-          "trustOfSource": {
-            "type": "string",
-            "description": "this agent's resolved trust in the source agent — the acceptance cap",
-            "enum": [
-              "family",
-              "friend",
-              "acquaintance",
-              "stranger"
-            ]
           }
         },
         "required": [
-          "envelope",
-          "fromAgentId",
-          "trustOfSource"
+          "envelope"
         ]
       },
       "annotations": {
@@ -1195,26 +1151,10 @@
           "envelope": {
             "type": "object",
             "description": "the MissionResultEnvelope to import"
-          },
-          "fromAgentId": {
-            "type": "string",
-            "description": "the agent the envelope arrived from (join-key agentId) — B"
-          },
-          "trustOfSource": {
-            "type": "string",
-            "description": "this agent's resolved trust in the source agent — the acceptance cap",
-            "enum": [
-              "family",
-              "friend",
-              "acquaintance",
-              "stranger"
-            ]
           }
         },
         "required": [
-          "envelope",
-          "fromAgentId",
-          "trustOfSource"
+          "envelope"
         ]
       },
       "annotations": {

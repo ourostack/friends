@@ -2,6 +2,7 @@
 // Tracks cumulative token usage per friend across turns.
 // Called from both CLI and Teams adapters after each agent turn.
 
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 
@@ -23,6 +24,7 @@ export async function accumulateFriendTokens(
   friendId: string,
   usage?: UsageData,
 ): Promise<boolean> {
+  return retryOnStale(async () => {
   if (!usage?.output_tokens) return false
 
   const record = await store.get(friendId)
@@ -33,7 +35,7 @@ export async function accumulateFriendTokens(
   // would inflate the total and make the onboarding threshold meaningless.
   record.totalTokens = (record.totalTokens ?? 0) + usage.output_tokens
   record.updatedAt = new Date().toISOString()
-  await store.put(record.id, record)
+  await store.put(record.id, record, { expectedGeneration: record.recordGeneration })
   emitNervesEvent({
     component: "friends",
     event: "friends.tokens_accumulated",
@@ -41,4 +43,5 @@ export async function accumulateFriendTokens(
     meta: { friendId, outputTokens: usage.output_tokens },
   })
   return true
+  })
 }

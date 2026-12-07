@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.33"
+const expectedVersion = "0.1.0-alpha.34"
 const expectedChanges = [
-  "Declare openclaw.extensions (./dist/openclaw/index.js) in package.json so OpenClaw discovers and loads the native plugin entrypoint directly from both source checkouts and installed npm packages.",
+  "Close the remaining audit findings: an unreadable store now fails closed instead of reading as empty (no stranger is promoted to family on a permission or I/O error, and an unsaved first-contact record is never returned); FileFriendStore.put takes expectedGeneration and refuses stale writes with StaleRecordError, with retryOnStale applied to every read-modify-write helper so token accounting cannot undo a trust downgrade; FileGrantStore writes atomically; the MCP server attributes tool calls to agent:stdio, verifies import_* envelopes against the signer's did:key (the fromAgentId and trustOfSource arguments are removed), and links connect_to peers at stranger unless the owner confirms family; README documents delegation, the threat model and the corrected tool count.",
 ]
 
 describe("release metadata", () => {

@@ -23,6 +23,7 @@ import type {
 } from "../types"
 import { isIdentityProvider, isShareScope } from "../types"
 import { FriendResolver } from "../resolver"
+import { authenticateImport } from "./import-auth"
 import { describeTrustContext } from "../trust-explanation"
 import { assessStanding, explainStanding } from "../standing"
 import { getChannelCapabilities, isKnownChannel, knownChannels } from "../channel"
@@ -87,7 +88,7 @@ export interface ControlPlaneContext {
  * actor. So when no explicit controlContext is wired, audited mutations are attributed
  * to the stdio owner boundary rather than the generic "unknown". A network/multi-tenant
  * transport MUST pass its own authenticated actor instead of relying on these. */
-const STDIO_OWNER_ACTOR = "owner:stdio"
+const STDIO_AGENT_ACTOR = "agent:stdio"
 const STDIO_ORIGIN_SENSE = "stdio"
 
 /** Whether wiring an AuditSink should also stamp a record for an `onboard_agent` trust
@@ -254,7 +255,7 @@ export async function dispatchTool(
   // SECURITY (finding 3 / 3-A): resolve the WHO/WHENCE for an audited mutation. With
   // no explicit context, attribute to the stdio owner boundary (the only actor on an
   // owner-only stdio channel) rather than the generic "unknown".
-  const auditActor = controlContext?.actor ?? STDIO_OWNER_ACTOR
+  const auditActor = controlContext?.actor ?? STDIO_AGENT_ACTOR
   const auditOriginSense = controlContext?.originSense ?? STDIO_ORIGIN_SENSE
 
   switch (name) {
@@ -580,7 +581,14 @@ export async function dispatchTool(
 
     case "connect_to": {
       if (args.trustLevel !== undefined && !TRUST_LEVELS.has(coerceString(args.trustLevel))) return invalidTrustLevel(String(args.trustLevel))
-      const connectTrust = coerceOptionalString(args.trustLevel)
+      // An LLM-driven call links at stranger unless the owner has explicitly confirmed a higher level for family.
+      const connectTrust = coerceOptionalString(args.trustLevel) ?? "stranger"
+      if (connectTrust === "family" && args.operatorConfirmed !== true) {
+        return {
+          result: { ok: false, status: "invalid", message: "linking an agent as family needs the owner's explicit approval: pass operatorConfirmed true once they have given it, or link at a lower level" },
+          isError: true,
+        }
+      }
       // The management-sense control plane (p11 inc2, brick 8). The boundary stays
       // thin — coerce the peer handles + level, resolve the gate's management sense
       // (the stdio path is owner-only ⇒ `local`), and forward to the library, which
@@ -677,14 +685,13 @@ export async function dispatchTool(
           isError: true,
         }
       }
-      if (coerceString(args.fromAgentId).trim() === "") {
-        return { result: { ok: false, status: "invalid", message: "fromAgentId must name the agent the envelope came from" }, isError: true }
-      }
+      const auth = await authenticateImport(store, envelope, coerceOptionalString(args.fromAgentId))
+      if (!auth.ok) return { result: { ok: false, status: "unauthenticated", message: auth.message }, isError: true }
       const result = await importProfileShare(store, {
         envelope,
-        fromAgentId: coerceString(args.fromAgentId),
-        trustOfSource: coerceString(args.trustOfSource) as TrustLevel,
-      })
+        fromAgentId: auth.fromAgentId,
+        trustOfSource: auth.trustOfSource,
+      }, { verifier: auth.verifier })
       return { result, isError: result.ok === false }
     }
 
@@ -825,11 +832,13 @@ export async function dispatchTool(
           isError: true,
         }
       }
+      const auth = await authenticateImport(store, envelope, coerceOptionalString(args.fromAgentId))
+      if (!auth.ok) return { result: { ok: false, status: "unauthenticated", message: auth.message }, isError: true }
       const result = await importMissionShare(missions, {
         envelope,
-        fromAgentId: coerceString(args.fromAgentId),
-        trustOfSource: coerceString(args.trustOfSource) as TrustLevel,
-      })
+        fromAgentId: auth.fromAgentId,
+        trustOfSource: auth.trustOfSource,
+      }, { verifier: auth.verifier })
       return { result, isError: result.ok === false }
     }
 
@@ -880,11 +889,13 @@ export async function dispatchTool(
           isError: true,
         }
       }
+      const auth = await authenticateImport(store, envelope, coerceOptionalString(args.fromAgentId))
+      if (!auth.ok) return { result: { ok: false, status: "unauthenticated", message: auth.message }, isError: true }
       const result = await importCoordination(missions, {
         envelope,
-        fromAgentId: coerceString(args.fromAgentId),
-        trustOfSource: coerceString(args.trustOfSource) as TrustLevel,
-      })
+        fromAgentId: auth.fromAgentId,
+        trustOfSource: auth.trustOfSource,
+      }, { verifier: auth.verifier })
       return { result, isError: result.ok === false }
     }
 
@@ -940,11 +951,13 @@ export async function dispatchTool(
           isError: true,
         }
       }
+      const auth = await authenticateImport(store, envelope, coerceOptionalString(args.fromAgentId))
+      if (!auth.ok) return { result: { ok: false, status: "unauthenticated", message: auth.message }, isError: true }
       const result = await importMissionResult(missions, {
         envelope,
-        fromAgentId: coerceString(args.fromAgentId),
-        trustOfSource: coerceString(args.trustOfSource) as TrustLevel,
-      })
+        fromAgentId: auth.fromAgentId,
+        trustOfSource: auth.trustOfSource,
+      }, { verifier: auth.verifier })
       return { result, isError: result.ok === false }
     }
 

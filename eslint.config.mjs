@@ -24,7 +24,9 @@ export default [
     // import core (share/types/verifier) — the reverse is forbidden so the core
     // stays transport-free and zero-runtime-dep.
     files: ["src/**/*.ts"],
-    ignores: ["src/mailbox/**", "src/a2a-client/**", "src/__tests__/**"],
+    // src/mcp/import-auth.ts is the one deliberate seam: it verifies the DID signature
+    // on inbound import envelopes so the server never trusts a caller-supplied sender.
+    ignores: ["src/mailbox/**", "src/a2a-client/**", "src/__tests__/**", "src/mcp/import-auth.ts"],
     languageOptions: {
       parser: tseslint.parser,
     },

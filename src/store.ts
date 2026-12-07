@@ -22,11 +22,27 @@ export type ExternalIdClaimResult =
   | { ok: false; status: "collision"; existingFriendId: string }
   | { ok: false; status: "not_found" }
 
+/** Options for a friend-record write. `expectedGeneration` makes the write a compare-and-set: the store refuses it
+ * (StaleRecordError) unless the stored record still carries exactly that `recordGeneration`, so a read-modify-write
+ * can never overwrite a concurrent change such as a trust downgrade. */
+export interface PutOptions {
+  expectedGeneration?: number
+}
+
+/** A compare-and-set write lost the race: the stored record changed since the caller read it. Re-read and retry. */
+export class StaleRecordError extends Error {
+  readonly code = "stale_record"
+  constructor(readonly recordId: string) {
+    super("friend record changed since it was read")
+    this.name = "StaleRecordError"
+  }
+}
+
 // Domain-specific store for friend records.
 // Implementations store unified friend records.
 export interface FriendStore {
   get(id: string): Promise<FriendRecord | null>
-  put(id: string, record: FriendRecord): Promise<void>
+  put(id: string, record: FriendRecord, options?: PutOptions): Promise<void>
   delete(id: string): Promise<void>
   findByExternalId(provider: string, externalId: string, tenantId?: string): Promise<FriendRecord | null>
   /** Drop any durable claim that would re-attach this external id to `friendId` on
