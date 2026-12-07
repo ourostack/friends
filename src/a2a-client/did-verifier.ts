@@ -9,6 +9,7 @@
 //   2. TOFU pin (accept + pin on first contact; verify-against-pin thereafter).
 //   3. trust-tiered key-rotation (Fork 11): family/friend auto-accept a SIGNED
 //      successor proof; acquaintance/stranger reject (re-confirm out of band).
+import { retryOnStale } from "../record-update"
 import type { AgentVerifier } from "../verifier"
 import type { FriendStore } from "../store"
 import type { FriendRecord, TrustLevel } from "../types"
@@ -439,6 +440,7 @@ export async function applyAcceptedRotation(input: {
   oldDid: string
   newDid: string
 }): Promise<ApplyRotationResult> {
+  return retryOnStale(async () => {
   const { store, pinStore, oldDid, newDid } = input
   const chain = [oldDid]
   for (;;) {
@@ -481,6 +483,7 @@ export async function applyAcceptedRotation(input: {
     ...(agentMeta ? { agentMeta } : {}),
     updatedAt: new Date().toISOString(),
   }
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
   return { ok: true, record: updated }
+  })
 }

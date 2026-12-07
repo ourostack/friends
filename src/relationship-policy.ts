@@ -1,6 +1,7 @@
 // setRelationshipPreference / removeRelationshipPreference — first-party
 // mutations for FriendRecord.relationshipPolicy (versioned, provenance-tagged
 // preferences with optional expiry).
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import { isIsoDate } from "./grants"
 import type { FriendStore } from "./store"
@@ -69,6 +70,7 @@ export async function setRelationshipPreference(
   input: SetRelationshipPreferenceInput,
   now: Date = new Date(),
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.relationship_preference_set",
@@ -163,8 +165,9 @@ export async function setRelationshipPreference(
     updatedAt: now.toISOString(),
   }
 
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
   return { ok: true, status: "saved", record: updated }
+  })
 }
 
 export async function removeRelationshipPreference(
@@ -173,6 +176,7 @@ export async function removeRelationshipPreference(
   input: RemoveRelationshipPreferenceInput,
   now: Date = new Date(),
 ): Promise<FriendOpResult> {
+  return retryOnStale(async () => {
   emitNervesEvent({
     component: "friends",
     event: "friends.relationship_preference_removed",
@@ -223,6 +227,7 @@ export async function removeRelationshipPreference(
     updatedAt: now.toISOString(),
   }
 
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
   return { ok: true, status: "updated", record: updated }
+  })
 }

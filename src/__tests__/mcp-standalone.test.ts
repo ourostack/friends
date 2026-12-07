@@ -13,6 +13,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ready } from "../a2a-client/sodium"
+import { didKeyIdentityFromEd25519 } from "../a2a-client/did-key"
+import { serializeProof, signEnvelope } from "../a2a-client/sign"
 
 // The bin is built by the `pretest` / `pretest:coverage` hook (D12). Resolve it
 // relative to this test file and fail fast with a clear message if it's missing.
@@ -233,6 +236,9 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
   it("drives the cross-agent moat end-to-end over the spawned bin (room + grant + share + import)", async () => {
     dir = mkdtempSync(join(tmpdir(), "friends-moat-"))
     child = new McpChild(dir)
+    const sodium = await ready()
+    const pair = sodium.crypto_sign_keypair()
+    const peer = didKeyIdentityFromEd25519({ sodium, ed25519Pub: pair.publicKey, ed25519Priv: pair.privateKey })
     await child.request("initialize", {})
 
     // Seed an owner so the bundle is non-empty (the resolver imprint trap), then
@@ -244,7 +250,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
     const jordan = await child.tool("resolve_party", { provider: "aad", externalId: "jordan-aad", displayName: "Jordan", channel: "teams" })
     const jordanId = jordan.payload.friend.id as string
     await child.tool("save_note", { friendId: jordanId, type: "note", key: "role", content: "PM" })
-    await child.tool("onboard_agent", { name: "PeerBot", agentId: "peer-9" })
+    await child.tool("onboard_agent", { name: "PeerBot", agentId: peer.did, trustLevel: "friend" })
 
     // ── resolve_room: put both the owner and Jordan in a group, then resolve it. ──
     await child.tool("upsert_group", {
@@ -259,7 +265,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
     expect(roomNames).toContain("Jordan")
 
     // ── Consent lifecycle: grant notes:safe of Jordan to peer-9, persisted to _grants/. ──
-    const granted = await child.tool("grant_share", { subjectFriendId: jordanId, recipientAgentId: "peer-9", scope: "notes:safe" })
+    const granted = await child.tool("grant_share", { subjectFriendId: jordanId, recipientAgentId: peer.did, scope: "notes:safe" })
     const grantId = granted.payload.id as string
     expect(existsSync(join(dir, "_grants"))).toBe(true) // sibling grant collection wired via --dir
     const shares = await child.tool("list_shares", { subjectFriendId: jordanId })
@@ -268,7 +274,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
     // ── Producer: a notes:safe share of Jordan to peer-9. The "role" note was not
     // marked shareable, so notes:safe carries nothing — but the envelope is still
     // consented + names Jordan by join key. ──
-    const share = await child.tool("share_profile", { friendId: jordanId, toAgentId: "peer-9", scope: "notes:safe" })
+    const share = await child.tool("share_profile", { friendId: jordanId, toAgentId: peer.did, scope: "notes:safe" })
     expect(share.payload.ok).toBe(true)
     expect(share.payload.envelope.subject.displayName).toBe("Jordan")
     expect(share.payload.envelope.fromAgentId).toBe(ownerId) // self from whoami
@@ -277,21 +283,22 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
 
     // ── Consumer: hand-craft an envelope from a FRIEND source and import it. The
     // imported fact lands in importedNotes; first-party notes/trust are untouched. ──
-    const envelope = {
+    const unsigned = {
       subject: { externalIds: [{ provider: "aad", externalId: "jordan-aad", linkedAt: new Date().toISOString() }], displayName: "Jordan" },
-      fromAgentId: "peer-9",
+      fromAgentId: peer.did,
       scope: "notes:all",
-      notes: [{ key: "city", value: "Seattle", originallyAssertedBy: { agentId: "peer-9" } }],
+      notes: [{ key: "city", value: "Seattle", originallyAssertedBy: { agentId: peer.did, trustLevel: "friend" } }],
       issuedAt: new Date().toISOString(),
     }
+    const envelope = { ...unsigned, proof: serializeProof(signEnvelope({ sodium, envelope: unsigned, signerEd25519Priv: peer.ed25519Priv, signerDid: peer.did, signerKeyId: peer.keyId })) }
     // Capture trust immediately BEFORE the import (Jordan was promoted to
     // acquaintance by upsert_group earlier) so we prove the IMPORT leaves it be.
     const before = await child.tool("get_friend", { friendId: jordanId })
     const trustBeforeImport = before.payload.trustLevel as string
-    const imported = await child.tool("import_profile", { envelope, fromAgentId: "peer-9", trustOfSource: "friend" })
+    const imported = await child.tool("import_profile", { envelope })
     expect(imported.payload.status).toBe("imported")
     const after = await child.tool("get_friend", { friendId: jordanId })
-    expect(after.payload.importedNotes["peer-9"].city.value).toBe("Seattle")
+    expect(after.payload.importedNotes[peer.did].city.value).toBe("Seattle")
     expect(after.payload.notes.role.value).toBe("PM") // first-party untouched
     expect(after.payload.trustLevel).toBe(trustBeforeImport) // trust unchanged by import
 

@@ -8,6 +8,7 @@
 // outcome persists in-process and round-trips through a MemoryStore, but a
 // FileFriendStore reload normalizes it away. For an agent record it persists in
 // full. Returns the updated record, or null when the friend is missing.
+import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { AgentMeta, FriendRecord, NoteProvenance, RelationshipOutcome } from "./types"
@@ -25,6 +26,7 @@ export async function recordRelationshipOutcome(
   input: RecordOutcomeInput,
   familiarityDelta?: number,
 ): Promise<FriendRecord | null> {
+  return retryOnStale(async () => {
   const record = await store.get(friendId)
   if (!record) return null
 
@@ -55,7 +57,7 @@ export async function recordRelationshipOutcome(
     agentMeta: { ...meta, outcomes, sharedMissions, familiarity },
     updatedAt: now,
   }
-  await store.put(updated.id, updated)
+  await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
 
   emitNervesEvent({
     component: "friends",
@@ -65,4 +67,5 @@ export async function recordRelationshipOutcome(
   })
 
   return updated
+  })
 }

@@ -4,6 +4,7 @@
 // HTTP agent-card fetch (`fetchA2AAgentCard` / `endpointForCard` / URL parsing)
 // stays harness-side; this helper takes `agentId` and the `a2a` coords directly,
 // so the MCP server can onboard a peer without any network call.
+import { retryOnStale } from "./record-update"
 import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "./observability"
@@ -39,6 +40,7 @@ export async function upsertAgentPeer(
   store: FriendStore,
   input: UpsertAgentPeerInput,
 ): Promise<UpsertAgentPeerResult> {
+  return retryOnStale(async () => {
   const { name, agentId, a2a, bundleName } = input
 
   const existing = await store.findByExternalId("a2a-agent", agentId)
@@ -141,7 +143,7 @@ export async function upsertAgentPeer(
     delete record.delegationGrant
   }
   const settled = dropGrantBelowFamily(record)
-  await store.put(settled.id, settled)
+  await store.put(settled.id, settled, existing ? { expectedGeneration: existing.recordGeneration } : {})
   if (didChanged) {
     emitNervesEvent({
       level: "warn",
@@ -164,6 +166,7 @@ export async function upsertAgentPeer(
     ...(didChanged ? { didChanged: true as const, previousDid } : {}),
     ...(trustRaiseIgnored ? { trustRaiseIgnored: true as const } : {}),
   }
+  })
 }
 
 /** The legacy record grant is never carried below family (finding 10), or a later

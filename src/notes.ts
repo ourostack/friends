@@ -1,3 +1,4 @@
+import { retryOnStale } from "./record-update"
 // applyFriendNote — structured-result port of the harness's `save_friend_note`.
 //
 // Writes a friend's name, a tool preference, or a general note. Returns a
@@ -42,6 +43,7 @@ export async function applyFriendNote(
   }
 
   try {
+    return await retryOnStale(async () => {
     const record = await store.get(friendId)
     if (!record) {
       return { ok: false, status: "not_found", message: "friend record not found" }
@@ -50,7 +52,7 @@ export async function applyFriendNote(
 
     if (type === "name") {
       const updated: FriendRecord = { ...record, name: content, updatedAt: now }
-      await store.put(updated.id, updated)
+      await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
       return { ok: true, status: "saved", record: updated }
     }
 
@@ -68,7 +70,7 @@ export async function applyFriendNote(
         toolPreferences: { ...record.toolPreferences, [key!]: content },
         updatedAt: now,
       }
-      await store.put(updated.id, updated)
+      await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
       return { ok: true, status: "saved", record: updated }
     }
 
@@ -76,7 +78,7 @@ export async function applyFriendNote(
     // Redirect a "name" key to the name field rather than storing it as a note.
     if (key === "name") {
       const updated: FriendRecord = { ...record, name: content, updatedAt: now }
-      await store.put(updated.id, updated)
+      await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
       return { ok: true, status: "redirected_to_name", record: updated }
     }
 
@@ -96,8 +98,9 @@ export async function applyFriendNote(
       },
       updatedAt: now,
     }
-    await store.put(updated.id, updated)
+    await store.put(updated.id, updated, { expectedGeneration: record.recordGeneration })
     return { ok: true, status: "saved", record: updated }
+    })
   } catch (err) {
     return {
       ok: false,

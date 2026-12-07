@@ -186,7 +186,7 @@
         },
         "source": {
           "type": "string",
-          "description": "where this preference came from, e.g. owner:stdio or session-1; required when setting"
+          "description": "where this preference came from, e.g. agent:stdio or session-1; required when setting"
         },
         "expires-at": {
           "type": "string",
@@ -404,7 +404,7 @@
     },
     {
       "name": "connect-to",
-      "summary": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default family for own-fleet). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
+      "summary": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
       "effect": "private",
       "flags": {
         "agent-id": {
@@ -421,13 +421,17 @@
         },
         "trust-level": {
           "type": "enum",
-          "description": "the trust to link at (default family for own-fleet linked agents)",
+          "description": "the trust to link at (default stranger; family needs operatorConfirmed)",
           "values": [
             "family",
             "friend",
             "acquaintance",
             "stranger"
           ]
+        },
+        "operator-confirmed": {
+          "type": "boolean",
+          "description": "set true only after the owner has explicitly approved linking this agent as family"
         },
         "proof": {
           "type": "string",
@@ -512,22 +516,6 @@
         "envelope": {
           "type": "string",
           "description": "the ProfileShareEnvelope to import, as JSON.",
-          "required": true
-        },
-        "from-agent-id": {
-          "type": "string",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "required": true
-        },
-        "trust-of-source": {
-          "type": "enum",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
           "required": true
         }
       }
@@ -705,22 +693,6 @@
           "type": "string",
           "description": "the MissionShareEnvelope to import, as JSON.",
           "required": true
-        },
-        "from-agent-id": {
-          "type": "string",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "required": true
-        },
-        "trust-of-source": {
-          "type": "enum",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "required": true
         }
       }
     },
@@ -778,22 +750,6 @@
           "type": "string",
           "description": "the CoordinationEnvelope to import, as JSON.",
           "required": true
-        },
-        "from-agent-id": {
-          "type": "string",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "required": true
-        },
-        "trust-of-source": {
-          "type": "enum",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "required": true
         }
       }
     },
@@ -849,22 +805,6 @@
         "envelope": {
           "type": "string",
           "description": "the MissionResultEnvelope to import, as JSON.",
-          "required": true
-        },
-        "from-agent-id": {
-          "type": "string",
-          "description": "the agent the envelope arrived from (join-key agentId) — B",
-          "required": true
-        },
-        "trust-of-source": {
-          "type": "enum",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
           "required": true
         }
       }

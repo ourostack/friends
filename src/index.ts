@@ -59,6 +59,9 @@ export type {
   ExternalIdClaimTarget,
   ExternalIdClaimResult,
 } from "./store"
+export { StaleRecordError } from "./store"
+export type { PutOptions } from "./store"
+export { retryOnStale } from "./record-update"
 export type { GrantStore } from "./grant-store"
 export type { MissionStore } from "./mission-store"
 export type { FriendResolverParams } from "./resolver"

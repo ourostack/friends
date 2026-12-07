@@ -4,10 +4,55 @@ import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 
-import { createFriendsMcpServer, getToolSchemas } from "../mcp"
+import { createFriendsMcpServer as createRealServer, getToolSchemas } from "../mcp"
+import { ready } from "../a2a-client/sodium"
+import { didKeyIdentityFromEd25519 } from "../a2a-client/did-key"
+import { serializeProof, signEnvelope } from "../a2a-client/sign"
 import { coerceBool, coerceInt, coerceString, coerceOptionalString } from "../mcp/dispatch"
 import { FileFriendStore, FileGrantStore, grantsDirFor, MemoryAuditSink } from "../index"
 import type { FriendStore, FriendRecord, IdentityProvider, GrantStore, ShareGrant, MissionStore, MissionRecord, ControlPlaneAuditRecord } from "../index"
+
+const sodium = await ready()
+let lastStore: FriendStore | undefined
+const createFriendsMcpServer: typeof createRealServer = (options) => {
+  lastStore = options.store
+  return createRealServer(options)
+}
+
+/** A deterministic did:key sender for a test agent name. */
+function senderFor(name: string) {
+  const seed = sodium.crypto_generichash(32, name)
+  const pair = sodium.crypto_sign_seed_keypair(seed)
+  return didKeyIdentityFromEd25519({ sodium, ed25519Pub: pair.publicKey, ed25519Priv: pair.privateKey })
+}
+
+/** The import tools take the signed envelope alone: sender and trust come from the signature and the store. */
+async function signedImportArgs(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const name = args.fromAgentId
+  const raw = args.envelope
+  if (typeof name !== "string" || name.trim() === "" || args.trustOfSource === undefined) return args
+  const parsed = typeof raw === "string" ? (() => { try { return JSON.parse(raw) } catch { return undefined } })() : raw
+  if (!parsed || typeof parsed !== "object") return args
+  const sender = senderFor(name)
+  if (args.trustOfSource !== "stranger" && lastStore && !(await lastStore.findByExternalId("a2a-agent", sender.did))) {
+    await lastStore.put(`peer-${name}`, {
+      id: `peer-${name}`,
+      name,
+      role: "agent-peer",
+      kind: "agent",
+      trustLevel: args.trustOfSource as FriendRecord["trustLevel"],
+      connections: [],
+      externalIds: [{ provider: "a2a-agent", externalId: sender.did, linkedAt: "2026-03-14T18:00:00.000Z" }],
+      createdAt: "2026-03-14T18:00:00.000Z",
+      updatedAt: "2026-03-14T18:00:00.000Z",
+      schemaVersion: 1,
+    } as unknown as FriendRecord)
+  }
+  const body: Record<string, unknown> = { ...(parsed as Record<string, unknown>), fromAgentId: sender.did }
+  delete body.proof
+  body.proof = serializeProof(signEnvelope({ sodium, envelope: body, signerEd25519Priv: sender.ed25519Priv, signerDid: sender.did, signerKeyId: sender.keyId }))
+  return { envelope: typeof raw === "string" ? JSON.stringify(body) : body }
+}
 
 // ── In-memory JSON-RPC/stdio harness ──
 // The server processes `data` synchronously in its listener, so after writing a
@@ -90,7 +135,8 @@ class Harness {
   }
 
   /** Call a tool and return the parsed JSON payload from result.content[0].text. */
-  async tool(name: string, args: Record<string, unknown>, id = nextId()): Promise<{ payload: unknown; isError: boolean }> {
+  async tool(name: string, rawArgs: Record<string, unknown>, id = nextId()): Promise<{ payload: unknown; isError: boolean }> {
+    const args = name.startsWith("import_") ? await signedImportArgs(rawArgs) : rawArgs
     const res = await this.call({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })
     const result = res.result as { content: Array<{ type: string; text: string }>; isError: boolean }
     return { payload: JSON.parse(result.content[0].text), isError: result.isError }
@@ -1065,16 +1111,15 @@ describe("tools/call dispatch — control-plane audit wiring (finding 3)", () =>
     expect(audit.list()[0]).toMatchObject({ actor: "operator-alias", originSense: "management" })
   })
 
-  it("defaults the actor/originSense to the stdio owner boundary when no controlContext is given (finding 3-A)", async () => {
+  it("defaults the actor to the agent (never the owner) on the stdio boundary when no controlContext is given (finding 3-A)", async () => {
     const store = makeStore()
     const owner = seedOwner(store)
     const audit = new MemoryAuditSink()
     startAudited(store, audit)
     await h.tool("set_trust", { friendId: owner.id, trustLevel: "friend" })
     const rec = audit.list()[0]
-    // The stdio transport is owner-only (finding 3-A): default actor/originSense
-    // reflect the local owner driving the CLI rather than the literal "unknown".
-    expect(rec.actor).toBe("owner:stdio")
+    // Tool calls come from the agent's model, so they are attributed to the agent, not to the owner.
+    expect(rec.actor).toBe("agent:stdio")
     expect(rec.originSense).toBe("stdio")
   })
 
@@ -1205,10 +1250,23 @@ describe("tools/call dispatch — connect_to (p11 inc2)", () => {
     const payload = r.payload as { ok: boolean; status: string; record: FriendRecord }
     expect(payload.ok).toBe(true)
     expect(payload.status).toBe("connected")
-    expect(payload.record.trustLevel).toBe("family") // own-fleet default
+    expect(payload.record.trustLevel).toBe("stranger") // links at stranger unless the owner confirms more
     const records = audit.list()
     expect(records).toHaveLength(1)
-    expect(records[0]).toMatchObject({ action: "connect", level: "family", originSense: "stdio", actor: "owner:stdio" })
+    expect(records[0]).toMatchObject({ action: "connect", level: "stranger", originSense: "stdio", actor: "agent:stdio" })
+  })
+
+  it("links as family only with the owner's explicit confirmation", async () => {
+    const store = makeStore()
+    seedOwner(store)
+    start(store, new MemoryAuditSink())
+    const refused = await h.tool("connect_to", { agentId: "peer-1", name: "Peer One", trustLevel: "family" })
+    expect(refused.isError).toBe(true)
+    expect((refused.payload as { status: string }).status).toBe("invalid")
+    expect(await store.findByExternalId("a2a-agent", "peer-1")).toBeNull()
+    const allowed = await h.tool("connect_to", { agentId: "peer-1", name: "Peer One", trustLevel: "family", operatorConfirmed: true })
+    expect(allowed.isError).toBe(false)
+    expect((allowed.payload as { record: FriendRecord }).record.trustLevel).toBe("family")
   })
 
   it("honors an explicit trustLevel arg on the link", async () => {
@@ -1491,7 +1549,7 @@ describe("moat tools/call dispatch", () => {
     expect(r.isError).toBe(false)
     const payload = r.payload as { ok: boolean; status: string; record: FriendRecord }
     expect(payload.status).toBe("imported")
-    expect(payload.record.importedNotes?.source.role.value).toBe("PM")
+    expect(payload.record.importedNotes?.[senderFor("source").did].role.value).toBe("PM")
   })
 
   it("import_profile: accepts a string-encoded envelope", async () => {
@@ -1533,11 +1591,10 @@ describe("moat tools/call dispatch", () => {
       scope: "identity",
       issuedAt: NOW,
     }
-    for (const fromAgentId of ["", "  "]) {
-      const anonymous = await h.tool("import_profile", { envelope: good, fromAgentId, trustOfSource: "friend" })
-      expect(anonymous.isError).toBe(true)
-      expect((anonymous.payload as { status: string }).status).toBe("invalid")
-    }
+    // An unsigned envelope names no sender, so nothing is imported.
+    const anonymous = await h.tool("import_profile", { envelope: good })
+    expect(anonymous.isError).toBe(true)
+    expect((anonymous.payload as { status: string }).status).toBe("unauthenticated")
     for (const payload of [{ notes: [{ key: "__proto__", value: "v" }] }, { notes: { length: 1 } }, { notes: [null] }, { notes: "abc" }, { notes: [{ key: "k" }] }, { outcomes: {} }]) {
       const r = await h.tool("import_profile", { envelope: { ...good, scope: "notes:safe", ...payload }, fromAgentId: "source", trustOfSource: "friend" })
       expect(r.isError, JSON.stringify(payload)).toBe(true)
@@ -1997,7 +2054,7 @@ describe("mission tools/call dispatch", () => {
     expect(r.isError).toBe(false)
     const payload = r.payload as { ok: boolean; status: string; record: MissionRecord }
     expect(payload.status).toBe("imported")
-    expect(payload.record.importedLearnings?.["agent-a"].gotcha.value).toBe("from-a")
+    expect(payload.record.importedLearnings?.[senderFor("agent-a").did].gotcha.value).toBe("from-a")
   })
 
   it("import_mission: surfaces an untrusted_source refusal as isError", async () => {
@@ -2112,7 +2169,7 @@ describe("mission tools/call dispatch", () => {
   })
 
   it("import_result: lands B's deliverable on A's mission (correlated to a first-party delegation whose assignee is B)", async () => {
-    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: "agent-b" }, provenance: { origin: "first_party" } } } })
+    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: senderFor("agent-b").did }, provenance: { origin: "first_party" } } } })
     const missions = makeMissionStore([missionWithDelegation])
     start(ownerStore(), undefined, missions)
     const envelope = JSON.stringify({ subject: { missionKey: "PROJ-1234", title: "Ship it" }, fromAgentId: "agent-b", requestId: "req-1", result: { requestId: "req-1", summary: "Auth audited - 2 findings" }, issuedAt: NOW })
@@ -2121,11 +2178,11 @@ describe("mission tools/call dispatch", () => {
     const payload = r.payload as { ok: boolean; status: string; record: MissionRecord }
     expect(payload.ok).toBe(true)
     expect(payload.status).toBe("imported")
-    expect(payload.record.importedResults!["agent-b"]["req-1"].summary).toBe("Auth audited - 2 findings")
+    expect(payload.record.importedResults![senderFor("agent-b").did]["req-1"].summary).toBe("Auth audited - 2 findings")
   })
 
   it("import_result: a second, different result for the same request answers noop and keeps the first (#224)", async () => {
-    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: "agent-b" }, provenance: { origin: "first_party" } } } })
+    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: senderFor("agent-b").did }, provenance: { origin: "first_party" } } } })
     const missions = makeMissionStore([missionWithDelegation])
     start(ownerStore(), undefined, missions)
     const envelopeOf = (summary: string) => ({ subject: { missionKey: "PROJ-1234", title: "Ship it" }, fromAgentId: "agent-b", requestId: "req-1", result: { requestId: "req-1", summary }, issuedAt: NOW })
@@ -2134,11 +2191,11 @@ describe("mission tools/call dispatch", () => {
     const second = await h.tool("import_result", { envelope: envelopeOf("second"), fromAgentId: "agent-b", trustOfSource: "friend" })
     expect(second.isError).toBe(false)
     expect(second.payload).toMatchObject({ ok: true, status: "noop" })
-    expect((await missions.get("m-1"))?.importedResults?.["agent-b"]?.["req-1"]?.summary).toBe("first")
+    expect((await missions.get("m-1"))?.importedResults?.[senderFor("agent-b").did]?.["req-1"]?.summary).toBe("first")
   })
 
   it("import_result: an envelope it can't correlate or read is invalid and lands nothing (#224)", async () => {
-    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: "agent-b" }, provenance: { origin: "first_party" } } } })
+    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: senderFor("agent-b").did }, provenance: { origin: "first_party" } } } })
     const missions = makeMissionStore([missionWithDelegation])
     start(ownerStore(), undefined, missions)
     const good = { subject: { missionKey: "PROJ-1234", title: "Ship it" }, fromAgentId: "agent-b", requestId: "req-1", result: { requestId: "req-1", summary: "x" }, issuedAt: NOW }
@@ -2195,7 +2252,7 @@ describe("mission tools/call dispatch", () => {
 
   it("import_result: assignee_mismatch when a trusted NON-assignee submits a result for a real requestId (finding 1, isError true)", async () => {
     // A delegated req-1 to agent-b; a different trusted peer agent-c tries to inject a result.
-    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: "agent-b" }, provenance: { origin: "first_party" } } } })
+    const missionWithDelegation = missionOf({ delegations: { "req-1": { task: { requestId: "req-1", summary: "Audit auth" }, assignee: { agentId: senderFor("agent-b").did }, provenance: { origin: "first_party" } } } })
     const missions = makeMissionStore([missionWithDelegation])
     start(ownerStore(), undefined, missions)
     const envelope = JSON.stringify({ subject: { missionKey: "PROJ-1234", title: "Ship it" }, fromAgentId: "agent-c", requestId: "req-1", result: { requestId: "req-1", summary: "forged" }, issuedAt: NOW })
@@ -2404,7 +2461,7 @@ describe("coordination tools/call dispatch (brick 5)", () => {
     expect(r.isError).toBe(false)
     const payload = r.payload as { ok: boolean; status: string; record: MissionRecord }
     expect(payload.status).toBe("assigned")
-    expect(payload.record.coordination?.assignee?.agentId).toBe("agent-a")
+    expect(payload.record.coordination?.assignee?.agentId).toBe(senderFor("agent-a").did)
   })
 
   it("import_coordination: surfaces an untrusted_source refusal as isError", async () => {
@@ -2587,7 +2644,7 @@ describe("set_preference, set_access, github provider, and mixed-room upsert_gro
       admissionState: "active",
       initiativePolicy: "proactive",
       capabilityProfileId: "operator-full",
-      actor: "owner:stdio",
+      actor: "agent:stdio",
       originSense: "stdio",
     })
 

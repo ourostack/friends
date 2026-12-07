@@ -138,22 +138,18 @@ export const cliInput: Readonly<Record<string, Readonly<Record<string, string>>>
   "link-identity": { "friend-id": "friendId", "external-id": "externalId", "tenant-id": "tenantId" },
   "unlink-identity": { "friend-id": "friendId", "external-id": "externalId" },
   "onboard-agent": { "agent-id": "agentId", "trust-level": "trustLevel", "bundle-name": "bundleName" },
-  "connect-to": { "agent-id": "agentId", "trust-level": "trustLevel" },
+  "connect-to": { "agent-id": "agentId", "trust-level": "trustLevel", "operator-confirmed": "operatorConfirmed" },
   "resolve-room": { "group-external-id": "groupExternalId" },
   "share-profile": { "friend-id": "friendId", "to-agent-id": "toAgentId" },
-  "import-profile": { "from-agent-id": "fromAgentId", "trust-of-source": "trustOfSource" },
   "grant-share": { "subject-key": "subjectKey", "recipient-agent-id": "recipientAgentId", "expires-at": "expiresAt" },
   "revoke-share": { "grant-id": "grantId" },
   "list-shares": { "subject-key": "subjectKey", "recipient-agent-id": "recipientAgentId", "effective-only": "effectiveOnly" },
   "record-mission": { "mission-key": "missionKey" },
   "get-mission": { "mission-id": "missionId" },
   "share-mission": { "mission-id": "missionId", "to-agent-id": "toAgentId" },
-  "import-mission": { "from-agent-id": "fromAgentId", "trust-of-source": "trustOfSource" },
   "coordinate": { "mission-id": "missionId", "to-agent-id": "toAgentId", "proposed-assignee": "proposedAssignee" },
-  "import-coordination": { "from-agent-id": "fromAgentId", "trust-of-source": "trustOfSource" },
   "get-coordination": { "mission-id": "missionId" },
   "send-result": { "mission-id": "missionId", "to-agent-id": "toAgentId", "request-id": "requestId" },
-  "import-result": { "from-agent-id": "fromAgentId", "trust-of-source": "trustOfSource" },
 };
 
 // A list, group or one-of field comes in on the CLI as one JSON string; fromCli parses it.

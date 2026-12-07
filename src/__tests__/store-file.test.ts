@@ -580,8 +580,8 @@ describe("FileFriendStore", () => {
       expect(await storeOverClobberedDir().findByExternalId("aad", "x")).toBeNull()
     })
 
-    it("hasAnyFriends returns false", async () => {
-      expect(await storeOverClobberedDir().hasAnyFriends()).toBe(false)
+    it("hasAnyFriends rejects (fails closed) instead of reporting an empty store", async () => {
+      await expect(storeOverClobberedDir().hasAnyFriends()).rejects.toThrow()
     })
 
     it("listAll returns an empty array", async () => {

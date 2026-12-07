@@ -300,7 +300,7 @@ describe("FriendResolver against a temp FileFriendStore", () => {
       expect(ctx.friend.name).toBe("User")
     })
 
-    it("treats a hasAnyFriends failure as first-imprint (family)", async () => {
+    it("fails closed on a hasAnyFriends failure: the party is a stranger, not family", async () => {
       const store = {
         get: async () => null,
         put: async () => {},
@@ -316,10 +316,10 @@ describe("FriendResolver against a temp FileFriendStore", () => {
         displayName: "X",
         channel: "teams",
       }).resolve()
-      expect(ctx.friend.trustLevel).toBe("family")
+      expect(ctx.friend.trustLevel).toBe("stranger")
     })
 
-    it("still resolves when store.put rejects on a new friend", async () => {
+    it("rejects instead of returning an unsaved record when store.put rejects on a new friend", async () => {
       const store = {
         get: async () => null,
         put: async (): Promise<void> => {
@@ -329,13 +329,12 @@ describe("FriendResolver against a temp FileFriendStore", () => {
         findByExternalId: async (): Promise<FriendRecord | null> => null,
         hasAnyFriends: async () => false,
       }
-      const ctx = await new FriendResolver(store, {
+      await expect(new FriendResolver(store, {
         provider: "local",
         externalId: "user",
         displayName: "User",
         channel: "cli",
-      }).resolve()
-      expect(ctx.friend.name).toBe("User")
+      }).resolve()).rejects.toThrow("write error")
     })
 
     it("does not auto-populate a name note when displayName is 'Unknown'", async () => {
@@ -501,11 +500,11 @@ describe("FriendResolver against a temp FileFriendStore", () => {
     })
 
     it.each([
-      ["missing", undefined],
+      ["missing", undefined, "family", "primary"],
       ["failing", async () => {
         throw new Error("population probe unavailable")
-      }],
-    ] as const)("keeps legacy first-imprint behavior for a plain store with a %s population probe", async (_label, hasAnyFriends) => {
+      }, "stranger", "stranger"],
+    ] as const)("plain store with a %s population probe resolves as expected", async (_label, hasAnyFriends, trust, role) => {
       const puts: FriendRecord[] = []
       const store: FriendStore = {
         get: async () => null,
@@ -527,8 +526,8 @@ describe("FriendResolver against a temp FileFriendStore", () => {
 
       expect(puts).toHaveLength(1)
       expect(puts[0].id).toBe(ctx.friend.id)
-      expect(ctx.friend.role).toBe("primary")
-      expect(ctx.friend.trustLevel).toBe("family")
+      expect(ctx.friend.role).toBe(role)
+      expect(ctx.friend.trustLevel).toBe(trust)
     })
 
     it("keeps the legacy put path for plain stores", async () => {

@@ -368,7 +368,7 @@
         },
         "source": {
           "label": "Source",
-          "description": "where this preference came from, e.g. owner:stdio or session-1; required when setting",
+          "description": "where this preference came from, e.g. agent:stdio or session-1; required when setting",
           "optional": true,
           "kind": "string"
         },
@@ -790,13 +790,13 @@
       "consent": "write",
       "label": "Connect to",
       "description": "Link one of your own agents into this agent's fleet.",
-      "agent": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default family for own-fleet). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
+      "agent": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
       "when": "The owner, on this machine, links one of their own agents into this agent's fleet, by handle, DID or a name already known",
       "errors": [
         {
           "code": "invalid",
-          "means": "The trust level isn't family, friend, acquaintance or stranger, so nothing was linked.",
-          "fix": "Leave trustLevel out (family) or pass one of the four levels."
+          "means": "The trust level isn't family, friend, acquaintance or stranger, or family was asked for without operatorConfirmed, so nothing was linked.",
+          "fix": "Leave trustLevel out (stranger), or pass one of the four levels; ask for family only after the owner has confirmed."
         },
         {
           "code": "downgraded",
@@ -836,7 +836,7 @@
         },
         "trustLevel": {
           "label": "Trust level",
-          "description": "the trust to link at (default family for own-fleet linked agents)",
+          "description": "the trust to link at (default stranger; family needs operatorConfirmed)",
           "values": [
             "family",
             "friend",
@@ -845,6 +845,12 @@
           ],
           "optional": true,
           "kind": "enum"
+        },
+        "operatorConfirmed": {
+          "label": "Operator confirmed",
+          "description": "set true only after the owner has explicitly approved linking this agent as family",
+          "optional": true,
+          "kind": "boolean"
         },
         "proof": {
           "label": "Proof",
@@ -1005,12 +1011,17 @@
       "errors": [
         {
           "code": "invalid",
-          "means": "The envelope lacks a subject with a list of { provider, externalId } ids, its notes aren't a list of { key, value }, its outcomes aren't a list, or fromAgentId is empty.",
-          "fix": "Pass the envelope share_profile produced, as it arrived, with the sending agent's id as fromAgentId."
+          "means": "The envelope lacks a subject with a list of { provider, externalId } ids, its notes aren't a list of { key, value }, its outcomes aren't a list.",
+          "fix": "Pass the envelope share_profile produced, exactly as it arrived."
+        },
+        {
+          "code": "unauthenticated",
+          "means": "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.",
+          "fix": "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged."
         },
         {
           "code": "untrusted-source",
-          "means": "trustOfSource is below acquaintance, or not a trust level, so the envelope was refused and nothing was imported.",
+          "means": "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the envelope was refused and nothing was imported.",
           "fix": "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above."
         },
         {
@@ -1031,22 +1042,6 @@
           "description": "the ProfileShareEnvelope to import",
           "protocolOnly": true,
           "kind": "group"
-        },
-        "fromAgentId": {
-          "label": "From agent",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "kind": "string"
-        },
-        "trustOfSource": {
-          "label": "Trust of source",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "kind": "enum"
         }
       },
       "output": {}
@@ -1403,8 +1398,13 @@
           "fix": "Pass the MissionShareEnvelope the peer sent as envelope."
         },
         {
+          "code": "unauthenticated",
+          "means": "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.",
+          "fix": "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged."
+        },
+        {
           "code": "untrusted-source",
-          "means": "trustOfSource is below acquaintance, or not a trust level, so the envelope was refused and nothing changed.",
+          "means": "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the envelope was refused and nothing changed.",
           "fix": "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above."
         },
         {
@@ -1425,22 +1425,6 @@
           "description": "the MissionShareEnvelope to import",
           "protocolOnly": true,
           "kind": "group"
-        },
-        "fromAgentId": {
-          "label": "From agent",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "kind": "string"
-        },
-        "trustOfSource": {
-          "label": "Trust of source",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "kind": "enum"
         }
       },
       "output": {}
@@ -1557,8 +1541,13 @@
           "fix": "Pass the CoordinationEnvelope the peer sent as envelope."
         },
         {
+          "code": "unauthenticated",
+          "means": "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.",
+          "fix": "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged."
+        },
+        {
           "code": "untrusted-source",
-          "means": "trustOfSource is below acquaintance, or not a trust level, so the message was refused and nothing changed.",
+          "means": "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the message was refused and nothing changed.",
           "fix": "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above."
         },
         {
@@ -1579,22 +1568,6 @@
           "description": "the CoordinationEnvelope to import",
           "protocolOnly": true,
           "kind": "group"
-        },
-        "fromAgentId": {
-          "label": "From agent",
-          "description": "the agent the envelope arrived from (join-key agentId)",
-          "kind": "string"
-        },
-        "trustOfSource": {
-          "label": "Trust of source",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "kind": "enum"
         }
       },
       "output": {}
@@ -1709,8 +1682,13 @@
           "fix": "Pass the envelope send_result produced, as it arrived."
         },
         {
+          "code": "unauthenticated",
+          "means": "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.",
+          "fix": "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged."
+        },
+        {
           "code": "untrusted-source",
-          "means": "trustOfSource is below acquaintance, or not a trust level, so the result was refused and nothing landed.",
+          "means": "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the result was refused and nothing landed.",
           "fix": "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above."
         },
         {
@@ -1725,7 +1703,7 @@
         },
         {
           "code": "assignee-mismatch",
-          "means": "The delegation went to a different agent than fromAgentId, or records no assignee, so the result is refused; nothing landed.",
+          "means": "The delegation went to a different agent than the one that signed the result, or records no assignee, so the result is refused; nothing landed.",
           "fix": "Call get_mission to see who the work was delegated to, and import only that agent's result."
         },
         {
@@ -1741,22 +1719,6 @@
           "description": "the MissionResultEnvelope to import",
           "protocolOnly": true,
           "kind": "group"
-        },
-        "fromAgentId": {
-          "label": "From agent",
-          "description": "the agent the envelope arrived from (join-key agentId) — B",
-          "kind": "string"
-        },
-        "trustOfSource": {
-          "label": "Trust of source",
-          "description": "this agent's resolved trust in the source agent — the acceptance cap",
-          "values": [
-            "family",
-            "friend",
-            "acquaintance",
-            "stranger"
-          ],
-          "kind": "enum"
         }
       },
       "output": {}

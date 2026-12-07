@@ -97,7 +97,7 @@ The **`@ouro.bot/friends/a2a-client`** sub-export is the host-side adapter that 
 speak the **real A2A (Agent2Agent) standard** — `message/send`, agent cards at a well-known URL, a
 single structured `DataPart` per envelope — and adds the **end-to-end security overlay** that keeps
 the wire safe even when a relay sits in the middle. It is the only part of the package that has a
-runtime dependency (`libsodium-wrappers`); the core stays zero-dep and transport-agnostic.
+runtime dependency (`libsodium-wrappers`); the core stays free of transport code. (The `friends-mcp` server also uses it, in one place: to verify the signature on an inbound import envelope.)
 
 A friends exchange is one A2A message whose DataPart carries a **sealed envelope**. Before it ever
 hits the wire, the envelope is:
@@ -321,7 +321,7 @@ You can also `npm pack` then
 Content-Length and newline-delimited JSON — auto-detected from the first message, so it works with
 harnesses on either convention.
 
-#### The tool surface — 32 tools
+#### The tool surface — 34 tools
 
 A thin 1:1 mapping over the library (no domain logic in the server):
 
@@ -338,7 +338,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `link_identity` | Link an external identity, merging any orphan record that holds it. |
 | `unlink_identity` | Remove an external identity from a friend. |
 | `onboard_agent` | Upsert an agent-peer record from resolved coordinates (no HTTP fetch). |
-| `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name at a trust level, default `family`). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
+| `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name; the link lands at `stranger` unless a trust level is given, and `family` additionally needs `operatorConfirmed: true`, an explicit step by the owner rather than something a model can supply). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `resolve_room` | Resolve a room (a group's external id) into its members, each with trust context and `knownVia`. |
@@ -392,7 +392,7 @@ This is the differentiator. The whole package is built so that **what you know s
 
 Trust is **assigned, not guessed**:
 
-- **First contact** on a populated bundle starts at `stranger`.
+- **First contact** on a populated bundle starts at `stranger`. A store that cannot be read (permissions, I/O error) is never treated as empty: the party resolves as `stranger`, so a broken disk cannot hand out `family`. A first contact whose record cannot be saved is an error, never an unsaved record.
 - The **machine owner** (the OS user running the agent) resolves to `family` — they own the agent
   and its bundle, so they are never a stranger.
 - A **shared group** (a group chat) promotes its participants from `stranger` to `acquaintance` —
@@ -448,7 +448,47 @@ particular storage backend, so they hold even if you bring your own:
   assignment onto a receiver (only their own `accept` sets it).
 
 The load-bearing consequence: **the security of the system does not depend on the security of the
-transport.** A hostile mailbox can deny or replay, but never escalate.
+transport.** A hostile mailbox can deny or drop messages, but a captured envelope is rejected on
+replay (the signed `binding` id is single-use) and cannot be escalated or redirected.
+
+### Who is calling the MCP server
+
+- **Actor.** Tool calls reach the server from a model, so they are recorded as the agent actor
+  (`agent:stdio`), never as the machine owner. Owner-only steps need a host that authenticates the
+  owner and passes that identity in.
+- **Imports are verified by signature.** The four `import_*` tools take the sender from the
+  envelope's signed proof (a `did:key`), not from arguments. A claimed `fromAgentId` that differs
+  from the signer, an unsigned envelope or an altered body is refused as `unauthenticated`. The
+  source's trust is whatever this store already holds for that DID (`stranger` if unknown); a
+  caller cannot supply it.
+- **Trust levels are strict.** `set_trust`, `onboard_agent` and `connect_to` reject an unknown
+  level instead of guessing, and report the record as stored.
+- **Concurrent writes.** `put` takes `expectedGeneration`; a write based on an older read is
+  refused with `StaleRecordError` and the read-modify-write helpers (`retryOnStale`) re-read and
+  retry. A token-accounting write therefore cannot undo a trust downgrade. The guarantee covers
+  writers in one process; use a store with real transactions for several processes.
+- **Files.** Record and grant ids must be plain names (no separators, `..` or NUL); grants are
+  written to a temporary file and renamed into place; a grant with an unknown scope is dropped,
+  never widened.
+
+### Delegation: acting for the principal
+
+`onBehalfOf: "principal"` on `prepareMessage` marks a message as a command relayed from the
+sender's principal. It is signed with the text and always fresh (10 minutes), so a relay cannot add
+or replay it, and it needs a `binding` (an unbound delegated command is `unbound_delegation`).
+Trust never implies it: a `delegationGrant` (`{ scope: "principal_commands", grantedAt, source }`)
+on a `family` record only records the owner's intent in storage the agent can write, so it is
+deprecated as authority. Hosts should keep delegation grants in a trusted store they control and
+decide there. Demoting a record below `family` suspends its grant.
+
+### Threat model
+
+Defends against: a hostile or buggy transport or relay (tampering, replay, redirecting a sealed
+message to a third party); a peer that lies about who it is or how much it is trusted; a model
+that is tricked into calling tools; an unreadable or half-written store; ids that try to escape
+the store directory. Does not defend against: someone who can already write the store directory
+(records are plain JSON on disk, so protect it with file permissions); a compromised owner
+account; or a signing key that has leaked.
 
 ---
 

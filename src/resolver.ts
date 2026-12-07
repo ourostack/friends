@@ -130,16 +130,19 @@ export class FriendResolver {
         )
         if (migrationMatch) {
           const now = new Date().toISOString()
-          migrationMatch.externalIds.push({
-            provider: this.params.provider,
-            externalId: this.params.externalId,
-            linkedAt: now,
-          })
-          migrationMatch.updatedAt = now
+          const migrated: FriendRecord = {
+            ...migrationMatch,
+            externalIds: [
+              ...migrationMatch.externalIds,
+              { provider: this.params.provider, externalId: this.params.externalId, linkedAt: now },
+            ],
+            updatedAt: now,
+          }
           try {
-            await this.store.put(migrationMatch.id, migrationMatch)
+            await this.store.put(migrated.id, migrated, { expectedGeneration: migrationMatch.recordGeneration })
           } catch {
-            // best-effort persist
+            // The migration did not persist: hand back the stored record, never an unsaved edit of it.
+            return migrationMatch
           }
           emitNervesEvent({
             component: "friends",
@@ -147,7 +150,7 @@ export class FriendResolver {
             message: `migrated local friend identity from hostname format to username-only`,
             meta: { friendId: migrationMatch.id, newExternalId: this.params.externalId },
           })
-          return migrationMatch
+          return migrated
         }
         /* v8 ignore stop */
       } catch {
@@ -169,21 +172,24 @@ export class FriendResolver {
       this.params.tenantId ? [this.params.tenantId] : []
 
     const claimStore = isExternalIdClaimStore(this.store) ? this.store : undefined
+    // The first friend imprinted on an empty store becomes family. A store that can't be read is not an empty store:
+    // when the check fails the party is NOT the first imprint and lands as a stranger.
     let isFirstImprint = false
-    if (claimStore) {
-      if (typeof claimStore.hasAnyFriends === "function") {
-        isFirstImprint = !(await claimStore.hasAnyFriends())
-      }
-    } else {
-      let hasAnyFriends = false
+    if (typeof this.store.hasAnyFriends === "function") {
       try {
-        if (typeof this.store.hasAnyFriends === "function") {
-          hasAnyFriends = await this.store.hasAnyFriends()
-        }
-      } catch {
-        hasAnyFriends = false
+        isFirstImprint = !(await this.store.hasAnyFriends())
+      } catch (err) {
+        if (claimStore) throw err
+        emitNervesEvent({
+          level: "error",
+          event: "friends.first_imprint_check_failed",
+          component: "friends",
+          message: "could not read the friend store; treating the party as a stranger",
+          meta: { reason: err instanceof Error ? err.message : String(err) },
+        })
       }
-      isFirstImprint = !hasAnyFriends
+    } else if (!claimStore) {
+      isFirstImprint = true
     }
 
     const isA2AAgent = this.params.provider === "a2a-agent"
@@ -283,7 +289,7 @@ export class FriendResolver {
       throw new Error(`friend resolution claim target missing for ${claimIdentity}`)
     }
 
-    // Persist -- log and continue on failure (D16)
+    // A record that didn't persist is never returned: the caller would act on a relationship that doesn't exist.
     try {
       await this.store.put(friend.id, friend)
     } catch (err) {
@@ -294,6 +300,7 @@ export class FriendResolver {
         message: "failed to persist friend record",
         meta: { reason: err instanceof Error ? err.message : String(err) },
       })
+      throw err
     }
 
     return friend

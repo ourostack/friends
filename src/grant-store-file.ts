@@ -6,6 +6,7 @@
 import * as fs from "fs"
 import * as fsPromises from "fs/promises"
 import * as path from "path"
+import { randomUUID } from "crypto"
 import { emitNervesEvent } from "./observability"
 import type { GrantStore } from "./grant-store"
 import type { ShareGrant } from "./types"
@@ -52,11 +53,16 @@ export class FileGrantStore implements GrantStore {
   async put(id: string, grant: ShareGrant): Promise<void> {
     if (!isSafeRecordId(id)) throw new Error("grant id is invalid")
     if (!isShareScope(grant.scope)) throw new Error("grant scope is invalid")
-    await fsPromises.writeFile(
-      path.join(this.grantsPath, `${id}.json`),
-      JSON.stringify(this.normalize(grant, id)!, null, 2),
-      "utf-8",
-    )
+    // Write beside the target and rename over it, so a crash or concurrent reader sees the old grant or the new one,
+    // never a torn file (a torn grant reads as no grant, silently dropping consent).
+    const target = path.join(this.grantsPath, `${id}.json`)
+    const tempPath = `${target}.${randomUUID()}.tmp`
+    try {
+      await fsPromises.writeFile(tempPath, JSON.stringify(this.normalize(grant, id)!, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" })
+      await fsPromises.rename(tempPath, target)
+    } finally {
+      await fsPromises.rm(tempPath, { force: true })
+    }
   }
 
   async delete(id: string): Promise<void> {

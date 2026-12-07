@@ -803,7 +803,7 @@ public struct SetPreferenceIntent: AppIntent {
     public var key: String
     @Parameter(title: "Provenance", description: "how the preference was established (stated > observed > default); required when setting")
     public var provenance: SetPreferenceProvenanceValue?
-    @Parameter(title: "Source", description: "where this preference came from, e.g. owner:stdio or session-1; required when setting")
+    @Parameter(title: "Source", description: "where this preference came from, e.g. agent:stdio or session-1; required when setting")
     public var source: String?
     @Parameter(title: "Expires at", description: "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true")
     public var expiresAt: String?
@@ -1614,12 +1614,14 @@ public struct ConnectToInput: Codable, Sendable, Hashable {
     public var did: String?
     public var name: String?
     public var trustLevel: ConnectToTrustLevelValue?
+    public var operatorConfirmed: Bool?
     public var proof: String?
-    public init(agentId: String? = nil, did: String? = nil, name: String? = nil, trustLevel: ConnectToTrustLevelValue? = nil, proof: String? = nil) {
+    public init(agentId: String? = nil, did: String? = nil, name: String? = nil, trustLevel: ConnectToTrustLevelValue? = nil, operatorConfirmed: Bool? = nil, proof: String? = nil) {
         self.agentId = agentId
         self.did = did
         self.name = name
         self.trustLevel = trustLevel
+        self.operatorConfirmed = operatorConfirmed
         self.proof = proof
     }
 }
@@ -1655,8 +1657,10 @@ public struct ConnectToIntent: AppIntent {
     public var did: String?
     @Parameter(title: "Name", description: "the peer's colloquial name (resolves ONLY by matching an existing record — never fabricated)")
     public var name: String?
-    @Parameter(title: "Trust level", description: "the trust to link at (default family for own-fleet linked agents)")
+    @Parameter(title: "Trust level", description: "the trust to link at (default stranger; family needs operatorConfirmed)")
     public var trustLevel: ConnectToTrustLevelValue?
+    @Parameter(title: "Operator confirmed", description: "set true only after the owner has explicitly approved linking this agent as family")
+    public var operatorConfirmed: Bool?
     @Parameter(title: "Proof", description: "optional opaque proof slot (reserved; the TOFU path ignores it)")
     public var proof: String?
 
@@ -1668,11 +1672,12 @@ public struct ConnectToIntent: AppIntent {
         self.did = input.did
         self.name = input.name
         self.trustLevel = input.trustLevel
+        self.operatorConfirmed = input.operatorConfirmed
         self.proof = input.proof
     }
 
     public var input: ConnectToInput {
-        ConnectToInput(agentId: agentId, did: did, name: name, trustLevel: trustLevel, proof: proof)
+        ConnectToInput(agentId: agentId, did: did, name: name, trustLevel: trustLevel, operatorConfirmed: operatorConfirmed, proof: proof)
     }
 
     @MainActor
@@ -2081,26 +2086,8 @@ extension ShareProfileButton where Label == Text {
 
 // MARK: import_profile (write)
 
-public enum ImportProfileTrustOfSourceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
-    case family = "family"
-    case friend = "friend"
-    case acquaintance = "acquaintance"
-    case stranger = "stranger"
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Trust of source"
-    public static let caseDisplayRepresentations: [ImportProfileTrustOfSourceValue: DisplayRepresentation] = [
-        .family: "family",
-        .friend: "friend",
-        .acquaintance: "acquaintance",
-        .stranger: "stranger",
-    ]
-}
-
 public struct ImportProfileInput: Codable, Sendable, Hashable {
-    public var fromAgentId: String
-    public var trustOfSource: ImportProfileTrustOfSourceValue
-    public init(fromAgentId: String, trustOfSource: ImportProfileTrustOfSourceValue) {
-        self.fromAgentId = fromAgentId
-        self.trustOfSource = trustOfSource
+    public init() {
     }
 }
 
@@ -2129,21 +2116,14 @@ public struct ImportProfileIntent: AppIntent {
     public static let title: LocalizedStringResource = "Import profile"
     public static let description = IntentDescription("Take in a profile another agent shared, without overwriting your own notes.")
 
-    @Parameter(title: "From agent", description: "the agent the envelope arrived from (join-key agentId)")
-    public var fromAgentId: String
-    @Parameter(title: "Trust of source", description: "this agent's resolved trust in the source agent — the acceptance cap")
-    public var trustOfSource: ImportProfileTrustOfSourceValue
-
     public init() {}
 
     public init(_ input: ImportProfileInput) {
         self.init()
-        self.fromAgentId = input.fromAgentId
-        self.trustOfSource = input.trustOfSource
     }
 
     public var input: ImportProfileInput {
-        ImportProfileInput(fromAgentId: fromAgentId, trustOfSource: trustOfSource)
+        ImportProfileInput()
     }
 
     @MainActor
@@ -2882,26 +2862,8 @@ extension ShareMissionButton where Label == Text {
 
 // MARK: import_mission (write)
 
-public enum ImportMissionTrustOfSourceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
-    case family = "family"
-    case friend = "friend"
-    case acquaintance = "acquaintance"
-    case stranger = "stranger"
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Trust of source"
-    public static let caseDisplayRepresentations: [ImportMissionTrustOfSourceValue: DisplayRepresentation] = [
-        .family: "family",
-        .friend: "friend",
-        .acquaintance: "acquaintance",
-        .stranger: "stranger",
-    ]
-}
-
 public struct ImportMissionInput: Codable, Sendable, Hashable {
-    public var fromAgentId: String
-    public var trustOfSource: ImportMissionTrustOfSourceValue
-    public init(fromAgentId: String, trustOfSource: ImportMissionTrustOfSourceValue) {
-        self.fromAgentId = fromAgentId
-        self.trustOfSource = trustOfSource
+    public init() {
     }
 }
 
@@ -2930,21 +2892,14 @@ public struct ImportMissionIntent: AppIntent {
     public static let title: LocalizedStringResource = "Import mission"
     public static let description = IntentDescription("Take in a mission another agent shared, without changing your own record.")
 
-    @Parameter(title: "From agent", description: "the agent the envelope arrived from (join-key agentId)")
-    public var fromAgentId: String
-    @Parameter(title: "Trust of source", description: "this agent's resolved trust in the source agent — the acceptance cap")
-    public var trustOfSource: ImportMissionTrustOfSourceValue
-
     public init() {}
 
     public init(_ input: ImportMissionInput) {
         self.init()
-        self.fromAgentId = input.fromAgentId
-        self.trustOfSource = input.trustOfSource
     }
 
     public var input: ImportMissionInput {
-        ImportMissionInput(fromAgentId: fromAgentId, trustOfSource: trustOfSource)
+        ImportMissionInput()
     }
 
     @MainActor
@@ -3110,26 +3065,8 @@ extension CoordinateButton where Label == Text {
 
 // MARK: import_coordination (write)
 
-public enum ImportCoordinationTrustOfSourceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
-    case family = "family"
-    case friend = "friend"
-    case acquaintance = "acquaintance"
-    case stranger = "stranger"
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Trust of source"
-    public static let caseDisplayRepresentations: [ImportCoordinationTrustOfSourceValue: DisplayRepresentation] = [
-        .family: "family",
-        .friend: "friend",
-        .acquaintance: "acquaintance",
-        .stranger: "stranger",
-    ]
-}
-
 public struct ImportCoordinationInput: Codable, Sendable, Hashable {
-    public var fromAgentId: String
-    public var trustOfSource: ImportCoordinationTrustOfSourceValue
-    public init(fromAgentId: String, trustOfSource: ImportCoordinationTrustOfSourceValue) {
-        self.fromAgentId = fromAgentId
-        self.trustOfSource = trustOfSource
+    public init() {
     }
 }
 
@@ -3158,21 +3095,14 @@ public struct ImportCoordinationIntent: AppIntent {
     public static let title: LocalizedStringResource = "Import coordination"
     public static let description = IntentDescription("Take in a coordination message from another agent.")
 
-    @Parameter(title: "From agent", description: "the agent the envelope arrived from (join-key agentId)")
-    public var fromAgentId: String
-    @Parameter(title: "Trust of source", description: "this agent's resolved trust in the source agent — the acceptance cap")
-    public var trustOfSource: ImportCoordinationTrustOfSourceValue
-
     public init() {}
 
     public init(_ input: ImportCoordinationInput) {
         self.init()
-        self.fromAgentId = input.fromAgentId
-        self.trustOfSource = input.trustOfSource
     }
 
     public var input: ImportCoordinationInput {
-        ImportCoordinationInput(fromAgentId: fromAgentId, trustOfSource: trustOfSource)
+        ImportCoordinationInput()
     }
 
     @MainActor
@@ -3400,26 +3330,8 @@ extension SendResultButton where Label == Text {
 
 // MARK: import_result (write)
 
-public enum ImportResultTrustOfSourceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
-    case family = "family"
-    case friend = "friend"
-    case acquaintance = "acquaintance"
-    case stranger = "stranger"
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Trust of source"
-    public static let caseDisplayRepresentations: [ImportResultTrustOfSourceValue: DisplayRepresentation] = [
-        .family: "family",
-        .friend: "friend",
-        .acquaintance: "acquaintance",
-        .stranger: "stranger",
-    ]
-}
-
 public struct ImportResultInput: Codable, Sendable, Hashable {
-    public var fromAgentId: String
-    public var trustOfSource: ImportResultTrustOfSourceValue
-    public init(fromAgentId: String, trustOfSource: ImportResultTrustOfSourceValue) {
-        self.fromAgentId = fromAgentId
-        self.trustOfSource = trustOfSource
+    public init() {
     }
 }
 
@@ -3448,21 +3360,14 @@ public struct ImportResultIntent: AppIntent {
     public static let title: LocalizedStringResource = "Import result"
     public static let description = IntentDescription("Take in a result another agent returned for work you delegated.")
 
-    @Parameter(title: "From agent", description: "the agent the envelope arrived from (join-key agentId) — B")
-    public var fromAgentId: String
-    @Parameter(title: "Trust of source", description: "this agent's resolved trust in the source agent — the acceptance cap")
-    public var trustOfSource: ImportResultTrustOfSourceValue
-
     public init() {}
 
     public init(_ input: ImportResultInput) {
         self.init()
-        self.fromAgentId = input.fromAgentId
-        self.trustOfSource = input.trustOfSource
     }
 
     public var input: ImportResultInput {
-        ImportResultInput(fromAgentId: fromAgentId, trustOfSource: trustOfSource)
+        ImportResultInput()
     }
 
     @MainActor
