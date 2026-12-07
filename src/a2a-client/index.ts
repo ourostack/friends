@@ -102,3 +102,16 @@ export type {
   SendShareInput,
   SendShareResult,
 } from "./adapter"
+
+// Rust core (WebAssembly) bridge; `loadRustCore()` is null when the optional wasm build is absent.
+export { createRustCore, loadRustCore, DEFAULT_WASM_MODULE_PATH } from "../rust-core"
+export type {
+  LoadRustCoreOptions,
+  RawRustCore,
+  RustBindingOptions,
+  RustBindingResult,
+  RustCore,
+  RustOpenResult,
+  RustSealedEnvelope,
+  RustStructuredProof,
+} from "../rust-core"

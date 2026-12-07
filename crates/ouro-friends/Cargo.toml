@@ -1,0 +1,30 @@
+[package]
+name = "ouro-friends"
+description = "Canonical Rust core for the friends substrate: data model, file stores, resolver and signed/sealed A2A envelopes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["fs"]
+# File-backed stores, the resolver and OS randomness. Disabled for the WASM build, which
+# takes every random input from its caller and leaves storage to the host.
+fs = ["dep:uuid", "dep:getrandom"]
+
+[dependencies]
+base64 = "0.22"
+blake2 = "0.10"
+chacha20poly1305 = "0.10"
+ed25519-dalek = "2"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+uuid = { version = "1", features = ["v4"], optional = true }
+getrandom = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
