@@ -7,30 +7,6 @@
       "version": "4.0.7",
       "reason": "ReDoS in repeated extglobs, with no fixed version: 4.0.7, the newest on npm, is affected. picomatch is a dev dependency only, through vite, vitest, tinyglobby and fdir, which match globs written in this repository, not user input. Remove this when picomatch ships a fix.",
       "expiresOn": "2026-12-17"
-    },
-    {
-      "id": "GHSA-cf2h-pxjq-68xw",
-      "url": "https://github.com/advisories/GHSA-cf2h-pxjq-68xw",
-      "packageName": "minimatch",
-      "version": "11.0.3",
-      "reason": "minimatch is a dev dependency only (eslint/vitest matching static repository globs, never user input); time-boxed until overrides.minimatch is bumped to ^11.0.8 in lockfile refresh.",
-      "expiresOn": "2026-12-08"
-    },
-    {
-      "id": "GHSA-c859-jr93-m5j4",
-      "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
-      "packageName": "minimatch",
-      "version": "11.0.3",
-      "reason": "minimatch is a dev dependency only (eslint/vitest matching static repository globs, never user input); time-boxed until overrides.minimatch is bumped to ^11.0.8 in lockfile refresh.",
-      "expiresOn": "2026-12-08"
-    },
-    {
-      "id": "GHSA-hqmv-qgp3-jx75",
-      "url": "https://github.com/advisories/GHSA-hqmv-qgp3-jx75",
-      "packageName": "minimatch",
-      "version": "11.0.3",
-      "reason": "minimatch is a dev dependency only (eslint/vitest matching static repository globs, never user input); time-boxed until overrides.minimatch is bumped to ^11.0.8 in lockfile refresh.",
-      "expiresOn": "2026-12-08"
     }
   ]
 }
