@@ -227,7 +227,7 @@ describe("Friends OpenClaw plugin registration and execution", () => {
     expect(resolveFriendsOpenClawConfig(a6)).toEqual({})
   })
 
-  it("registers all 34 canonical tools and runs real store operations via OpenClaw PluginApi", async () => {
+  it("registers all 36 canonical tools and runs real store operations via OpenClaw PluginApi", async () => {
     const dir = mkdtempSync(join(tmpdir(), "friends-openclaw-"))
     try {
       const { api, registered, resolve } = createMockApi({ pluginConfig: { friendsDir: dir } })

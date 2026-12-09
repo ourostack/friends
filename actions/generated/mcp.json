@@ -683,6 +683,131 @@
       }
     },
     {
+      "name": "resolve_speaker",
+      "title": "Resolve speaker",
+      "description": "Resolve an authenticated meeting speaker ID (such as an Entra or Teams participant ID; voiceprint guesses fail closed) within an optional room context into effective trust tier, low-latency communication style/preferences summary, and capability envelope. Pure read; fails closed to stranger for unknown, unverified, cross-tenant, revoked, or peer-agent speakers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "authenticated identity provider, e.g. aad, teams-conversation, local, github"
+          },
+          "externalId": {
+            "type": "string",
+            "description": "authenticated meeting speaker external id (e.g. Entra object id)"
+          },
+          "tenantId": {
+            "type": "string",
+            "description": "verified participant tenant id"
+          },
+          "homeTenantId": {
+            "type": "string",
+            "description": "host organization tenant id; mismatches fail closed to stranger"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "fallback display label when speaker is unknown"
+          },
+          "groupExternalId": {
+            "type": "string",
+            "description": "optional room/meeting external id used to clamp trust to room ceiling"
+          },
+          "roomCeiling": {
+            "type": "string",
+            "description": "optional explicit current room trust ceiling to clamp against",
+            "enum": [
+              "family",
+              "friend",
+              "acquaintance",
+              "stranger"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "description": "channel lens for room resolution (default voice)"
+          },
+          "authenticated": {
+            "type": "boolean",
+            "description": "whether the meeting platform authenticated the speaker id (false fails closed to stranger)"
+          },
+          "identitySource": {
+            "type": "string",
+            "description": "identity provenance; only platform_verified can elevate (voiceprint and unverified fail closed to stranger)",
+            "enum": [
+              "platform_verified",
+              "voiceprint",
+              "unverified"
+            ]
+          },
+          "participantType": {
+            "type": "string",
+            "description": "meeting participant classification; anything other than internal fails closed to stranger",
+            "enum": [
+              "internal",
+              "external_guest",
+              "federated",
+              "anonymous",
+              "agent_peer",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "externalId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "evaluate_meeting_transition",
+      "title": "Evaluate meeting transition",
+      "description": "Compare previous_roster and current_roster (with verified participant types and tenant origins) to compute room trust ceiling before and after, emitting ceiling_dropped, requires_voice_session_reset (when a realtime voice WebSocket must flush KV cache and reconnect with stripped tools), and the updated capability/memory envelope. Pure read; blocks re-elevation unless roster_verified is confirmed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previous_roster": {
+            "type": "array",
+            "description": "participants before the change [{ provider, externalId, displayName?, tenantId?, participantType?, authenticated?, identitySource? }]"
+          },
+          "current_roster": {
+            "type": "array",
+            "description": "participants after the change [{ provider, externalId, displayName?, tenantId?, participantType?, authenticated?, identitySource? }]"
+          },
+          "home_tenant_id": {
+            "type": "string",
+            "description": "host organization tenant id; missing or mismatched tenantId fails closed to stranger"
+          },
+          "group_external_id": {
+            "type": "string",
+            "description": "optional room/meeting external id echoed on the transition result"
+          },
+          "channel": {
+            "type": "string",
+            "description": "channel lens (default voice)"
+          },
+          "roster_verified": {
+            "type": "boolean",
+            "description": "whether current_roster is platform-confirmed and fresh (false fails closed and blocks re-elevation)"
+          }
+        },
+        "required": [
+          "previous_roster",
+          "current_roster"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "share_profile",
       "title": "Share profile",
       "description": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",

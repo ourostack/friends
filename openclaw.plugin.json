@@ -27,6 +27,8 @@
       "whoami",
       "channel_caps",
       "resolve_room",
+      "resolve_speaker",
+      "evaluate_meeting_transition",
       "share_profile",
       "import_profile",
       "grant_share",

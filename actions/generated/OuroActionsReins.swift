@@ -80,6 +80,14 @@ extension ResolveRoomInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["groupExternalId": .string, "channel": .string], required: ["groupExternalId"]) }
 }
 
+extension ResolveSpeakerInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["provider": .string, "externalId": .string, "tenantId": .string, "homeTenantId": .string, "displayName": .string, "groupExternalId": .string, "roomCeiling": .oneOf(["family", "friend", "acquaintance", "stranger"]), "channel": .string, "authenticated": .boolean, "identitySource": .oneOf(["platform_verified", "voiceprint", "unverified"]), "participantType": .oneOf(["internal", "external_guest", "federated", "anonymous", "agent_peer", "unknown"])], required: ["provider", "externalId"]) }
+}
+
+extension EvaluateMeetingTransitionInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["homeTenantId": .string, "groupExternalId": .string, "channel": .string, "rosterVerified": .boolean], required: []) }
+}
+
 extension ShareProfileInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "toAgentId": .string, "scope": .oneOf(["name", "identity", "notes:safe", "notes:all", "outcomes"]), "proof": .string], required: ["friendId", "toAgentId", "scope"]) }
 }
@@ -234,6 +242,16 @@ extension ReinsAction {
     /// Resolve room: List who is in a group and how each is known.
     public static func resolveRoom() -> ReinsAction {
         ReinsAction("resolveRoom", "Resolve room", input: ResolveRoomInput.self) { input in _ = try await ResolveRoomAction.run(input) }
+    }
+
+    /// Resolve speaker: Resolve an authenticated live meeting speaker into effective trust, style summary, and capability envelope.
+    public static func resolveSpeaker() -> ReinsAction {
+        ReinsAction("resolveSpeaker", "Resolve speaker", input: ResolveSpeakerInput.self) { input in _ = try await ResolveSpeakerAction.run(input) }
+    }
+
+    /// Evaluate meeting transition: Evaluate a live meeting roster change for trust ceiling drops and mandatory voice session resets.
+    public static func evaluateMeetingTransition() -> ReinsAction {
+        ReinsAction("evaluateMeetingTransition", "Evaluate meeting transition", input: EvaluateMeetingTransitionInput.self) { input in _ = try await EvaluateMeetingTransitionAction.run(input) }
     }
 
     /// Share profile: Prepare a profile to send to another agent, within your consent.
