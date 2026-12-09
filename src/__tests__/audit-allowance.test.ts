@@ -55,13 +55,10 @@ describe("npm audit with time-boxed allowances", () => {
       .toEqual(["npm audit failed: offline"])
   })
 
-  it("allows only documented time-boxed dev-only advisories, each with a date and advisory link", () => {
+  it("allows only picomatch's unfixed ReDoS, with a date and the advisory's link", () => {
     const file = JSON.parse(readFileSync(join(ROOT, "audit-allowance.json"), "utf-8"))
     expect(file.allowed.map((e: { id: string; packageName: string; url: string }) => `${e.id} ${e.packageName} ${e.url}`)).toEqual([
       `GHSA-fc5q-39xc-vjpf picomatch ${URL}`,
-      "GHSA-cf2h-pxjq-68xw minimatch https://github.com/advisories/GHSA-cf2h-pxjq-68xw",
-      "GHSA-c859-jr93-m5j4 minimatch https://github.com/advisories/GHSA-c859-jr93-m5j4",
-      "GHSA-hqmv-qgp3-jx75 minimatch https://github.com/advisories/GHSA-hqmv-qgp3-jx75",
     ])
   })
 })
