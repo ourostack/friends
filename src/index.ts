@@ -271,7 +271,13 @@ export type {
 // the ONLY persisted effect is the mission's `coordination` sub-object (assignee +
 // an append-only log). Trust-gated + consent-gated (the "coordinate" scope),
 // first-party-inviolable, non-transitive (a handoff never forces an assignee).
-export { prepareCoordination, importCoordination } from "./coordination"
+export {
+  prepareCoordination,
+  importCoordination,
+  DEFAULT_COORDINATION_MAX_FUTURE_SKEW_MS,
+  isBoundedCoordinationIssuedAt,
+  isValidProposedAssignee,
+} from "./coordination"
 export type {
   CoordinationEnvelope,
   PrepareCoordinationInput,
@@ -290,7 +296,12 @@ export type {
 // quarantined + attributed on import, trust-capped, non-transitive, first-party-inviolable.
 // `MissionTaskSpec` (gap-1) rides the CoordinationEnvelope; the new MissionRecord fields
 // (delegations / importedDelegations / results / importedResults) are additive.
-export { prepareMissionResult, importMissionResult } from "./mission-result"
+export {
+  prepareMissionResult,
+  importMissionResult,
+  isValidMissionRequestId,
+  isValidMissionResultInput,
+} from "./mission-result"
 export type {
   PrepareMissionResultInput,
   PrepareMissionResultResult,

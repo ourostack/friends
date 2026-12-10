@@ -7,6 +7,7 @@
 import * as fs from "fs"
 import * as fsPromises from "fs/promises"
 import * as path from "path"
+import { randomUUID } from "crypto"
 import { emitNervesEvent } from "./observability"
 import { isSafeRecordId } from "./util/safe-id"
 import type { MissionStore } from "./mission-store"
@@ -50,17 +51,24 @@ export class FileMissionStore implements MissionStore {
   async get(id: string): Promise<MissionRecord | null> {
     // An id that would leave the missions directory names no mission.
     if (!isSafeRecordId(id)) return null
-    const mission = await this.readJson(path.join(this.missionsPath, `${id}.json`))
+    const mission = await this.readJson(path.join(this.missionsPath, `${id}.json`), id)
     return mission ? this.normalize(mission) : null
   }
 
   async put(id: string, mission: MissionRecord): Promise<void> {
-    if (!isSafeRecordId(id)) throw new Error("mission id is invalid")
-    await fsPromises.writeFile(
-      path.join(this.missionsPath, `${id}.json`),
-      JSON.stringify(this.normalize(mission), null, 2),
-      "utf-8",
-    )
+    if (!isSafeRecordId(id) || mission.id !== id) throw new Error("mission id is invalid")
+    const target = path.join(this.missionsPath, `${id}.json`)
+    const tempPath = `${target}.${randomUUID()}.tmp`
+    try {
+      await fsPromises.writeFile(tempPath, JSON.stringify(this.normalize(mission), null, 2), {
+        encoding: "utf-8",
+        mode: 0o600,
+        flag: "wx",
+      })
+      await fsPromises.rename(tempPath, target)
+    } finally {
+      await fsPromises.rm(tempPath, { force: true })
+    }
   }
 
   async delete(id: string): Promise<void> {
@@ -82,16 +90,20 @@ export class FileMissionStore implements MissionStore {
     let entries: string[]
     try {
       entries = await fsPromises.readdir(this.missionsPath)
-    } catch {
-      /* v8 ignore next -- defensive: dir is mkdir'd in the constructor, so readdir
-         only throws if it's deleted mid-run; unreachable through the API @preserve */
-      return []
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
     }
 
     const missions: MissionRecord[] = []
     for (const entry of entries) {
       if (!entry.endsWith(".json")) continue
-      const raw = await this.readJson(path.join(this.missionsPath, entry))
+      const expectedId = entry.slice(0, -".json".length)
+      if (!isSafeRecordId(expectedId)) {
+        throw new Error(`corrupt mission file ${entry}: invalid mission id`)
+      }
+      const raw = await this.readJson(path.join(this.missionsPath, entry), expectedId)
+      /* v8 ignore next -- defensive: only hit if a mission file is unlinked between readdir and readFile @preserve */
       if (!raw) continue
       missions.push(this.normalize(raw))
     }
@@ -126,20 +138,34 @@ export class FileMissionStore implements MissionStore {
     }
   }
 
-  private async readJson(filePath: string): Promise<RawMissionRecord | null> {
+  private async readJson(filePath: string, expectedId: string): Promise<RawMissionRecord | null> {
+    let raw: string
     try {
-      const raw = await fsPromises.readFile(filePath, "utf-8")
-      try {
-        const parsed = JSON.parse(raw)
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          return null
-        }
-        return parsed as RawMissionRecord
-      } catch {
-        return null
-      }
-    } catch {
-      return null
+      raw = await fsPromises.readFile(filePath, "utf-8")
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
     }
+    const fileName = path.basename(filePath)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new Error(`corrupt mission file ${fileName}: invalid JSON`)
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`corrupt mission file ${fileName}: expected a JSON object`)
+    }
+    const record = parsed as Record<string, unknown>
+    if (
+      typeof record.id !== "string" ||
+      !isSafeRecordId(record.id) ||
+      record.id !== expectedId ||
+      typeof record.missionKey !== "string" ||
+      record.missionKey.trim() === ""
+    ) {
+      throw new Error(`corrupt mission file ${fileName}: missing or mismatched id/missionKey`)
+    }
+    return parsed as RawMissionRecord
   }
 }

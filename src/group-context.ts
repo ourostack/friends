@@ -36,6 +36,9 @@ function buildNameNotes(name: string, now: string): FriendRecord["notes"] {
 function dedupeParticipants(participants: GroupContextParticipant[]): GroupContextParticipant[] {
   const deduped = new Map<string, GroupContextParticipant>()
   for (const participant of participants) {
+    if (!participant || typeof participant.externalId !== "string") {
+      throw new Error("group participant must include a string externalId")
+    }
     const externalId = participant.externalId.trim()
     if (!externalId) continue
     const key = `${participant.provider}:${externalId}`

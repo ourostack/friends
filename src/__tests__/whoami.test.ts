@@ -117,6 +117,42 @@ describe("whoami", () => {
     expect(result.selfFriendId).toBeUndefined()
   })
 
+  it("surfaces selfAgentId from durable DID, legacy a2a.did, or a2a-agent externalId", async () => {
+    _setMachineOwnerUsernameForTest("operator")
+
+    const withDid = new MemoryStore([
+      friend({
+        kind: "agent",
+        externalIds: [
+          { provider: "local", externalId: "operator", linkedAt: NOW },
+          { provider: "a2a-agent", externalId: "legacy-id", linkedAt: NOW },
+        ],
+        agentMeta: {
+          bundleName: "Self",
+          familiarity: 0,
+          sharedMissions: [],
+          outcomes: [],
+          identity: { did: "did:key:zSelfDurable" },
+        },
+      }),
+    ])
+    expect((await whoami(withDid)).selfAgentId).toBe("did:key:zSelfDurable")
+
+    const withA2aExternal = new MemoryStore([
+      friend({
+        externalIds: [
+          { provider: "local", externalId: "operator", linkedAt: NOW },
+          { provider: "a2a-agent", externalId: "   ", linkedAt: NOW },
+          { provider: "a2a-agent", externalId: "agent-self-join", linkedAt: NOW },
+        ],
+      }),
+    ])
+    expect((await whoami(withA2aExternal)).selfAgentId).toBe("agent-self-join")
+
+    const localOnly = new MemoryStore([friend()])
+    expect((await whoami(localOnly)).selfAgentId).toBeUndefined()
+  })
+
   it("returns only the owner when no friend matches at all", async () => {
     _setMachineOwnerUsernameForTest("operator")
     const store = new MemoryStore([

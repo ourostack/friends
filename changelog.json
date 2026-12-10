@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.36",
+      "changes": [
+        "Harden bad-input, unreadable-store, and mission-coordination handling (#215, #224): list_friends and list_missions validate trust, kind, and non-negative integer limit; resolve_room returns invalid for blank groupExternalId and not_found when no room members exist; upsertGroupContextParticipants rejects missing string externalId; FileFriendStore (and Rust FileFriendStore) propagate non-ENOENT directory read failures and readJson I/O errors; FileMissionStore writes atomically and surfaces corrupt or mismatched mission files instead of swallowing them or forking duplicates; prepareCoordination and importCoordination require and log proposedAssignee on handoffs, bound coordination issuedAt against malformed and far-future timestamps (and thread clock/skew options through the A2A adapter), and heal poisoned assignedAt values; send_result validates requestId and result; share_mission, coordinate, and send_result report missing grant stores accurately; outbound envelopes resolve canonical selfAgentId (via FRIENDS_AGENT_ID, controlContext.selfAgentId, or whoami DID/a2a-agent id) and refuse with no_self instead of emitting empty fromAgentId; OpenClaw wraps store throws as structured tool_failed results."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.35",
       "changes": [
         "Add the canonical Rust core (crates/ouro-friends: data model, FileFriendStore with atomic writes and compare-and-set, FileGrantStore, FriendResolver, JCS Ed25519 signing and X25519 sealed A2A envelopes), cross-language golden vectors in fixtures/golden replayed by both cargo test and vitest, and an optional WebAssembly binding with a typed TypeScript bridge (loadRustCore, exported from @ouro.bot/friends/a2a-client). Nothing native is published: the bridge returns null when the wasm build is absent, and the TypeScript implementation, custom FriendStore implementations, subpaths and the friends-mcp binary are unchanged."

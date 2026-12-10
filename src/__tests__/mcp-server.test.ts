@@ -9,7 +9,7 @@ import { ready } from "../a2a-client/sodium"
 import { didKeyIdentityFromEd25519 } from "../a2a-client/did-key"
 import { serializeProof, signEnvelope } from "../a2a-client/sign"
 import { coerceBool, coerceInt, coerceString, coerceOptionalString } from "../mcp/dispatch"
-import { FileFriendStore, FileGrantStore, grantsDirFor, MemoryAuditSink } from "../index"
+import { FileFriendStore, FileGrantStore, FileMissionStore, grantsDirFor, MemoryAuditSink } from "../index"
 import type { FriendStore, FriendRecord, IdentityProvider, GrantStore, ShareGrant, MissionStore, MissionRecord, ControlPlaneAuditRecord } from "../index"
 
 const sodium = await ready()
@@ -508,6 +508,35 @@ describe("tools/call dispatch", () => {
     expect((family.payload as FriendRecord[]).every((f) => f.trustLevel === "family")).toBe(true)
     const limited = await h.tool("list_friends", { limit: "2" })
     expect((limited.payload as FriendRecord[]).length).toBe(2)
+    const limitedNum = await h.tool("list_friends", { limit: 0 })
+    expect(limitedNum.isError).toBe(false)
+    expect(limitedNum.payload).toEqual([])
+  })
+
+  it("list_friends: rejects unrecognized trust, kind, or invalid/negative limit (#215)", async () => {
+    const store = makeStore()
+    seedOwner(store)
+    start(store)
+    for (const args of [
+      { trust: "famly" },
+      { trust: "" },
+      { trust: 5 },
+      { kind: "bot" },
+      { kind: "" },
+      { kind: 5 },
+      { limit: -1 },
+      { limit: "-1" },
+      { limit: 1.5 },
+      { limit: "1.5" },
+      { limit: "abc" },
+      { limit: "" },
+      { limit: null },
+      { limit: "999999999999999999999999" },
+    ]) {
+      const r = await h.tool("list_friends", args)
+      expect(r.isError, JSON.stringify(args)).toBe(true)
+      expect((r.payload as { status: string }).status, JSON.stringify(args)).toBe("invalid")
+    }
   })
 
   it("save_note: success and override_required, with string override coercion", async () => {
@@ -1466,6 +1495,20 @@ describe("moat tools/call dispatch", () => {
     expect(view.members[0].knownVia).toBe("direct")
   })
 
+  it("resolve_room: rejects blank groupExternalId as invalid and unknown groupExternalId as not_found (#215)", async () => {
+    const store = makeStore([friendOf()])
+    start(store)
+
+    const blank = await h.tool("resolve_room", { groupExternalId: "   " })
+    expect(blank.isError).toBe(true)
+    expect((blank.payload as { status: string; message: string }).status).toBe("invalid")
+    expect((blank.payload as { message: string }).message).toContain("groupExternalId")
+
+    const unknown = await h.tool("resolve_room", { groupExternalId: "group:does-not-exist;+;g9" })
+    expect(unknown.isError).toBe(true)
+    expect((unknown.payload as { status: string }).status).toBe("not_found")
+  })
+
   it("share_profile: reports unsupported with no grant store", async () => {
     const store = makeStore([friendOf()])
     start(store) // no grants
@@ -1514,8 +1557,8 @@ describe("moat tools/call dispatch", () => {
     expect((r.payload as { status: string }).status).toBe("no_consent")
   })
 
-  it("share_profile: self id is empty when whoami resolves no self (no owner/family)", async () => {
-    // No owner record and no family friend → whoami returns no self → selfAgentId "".
+  it("share_profile: refuses with no_self when whoami resolves no self instead of emitting empty fromAgentId (#224)", async () => {
+    // No owner record and no family friend → whoami returns no self → refused as no_self.
     const store = makeStore([
       friendOf(), // subject at friend trust (not family, externalId not local)
       {
@@ -1529,10 +1572,8 @@ describe("moat tools/call dispatch", () => {
     ])
     start(store, makeGrantStore([{ id: "g-id", subjectKey: "subj-1", recipientAgentId: "agent-2", scope: "identity", grantedAt: NOW }]))
     const r = await h.tool("share_profile", { friendId: "subj-1", toAgentId: "agent-2", scope: "identity" })
-    expect(r.isError).toBe(false)
-    const payload = r.payload as { ok: boolean; envelope: { fromAgentId: string } }
-    expect(payload.ok).toBe(true)
-    expect(payload.envelope.fromAgentId).toBe("")
+    expect(r.isError).toBe(true)
+    expect((r.payload as { status: string }).status).toBe("no_self")
   })
 
   it("import_profile: imports an envelope into an existing party", async () => {
@@ -1911,6 +1952,57 @@ describe("mission tools/call dispatch", () => {
     expect((r.payload as { status: string }).status).toBe("not_found")
   })
 
+  it("get_mission: path traversal missionId returns not_found and never reads a friend file (#224)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "friends-mcp-m-escape-"))
+    try {
+      const store = new FileFriendStore(join(dir, "friends"))
+      const owner = ownerRecord()
+      await store.put(owner.id, owner)
+      const missions = new FileMissionStore(join(dir, "friends", "_missions"))
+      start(store, undefined, missions)
+      const escaped = await h.tool("get_mission", { missionId: `../${owner.id}` })
+      expect(escaped.isError).toBe(true)
+      expect((escaped.payload as { status: string }).status).toBe("not_found")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("record_mission and get_mission: corrupt mission file returns tool_failed and never forks a duplicate (#224)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "friends-mcp-m-corrupt-"))
+    try {
+      const friendsDir = join(dir, "friends")
+      const store = new FileFriendStore(friendsDir)
+      const missionsDir = join(friendsDir, "_missions")
+      const missions = new FileMissionStore(missionsDir)
+      await store.put("owner-1", ownerRecord())
+      start(store, undefined, missions)
+
+      const created = await h.tool("record_mission", { missionKey: "PROJ-99", title: "Original" })
+      expect(created.isError).toBe(false)
+      const id = (created.payload as MissionRecord).id
+
+      // Corrupt the mission file on disk.
+      writeFileSync(join(missionsDir, `${id}.json`), "{corrupt")
+
+      const got = await h.tool("get_mission", { missionId: id })
+      expect(got.isError).toBe(true)
+      expect((got.payload as { status: string }).status).toBe("tool_failed")
+
+      const listed = await h.tool("list_missions", {})
+      expect(listed.isError).toBe(true)
+      expect((listed.payload as { status: string }).status).toBe("tool_failed")
+
+      const recordedAgain = await h.tool("record_mission", { missionKey: "PROJ-99", status: "succeeded" })
+      expect(recordedAgain.isError).toBe(true)
+      expect((recordedAgain.payload as { status: string }).status).toBe("tool_failed")
+      // No duplicate mission file was created.
+      expect(readdirSync(missionsDir)).toEqual([`${id}.json`])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   // ── list_missions ──
 
   it("list_missions: reports unsupported with no mission store", async () => {
@@ -1920,7 +2012,7 @@ describe("mission tools/call dispatch", () => {
     expect((r.payload as { status: string }).status).toBe("unsupported")
   })
 
-  it("list_missions: lists all, optionally limited", async () => {
+  it("list_missions: lists all, optionally limited, and rejects negative/bad limit (#215)", async () => {
     const missions = makeMissionStore([
       missionOf({ id: "m-1", missionKey: "K1" }),
       missionOf({ id: "m-2", missionKey: "K2" }),
@@ -1930,6 +2022,9 @@ describe("mission tools/call dispatch", () => {
     expect((all.payload as MissionRecord[]).length).toBe(2)
     const limited = await h.tool("list_missions", { limit: "1" })
     expect((limited.payload as MissionRecord[]).length).toBe(1)
+    const badLimit = await h.tool("list_missions", { limit: -1 })
+    expect(badLimit.isError).toBe(true)
+    expect((badLimit.payload as { status: string }).status).toBe("invalid")
   })
 
   // ── share_mission ──
@@ -1938,15 +2033,17 @@ describe("mission tools/call dispatch", () => {
     start(ownerStore(), makeGrantStore()) // grants but no missions
     const r = await h.tool("share_mission", { missionId: "m-1", toAgentId: "agent-b", scope: "mission" })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no mission store")
   })
 
-  it("share_mission: reports unsupported when no grant store is wired", async () => {
+  it("share_mission: reports missing grant store accurately when only grants is absent (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
     start(ownerStore(), undefined, missions) // missions but no grants
     const r = await h.tool("share_mission", { missionId: "m-1", toAgentId: "agent-b", scope: "mission" })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no grant store")
   })
 
   it("share_mission: rejects an unrecognized scope", async () => {
@@ -1966,8 +2063,8 @@ describe("mission tools/call dispatch", () => {
     expect((r.payload as { status: string }).status).toBe("no_consent")
   })
 
-  it("share_mission: self id is empty when whoami resolves no self (no owner/family)", async () => {
-    // No owner/family record → whoami returns no self → selfAgentId "".
+  it("share_mission: refuses with no_self when whoami resolves no self instead of emitting empty fromAgentId (#224)", async () => {
+    // No owner/family record → whoami returns no self → refused as no_self.
     const missions = makeMissionStore([missionOf({ learnings: { g: { value: "v", savedAt: NOW, shareable: true } } })])
     const store = makeStore([
       {
@@ -1985,10 +2082,35 @@ describe("mission tools/call dispatch", () => {
     ])
     start(store, grants, missions)
     const r = await h.tool("share_mission", { missionId: "m-1", toAgentId: "agent-b", scope: "mission" })
+    expect(r.isError).toBe(true)
+    expect((r.payload as { status: string }).status).toBe("no_self")
+  })
+
+  it("share_mission: prefers self DID / a2a-agent id over local uuid for fromAgentId (#224)", async () => {
+    const missions = makeMissionStore([missionOf({ learnings: { g: { value: "v", savedAt: NOW, shareable: true } } })])
+    const store = makeStore([
+      {
+        ...ownerRecord(),
+        kind: "agent",
+        agentMeta: { bundleName: "Self", familiarity: 0, sharedMissions: [], outcomes: [], identity: { did: "did:key:zSelfDid" } },
+      },
+      {
+        ...ownerRecord(),
+        id: "rec-1",
+        name: "Peer",
+        role: "agent-peer",
+        kind: "agent",
+        trustLevel: "friend",
+        externalIds: [{ provider: "a2a-agent", externalId: "agent-b", linkedAt: NOW }],
+      },
+    ])
+    const grants = makeGrantStore([
+      { id: "g-1", subjectKey: "PROJ-1234", recipientAgentId: "agent-b", scope: "mission", grantedAt: NOW },
+    ])
+    start(store, grants, missions)
+    const r = await h.tool("share_mission", { missionId: "m-1", toAgentId: "agent-b", scope: "mission" })
     expect(r.isError).toBe(false)
-    const payload = r.payload as { ok: boolean; envelope: { fromAgentId: string } }
-    expect(payload.ok).toBe(true)
-    expect(payload.envelope.fromAgentId).toBe("")
+    expect((r.payload as { envelope: { fromAgentId: string } }).envelope.fromAgentId).toBe("did:key:zSelfDid")
   })
 
   it("share_mission: produces an envelope when a mission grant is present (self from whoami)", async () => {
@@ -2072,15 +2194,17 @@ describe("mission tools/call dispatch", () => {
     start(ownerStore(), makeGrantStore()) // grants but no missions
     const r = await h.tool("send_result", { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1", result: JSON.stringify({ summary: "done" }) })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no mission store")
   })
 
-  it("send_result: reports unsupported when no grant store is wired", async () => {
+  it("send_result: reports missing grant store accurately when only grants is absent (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
     start(ownerStore(), undefined, missions) // missions but no grants
     const r = await h.tool("send_result", { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1", result: JSON.stringify({ summary: "done" }) })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no grant store")
   })
 
   it("send_result: no_consent for an unknown (stranger) recipient", async () => {
@@ -2117,34 +2241,38 @@ describe("mission tools/call dispatch", () => {
     expect((r.payload as { status: string }).status).toBe("not_found")
   })
 
-  it("send_result: self id is empty when whoami resolves no self (no owner/family)", async () => {
+  it("send_result: refuses with no_self when whoami resolves no self instead of emitting empty fromAgentId (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
-    // No owner/family record → whoami returns no self → selfAgentId "". A friend recipient
-    // for agent-a so the coordinate scope consents at the identity tier.
     const store = makeStore([
       { ...ownerRecord(), id: "rec-a", name: "Delegator", role: "agent-peer", kind: "agent", trustLevel: "friend", externalIds: [{ provider: "a2a-agent", externalId: "agent-a", linkedAt: NOW }] },
     ])
     start(store, makeGrantStore(), missions)
     const r = await h.tool("send_result", { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1", result: JSON.stringify({ summary: "done" }) })
-    expect(r.isError).toBe(false)
-    const payload = r.payload as { ok: boolean; envelope: { fromAgentId: string } }
-    expect(payload.ok).toBe(true)
-    expect(payload.envelope.fromAgentId).toBe("")
+    expect(r.isError).toBe(true)
+    expect((r.payload as { status: string }).status).toBe("no_self")
+    expect((await missions.get("m-1"))?.results).toBeUndefined()
   })
 
-  it("send_result: a missing/malformed result arg defaults to an empty-summary deliverable", async () => {
+  it("send_result: rejects missing/blank requestId or missing/malformed result instead of recording results[''] (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
     const store = makeStore([
       ownerRecord(),
       { ...ownerRecord(), id: "rec-a", name: "Delegator", role: "agent-peer", kind: "agent", trustLevel: "friend", externalIds: [{ provider: "a2a-agent", externalId: "agent-a", linkedAt: NOW }] },
     ])
     start(store, makeGrantStore(), missions)
-    // no `result` arg → parseMaybeJson undefined → defaults to { summary: "" }
-    const r = await h.tool("send_result", { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1" })
-    expect(r.isError).toBe(false)
-    const payload = r.payload as { ok: boolean; envelope: { result: { summary: string } } }
-    expect(payload.ok).toBe(true)
-    expect(payload.envelope.result.summary).toBe("")
+    for (const args of [
+      { missionId: "m-1", toAgentId: "agent-a" },
+      { missionId: "m-1", toAgentId: "agent-a", requestId: "", result: JSON.stringify({ summary: "done" }) },
+      { missionId: "m-1", toAgentId: "agent-a", requestId: "__proto__", result: JSON.stringify({ summary: "done" }) },
+      { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1" },
+      { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1", result: "{bad json" },
+      { missionId: "m-1", toAgentId: "agent-a", requestId: "req-1", result: JSON.stringify({ summary: "   " }) },
+    ]) {
+      const r = await h.tool("send_result", args)
+      expect(r.isError, JSON.stringify(args)).toBe(true)
+      expect((r.payload as { status: string }).status, JSON.stringify(args)).toBe("invalid")
+    }
+    expect((await missions.get("m-1"))?.results).toBeUndefined()
   })
 
   // ── import_result (gap-2: importMissionResult) ──
@@ -2319,15 +2447,17 @@ describe("coordination tools/call dispatch (brick 5)", () => {
     start(ownerAndFriendPeer(), makeGrantStore()) // grants but no missions
     const r = await h.tool("coordinate", { missionId: "m-1", toAgentId: "agent-b", intent: "request" })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no mission store")
   })
 
-  it("coordinate: reports unsupported when no grant store is wired", async () => {
+  it("coordinate: reports missing grant store accurately when only grants is absent (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
     start(ownerAndFriendPeer(), undefined, missions) // missions but no grants
     const r = await h.tool("coordinate", { missionId: "m-1", toAgentId: "agent-b", intent: "request" })
     expect(r.isError).toBe(true)
-    expect((r.payload as { status: string }).status).toBe("unsupported")
+    expect((r.payload as { status: string; message: string }).status).toBe("unsupported")
+    expect((r.payload as { message: string }).message).toContain("no grant store")
   })
 
   it("coordinate: rejects an unrecognized intent", async () => {
@@ -2387,9 +2517,7 @@ describe("coordination tools/call dispatch (brick 5)", () => {
     expect("task" in payload.envelope).toBe(false)
   })
 
-  it("coordinate: self id is empty when whoami resolves no self (no owner/family)", async () => {
-    // No owner/family record → whoami returns no self → selfAgentId "" (the ?? "" arm).
-    // The recipient peer is still a friend, so the identity-tier scope consents.
+  it("coordinate: refuses with no_self when whoami resolves no self instead of emitting empty fromAgentId (#224)", async () => {
     const missions = makeMissionStore([missionOf()])
     const store = makeStore([
       {
@@ -2404,10 +2532,36 @@ describe("coordination tools/call dispatch (brick 5)", () => {
     ])
     start(store, makeGrantStore(), missions)
     const r = await h.tool("coordinate", { missionId: "m-1", toAgentId: "agent-b", intent: "request" })
-    expect(r.isError).toBe(false)
-    const payload = r.payload as { ok: boolean; envelope: { fromAgentId: string } }
-    expect(payload.ok).toBe(true)
-    expect(payload.envelope.fromAgentId).toBe("")
+    expect(r.isError).toBe(true)
+    expect((r.payload as { status: string }).status).toBe("no_self")
+    expect((await missions.get("m-1"))?.coordination).toBeUndefined()
+  })
+
+  it("coordinate: a handoff without valid proposedAssignee is invalid, and a valid handoff logs proposedAssignee (#224)", async () => {
+    const missions = makeMissionStore([
+      missionOf({ coordination: { assignee: { agentId: "owner-1" }, assignedAt: NOW, log: [] } }),
+    ])
+    start(ownerAndFriendPeer(), makeGrantStore(), missions)
+
+    for (const proposedAssignee of [undefined, "{bad json", JSON.stringify({}), JSON.stringify({ agentId: "" })]) {
+      const bad = await h.tool("coordinate", {
+        missionId: "m-1",
+        toAgentId: "agent-b",
+        intent: "handoff",
+        ...(proposedAssignee !== undefined ? { proposedAssignee } : {}),
+      })
+      expect(bad.isError, String(proposedAssignee)).toBe(true)
+      expect((bad.payload as { status: string }).status, String(proposedAssignee)).toBe("invalid")
+    }
+
+    const ok = await h.tool("coordinate", {
+      missionId: "m-1",
+      toAgentId: "agent-b",
+      intent: "handoff",
+      proposedAssignee: JSON.stringify({ agentId: "agent-b" }),
+    })
+    expect(ok.isError).toBe(false)
+    expect((await missions.get("m-1"))?.coordination?.log[0]?.proposedAssignee).toEqual({ agentId: "agent-b" })
   })
 
   it("coordinate: a handoff by a non-assignee surfaces not_assignee (the one precondition)", async () => {
@@ -2462,6 +2616,44 @@ describe("coordination tools/call dispatch (brick 5)", () => {
     const payload = r.payload as { ok: boolean; status: string; record: MissionRecord }
     expect(payload.status).toBe("assigned")
     expect(payload.record.coordination?.assignee?.agentId).toBe(senderFor("agent-a").did)
+  })
+
+  it("import_coordination: rejects malformed/future issuedAt ('9999') and handoff without proposedAssignee, and logs proposedAssignee on valid handoff (#224)", async () => {
+    const missions = makeMissionStore([
+      missionOf({ coordination: { assignee: { agentId: "owner-1" }, assignedAt: NOW, log: [] } }),
+    ])
+    start(ownerAndFriendPeer(), undefined, missions)
+
+    for (const extra of [
+      { intent: "accept", issuedAt: "9999" },
+      { intent: "accept", issuedAt: "9999-12-31T23:59:59.999Z" },
+      { intent: "accept", issuedAt: "not-a-date" },
+      { intent: "handoff", issuedAt: NOW },
+      { intent: "handoff", issuedAt: NOW, proposedAssignee: { agentId: "" } },
+    ]) {
+      const r = await h.tool("import_coordination", {
+        envelope: { subject: { missionKey: "PROJ-1234", title: "Ship it" }, fromAgentId: "agent-a", ...extra },
+        fromAgentId: "agent-a",
+        trustOfSource: "acquaintance",
+      })
+      expect(r.isError, JSON.stringify(extra)).toBe(true)
+      expect((r.payload as { status: string }).status, JSON.stringify(extra)).toBe("invalid")
+    }
+    expect((await missions.get("m-1"))?.coordination?.assignee).toEqual({ agentId: "owner-1" })
+
+    const validHandoff = await h.tool("import_coordination", {
+      envelope: {
+        subject: { missionKey: "PROJ-1234", title: "Ship it" },
+        fromAgentId: "agent-a",
+        intent: "handoff",
+        proposedAssignee: { agentId: "agent-c" },
+        issuedAt: NOW,
+      },
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    })
+    expect(validHandoff.isError).toBe(false)
+    expect((await missions.get("m-1"))?.coordination?.log[0]?.proposedAssignee).toEqual({ agentId: "agent-c" })
   })
 
   it("import_coordination: surfaces an untrusted_source refusal as isError", async () => {
@@ -2705,6 +2897,8 @@ describe("set_preference, set_access, github provider, and mixed-room upsert_gro
     for (const bad of [
       {},
       { groupExternalId: "   ", participants: [] },
+      { groupExternalId: "room-1", participants: "{not json" },
+      { groupExternalId: "room-1", participants: [{ provider: "aad" }] },
       { groupExternalId: "room-1", participants: [{ provider: "slack", externalId: "u1" }] },
       { groupExternalId: "room-1", participants: [{ provider: "github", externalId: "  " }] },
       { groupExternalId: "room-1", participants: [{ provider: "github", externalId: "u1", displayName: 42 }] },

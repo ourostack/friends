@@ -128,16 +128,21 @@ impl FileFriendStore {
             .and_then(|raw| normalize_friend_record(&raw, &now_iso())))
     }
 
-    fn json_entries(&self) -> Result<Vec<PathBuf>> {
+    fn json_entries(&self) -> Result<Option<Vec<PathBuf>>> {
+        let dir = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
         let mut out = Vec::new();
-        for entry in fs::read_dir(&self.dir)? {
+        for entry in dir {
             let entry = entry?;
             if entry.file_name().to_string_lossy().ends_with(".json") {
                 out.push(entry.path());
             }
         }
         out.sort();
-        Ok(out)
+        Ok(Some(out))
     }
 
     fn write_atomic(&self, target: &Path, record: &FriendRecord) -> Result<()> {
@@ -188,7 +193,7 @@ impl FriendStore for FileFriendStore {
             }
         }
         // Not a file id: treat it as a name. Two friends of one name are ambiguous, so neither matches.
-        let Ok(entries) = self.json_entries() else {
+        let Some(entries) = self.json_entries()? else {
             return Ok(None);
         };
         let mut found: Option<FriendRecord> = None;
@@ -262,7 +267,7 @@ impl FriendStore for FileFriendStore {
         external_id: &str,
         tenant_id: Option<&str>,
     ) -> Result<Option<FriendRecord>> {
-        let Ok(entries) = self.json_entries() else {
+        let Some(entries) = self.json_entries()? else {
             return Ok(None);
         };
         let mut matches = Vec::new();
@@ -301,7 +306,7 @@ impl FriendStore for FileFriendStore {
     }
 
     fn list_all(&self) -> Result<Vec<FriendRecord>> {
-        let Ok(entries) = self.json_entries() else {
+        let Some(entries) = self.json_entries()? else {
             return Ok(vec![]);
         };
         let mut out = Vec::new();

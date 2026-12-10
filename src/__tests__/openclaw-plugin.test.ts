@@ -308,4 +308,28 @@ describe("Friends OpenClaw plugin registration and execution", () => {
     expect(missing.isError).toBe(true)
     expect((missing.details as { code: string }).code).toBe("missing_friends_dir")
   })
+
+  it("threads FRIENDS_AGENT_ID and catches store errors as structured tool_failed results", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "friends-openclaw-err-"))
+    try {
+      const { api, resolve } = createMockApi({ pluginConfig: { friendsDir: dir } })
+      createFriendsOpenClawPlugin({ env: { FRIENDS_AGENT_ID: "did:key:zOpenClawSelf" } }).register(api)
+
+      await resolve("onboard_agent")!.execute("c1", { name: "Peer", agentId: "peer-1", trustLevel: "friend" })
+      const rec = await resolve("record_mission")!.execute("c2", { missionKey: "OC-1" })
+      const missionId = (rec.details as { id: string }).id
+      const coord = await resolve("coordinate")!.execute("c3", { missionId, toAgentId: "peer-1", intent: "request" })
+      expect(coord.isError).toBeUndefined()
+      expect((coord.details as { envelope: { fromAgentId: string } }).envelope.fromAgentId).toBe("did:key:zOpenClawSelf")
+
+      // Corrupt a mission file on disk -> structured tool_failed instead of unhandled throw.
+      const { writeFileSync } = await import("node:fs")
+      writeFileSync(join(dir, "_missions", `${missionId}.json`), "{corrupt")
+      const failed = await resolve("get_mission")!.execute("c4", { missionId })
+      expect(failed.isError).toBe(true)
+      expect(failed.details).toMatchObject({ ok: false, status: "tool_failed" })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

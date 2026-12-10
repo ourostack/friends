@@ -93,6 +93,18 @@ fn an_unreadable_store_fails_closed_instead_of_imprinting_family() {
     let store = FileFriendStore::new(&friends).unwrap();
     std::fs::remove_dir(&friends).unwrap();
     std::fs::write(&friends, "not a directory").unwrap();
+    assert!(
+        store.list_all().is_err(),
+        "an unreadable store must not list as empty"
+    );
+    assert!(
+        store.find_by_external_id("local", "owner", None).is_err(),
+        "an unreadable store must not return None for external id lookup"
+    );
+    assert!(
+        store.get("owner").is_err(),
+        "an unreadable store must not return None for name lookup"
+    );
     let result = FriendResolver::new(
         &store,
         params(IdentityProvider::Local, "owner"),
@@ -103,6 +115,20 @@ fn an_unreadable_store_fails_closed_instead_of_imprinting_family() {
         result.is_err(),
         "an unreadable store must not mint the first family record"
     );
+}
+
+#[test]
+fn a_removed_store_directory_reads_as_empty_for_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    let friends = dir.path().join("friends");
+    let store = FileFriendStore::new(&friends).unwrap();
+    std::fs::remove_dir(&friends).unwrap();
+    assert!(store.list_all().unwrap().is_empty());
+    assert!(store
+        .find_by_external_id("local", "owner", None)
+        .unwrap()
+        .is_none());
+    assert!(store.get("owner").unwrap().is_none());
 }
 
 #[test]

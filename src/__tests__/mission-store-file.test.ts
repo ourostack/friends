@@ -104,15 +104,67 @@ describe("FileMissionStore", () => {
     expect(all.map((m) => m.id).sort()).toEqual(["m-1", "m-2"])
   })
 
-  it("listAll skips a file that is not a JSON object", async () => {
+  it("surfaces corrupt or mismatched mission files on get, listAll, and findByMissionKey instead of swallowing them (#224)", async () => {
     dir = mkdtempSync(join(tmpdir(), "friends-missions-"))
     const missionsPath = missionsDirFor(dir)
     const store = new FileMissionStore(missionsPath)
     await store.put("m-1", mission())
-    await fsPromises.writeFile(join(missionsPath, "bad.json"), "[1,2,3]", "utf-8")
+
+    // Invalid JSON
     await fsPromises.writeFile(join(missionsPath, "broken.json"), "{not json", "utf-8")
+    await expect(store.get("broken")).rejects.toThrow("corrupt mission file broken.json: invalid JSON")
+    await expect(store.listAll()).rejects.toThrow("corrupt mission file broken.json: invalid JSON")
+    await expect(store.findByMissionKey("PROJ-1234")).rejects.toThrow("corrupt mission file broken.json: invalid JSON")
+    await fsPromises.unlink(join(missionsPath, "broken.json"))
+
+    // Non-object JSON
+    await fsPromises.writeFile(join(missionsPath, "bad.json"), "[1,2,3]", "utf-8")
+    await expect(store.get("bad")).rejects.toThrow("corrupt mission file bad.json: expected a JSON object")
+    await expect(store.listAll()).rejects.toThrow("corrupt mission file bad.json: expected a JSON object")
+    await fsPromises.unlink(join(missionsPath, "bad.json"))
+
+    // Mismatched id / missing missionKey
+    await fsPromises.writeFile(join(missionsPath, "m-2.json"), JSON.stringify({ id: "m-other", missionKey: "K2" }), "utf-8")
+    await expect(store.get("m-2")).rejects.toThrow("corrupt mission file m-2.json: missing or mismatched id/missionKey")
+    await fsPromises.writeFile(join(missionsPath, "m-2.json"), JSON.stringify({ id: "m-2", missionKey: "   " }), "utf-8")
+    await expect(store.get("m-2")).rejects.toThrow("corrupt mission file m-2.json: missing or mismatched id/missionKey")
+    await fsPromises.unlink(join(missionsPath, "m-2.json"))
+
+    // Unsafe .json filename in _missions
+    await fsPromises.writeFile(join(missionsPath, "_weird.json"), JSON.stringify({ id: "_weird", missionKey: "K" }), "utf-8")
+    await expect(store.listAll()).rejects.toThrow("corrupt mission file _weird.json: invalid mission id")
+    await fsPromises.unlink(join(missionsPath, "_weird.json"))
+
+    // Non-ENOENT file read error (directory where mission file should be -> EISDIR)
+    await fsPromises.mkdir(join(missionsPath, "asdir.json"))
+    await expect(store.get("asdir")).rejects.toMatchObject({ code: "EISDIR" })
+    await fsPromises.rmdir(join(missionsPath, "asdir.json"))
+
+    // Clean store works again
     const all = await store.listAll()
     expect(all.map((m) => m.id)).toEqual(["m-1"])
+  })
+
+  it("listAll returns [] on ENOENT if the missions directory is absent and rejects on non-ENOENT directory errors (#224)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "friends-missions-"))
+    const missionsPath = missionsDirFor(dir)
+    const store = new FileMissionStore(missionsPath)
+    await fsPromises.rmdir(missionsPath)
+    expect(await store.listAll()).toEqual([])
+
+    await fsPromises.writeFile(missionsPath, "not a directory", "utf-8")
+    await expect(store.listAll()).rejects.toMatchObject({ code: "ENOTDIR" })
+  })
+
+  it("put writes atomically with no temp files left behind and refuses a mismatched id", async () => {
+    dir = mkdtempSync(join(tmpdir(), "friends-missions-"))
+    const missionsPath = missionsDirFor(dir)
+    const store = new FileMissionStore(missionsPath)
+    await expect(store.put("m-1", mission({ id: "m-2" }))).rejects.toThrow("mission id is invalid")
+    await store.put("m-1", mission({ id: "m-1" }))
+    await store.put("m-1", mission({ id: "m-1", status: "succeeded" }))
+    expect(await fsPromises.readdir(missionsPath)).toEqual(["m-1.json"])
+    expect((await store.get("m-1"))?.status).toBe("succeeded")
   })
 
   it("findByMissionKey returns the record whose missionKey matches, and null when none", async () => {

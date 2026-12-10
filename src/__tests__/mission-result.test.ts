@@ -309,6 +309,41 @@ describe("prepareMissionResult — producer", () => {
     expect(result.status).toBe("no_consent")
   })
 
+  it("rejects empty/forbidden requestId or malformed/empty result as invalid and writes nothing (#224)", async () => {
+    const missions = new MemoryMissionStore([missionOnB()])
+    const store = new MemoryStore([recipientAgent("friend")])
+    const grants = new MemoryGrantStore()
+    for (const [requestId, res] of [
+      ["", { summary: "done" }],
+      ["   ", { summary: "done" }],
+      ["__proto__", { summary: "done" }],
+      ["constructor", { summary: "done" }],
+      ["prototype", { summary: "done" }],
+      ["req-1", undefined],
+      ["req-1", null],
+      ["req-1", []],
+      ["req-1", {}],
+      ["req-1", { summary: "" }],
+      ["req-1", { summary: "   " }],
+      ["req-1", { summary: "ok", artifact: 123 }],
+      ["req-1", { summary: "ok", outputs: null }],
+      ["req-1", { summary: "ok", outputs: ["bad"] }],
+      ["req-1", { summary: "ok", outputs: { k: 42 } }],
+    ] as Array<[string, unknown]>) {
+      const r = await prepareMissionResult(missions, store, grants, {
+        missionId: "m-on-b",
+        toAgentId: "agent-a",
+        requestId,
+        result: res as never,
+        selfAgentId: "agent-b",
+      })
+      expect(r.ok, `${requestId} ${JSON.stringify(res)}`).toBe(false)
+      if (!r.ok) expect(r.status).toBe("invalid")
+    }
+    expect(missions.putCalls).toBe(0)
+    expect((await missions.get("m-on-b"))?.results).toBeUndefined()
+  })
+
   it("omits artifact/outputs on the envelope result when not provided", async () => {
     const missions = new MemoryMissionStore([missionOnB()])
     const result = await prepareMissionResult(missions, new MemoryStore([recipientAgent("friend")]), new MemoryGrantStore(), {

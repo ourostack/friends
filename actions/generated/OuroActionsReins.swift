@@ -25,7 +25,7 @@ extension GetFriendInput: ReinsInput {
 }
 
 extension ListFriendsInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["trust": .string, "kind": .string, "limit": .string], required: []) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["trust": .oneOf(["family", "friend", "acquaintance", "stranger"]), "kind": .oneOf(["human", "agent"]), "limit": .string], required: []) }
 }
 
 extension SaveNoteInput: ReinsInput {

@@ -6,6 +6,7 @@
 // `family` friend is used as a fallback. When the owner is undetectable, or no
 // friend matches, only `machineOwner` is returned (no self fields).
 import { machineOwnerUsername, isLocalMachineOwnerIdentity } from "./resolver"
+import { resolveAgentIdentity } from "./identity"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { FriendRecord } from "./types"
@@ -14,6 +15,8 @@ export interface WhoamiResult {
   machineOwner: string | null
   selfAgentName?: string
   selfFriendId?: string
+  /** Canonical cross-agent id for self when present on the self record (its durable DID or `a2a-agent` external id). */
+  selfAgentId?: string
 }
 
 export async function whoami(store: FriendStore): Promise<WhoamiResult> {
@@ -38,6 +41,11 @@ export async function whoami(store: FriendStore): Promise<WhoamiResult> {
     self ??= all.find((f) => f.trustLevel === "family")
   }
 
+  const selfAgentId = self
+    ? (resolveAgentIdentity(self.agentMeta).did ??
+      self.externalIds.find((e) => e.provider === "a2a-agent" && e.externalId.trim() !== "")?.externalId)
+    : undefined
+
   emitNervesEvent({
     component: "friends",
     event: "friends.whoami",
@@ -46,6 +54,11 @@ export async function whoami(store: FriendStore): Promise<WhoamiResult> {
   })
 
   return self
-    ? { machineOwner, selfFriendId: self.id, selfAgentName: self.name }
+    ? {
+        machineOwner,
+        selfFriendId: self.id,
+        selfAgentName: self.name,
+        ...(selfAgentId !== undefined ? { selfAgentId } : {}),
+      }
     : { machineOwner }
 }

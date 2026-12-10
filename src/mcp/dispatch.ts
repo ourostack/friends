@@ -47,13 +47,13 @@ import { recordMission } from "../missions"
 import type { RecordMissionInput } from "../missions"
 import { prepareMissionShare, importMissionShare } from "../mission-share"
 import type { MissionShareEnvelope } from "../mission-share"
-import { prepareCoordination, importCoordination } from "../coordination"
+import { prepareCoordination, importCoordination, isBoundedCoordinationIssuedAt, isValidProposedAssignee } from "../coordination"
 import type { CoordinationEnvelope } from "../coordination"
 import { isCoordinationIntent } from "../types"
 import { connectAgents } from "../connect"
 import type { SenseType } from "../types"
 import type { AccountMembershipResult } from "../account-roster"
-import { prepareMissionResult, importMissionResult } from "../mission-result"
+import { prepareMissionResult, importMissionResult, isValidMissionRequestId, isValidMissionResultInput } from "../mission-result"
 import type { MissionResultEnvelope } from "../types"
 
 type Args = Record<string, unknown>
@@ -81,6 +81,10 @@ export interface ControlPlaneContext {
    * The boundary stays thin — it forwards this to the library, computing no membership
    * itself (the MCP `resolve_party` path does not wire a roster context). */
   membership?: AccountMembershipResult
+  /** Optional canonical agent id (e.g. this agent's `did:key:...`) stamped as `fromAgentId`
+   * on outbound envelopes produced by `share_profile`, `share_mission`, `coordinate`, and
+   * `send_result`. Takes precedence over `whoami(store)` when set. */
+  selfAgentId?: string
 }
 
 /** SECURITY (finding 3-A): the friends MCP server speaks JSON-RPC over **stdio**, and
@@ -162,6 +166,18 @@ function parseOptionalBool(v: unknown): boolean | undefined | "invalid" {
   return "invalid"
 }
 
+function parseNonNegativeInt(v: unknown): number | undefined | "invalid" {
+  if (v === undefined) return undefined
+  if (typeof v === "number") return Number.isSafeInteger(v) && v >= 0 ? v : "invalid"
+  if (typeof v === "string") {
+    const trimmed = v.trim()
+    if (!/^\d+$/.test(trimmed)) return "invalid"
+    const n = Number(trimmed)
+    return Number.isSafeInteger(n) ? n : "invalid"
+  }
+  return "invalid"
+}
+
 /** A list argument, given as a list or as its JSON text: undefined when absent, INVALID_LIST when it isn't a list of
  * items that pass `ok`. */
 function listArg(v: unknown, ok: (item: unknown) => boolean): unknown[] | undefined | typeof INVALID_LIST {
@@ -235,6 +251,25 @@ const NO_GRANT_STORE = { ok: false, status: "unsupported", message: "no grant st
  * embedding). The mission ledger needs mission persistence, so report it cleanly
  * rather than guessing. */
 const NO_MISSION_STORE = { ok: false, status: "unsupported", message: "no mission store configured (mission tools require one)" } as const
+
+/** An outbound envelope producer was called when no self identity could be resolved
+ * (neither `controlContext.selfAgentId` nor a self record in `whoami(store)`). Refuse
+ * rather than stamping `fromAgentId: ""` onto the wire (#224). */
+const NO_SELF_IDENTITY = {
+  ok: false,
+  status: "no_self",
+  message: "no self identity could be resolved; imprint an owner/family record (resolve_party) or set FRIENDS_AGENT_ID / selfAgentId before producing envelopes",
+} as const
+
+async function resolveSelfAgentId(
+  store: FriendStore,
+  controlContext?: ControlPlaneContext,
+): Promise<string | null> {
+  const configured = controlContext?.selfAgentId?.trim()
+  if (configured) return configured
+  const self = await whoami(store)
+  return self.selfAgentId ?? self.selfFriendId ?? null
+}
 
 export async function dispatchTool(
   store: FriendStore,
@@ -313,13 +348,26 @@ export async function dispatchTool(
     }
 
     case "list_friends": {
+      if (args.trust !== undefined && (typeof args.trust !== "string" || !TRUST_LEVELS.has(args.trust))) {
+        return invalidTrustLevel(String(args.trust))
+      }
+      if (args.kind !== undefined && args.kind !== "human" && args.kind !== "agent") {
+        return {
+          result: { ok: false, status: "invalid", message: `unrecognized kind '${String(args.kind)}': use human or agent` },
+          isError: true,
+        }
+      }
+      const limit = parseNonNegativeInt(args.limit)
+      if (limit === "invalid") {
+        return {
+          result: { ok: false, status: "invalid", message: "limit must be a non-negative integer (0 or more)" },
+          isError: true,
+        }
+      }
       const all = typeof store.listAll === "function" ? await store.listAll() : []
-      const trust = coerceOptionalString(args.trust)
-      const kind = coerceOptionalString(args.kind)
-      const limit = coerceInt(args.limit)
       let filtered = all
-      if (trust !== undefined) filtered = filtered.filter((f) => f.trustLevel === trust)
-      if (kind !== undefined) filtered = filtered.filter((f) => f.kind === kind)
+      if (args.trust !== undefined) filtered = filtered.filter((f) => f.trustLevel === args.trust)
+      if (args.kind !== undefined) filtered = filtered.filter((f) => f.kind === args.kind)
       if (limit !== undefined) filtered = filtered.slice(0, limit)
       return { result: filtered, isError: false }
     }
@@ -635,17 +683,35 @@ export async function dispatchTool(
     }
 
     case "resolve_room": {
+      const groupExternalId = coerceString(args.groupExternalId).trim()
+      if (groupExternalId === "") {
+        return {
+          result: { ok: false, status: "invalid", message: "resolve_room needs a non-empty groupExternalId" },
+          isError: true,
+        }
+      }
       const view = await resolveRoom(
         store,
-        coerceString(args.groupExternalId),
+        groupExternalId,
         (coerceOptionalString(args.channel) ?? "mcp") as Parameters<typeof resolveRoom>[2],
       )
+      if (view.members.length === 0) {
+        return {
+          result: {
+            ok: false,
+            status: "not_found",
+            message: `no known room for groupExternalId '${groupExternalId}'; call upsert_group with participants to link a room first`,
+          },
+          isError: true,
+        }
+      }
       return { result: view, isError: false }
     }
 
     case "share_profile": {
-      // De-stubbed producer. Self identity comes from whoami (the dispatch is
-      // store-only); the subject is named by join key inside the library.
+      // De-stubbed producer. Self identity comes from controlContext.selfAgentId
+      // or whoami (preferring a durable DID / a2a-agent id over a local uuid);
+      // the subject is named by join key inside the library.
       if (!grants) return { result: NO_GRANT_STORE, isError: true }
       const scope = coerceString(args.scope)
       if (!isShareScope(scope)) {
@@ -654,10 +720,8 @@ export async function dispatchTool(
           isError: true,
         }
       }
-      const self = await whoami(store)
-      // whoami sets selfFriendId + selfAgentName together or neither; the local
-      // self id (selfFriendId) is the asserter tag. "" when there is no self yet.
-      const selfAgentId = self.selfFriendId ?? ""
+      const selfAgentId = await resolveSelfAgentId(store, controlContext)
+      if (!selfAgentId) return { result: NO_SELF_IDENTITY, isError: true }
       const result = await prepareProfileShare(store, grants, {
         friendId: coerceString(args.friendId),
         toAgentId: coerceString(args.toAgentId),
@@ -785,17 +849,24 @@ export async function dispatchTool(
 
     case "list_missions": {
       if (!missions) return { result: NO_MISSION_STORE, isError: true }
+      const limit = parseNonNegativeInt(args.limit)
+      if (limit === "invalid") {
+        return {
+          result: { ok: false, status: "invalid", message: "limit must be a non-negative integer (0 or more)" },
+          isError: true,
+        }
+      }
       const all = await missions.listAll()
-      const limit = coerceInt(args.limit)
       const result = limit !== undefined ? all.slice(0, limit) : all
       return { result, isError: false }
     }
 
     case "share_mission": {
-      // Producer. Self identity comes from whoami (the dispatch is store-only);
+      // Producer. Self identity comes from controlContext.selfAgentId or whoami;
       // the mission is named by its missionKey inside the library. Gated on BOTH a
-      // GrantStore (consent) and a MissionStore.
-      if (!missions || !grants) return { result: NO_MISSION_STORE, isError: true }
+      // MissionStore and a GrantStore (consent).
+      if (!missions) return { result: NO_MISSION_STORE, isError: true }
+      if (!grants) return { result: NO_GRANT_STORE, isError: true }
       const scope = coerceString(args.scope)
       if (scope !== "mission" && scope !== "outcomes") {
         return {
@@ -803,8 +874,8 @@ export async function dispatchTool(
           isError: true,
         }
       }
-      const self = await whoami(store)
-      const selfAgentId = self.selfFriendId ?? ""
+      const selfAgentId = await resolveSelfAgentId(store, controlContext)
+      if (!selfAgentId) return { result: NO_SELF_IDENTITY, isError: true }
       const result = await prepareMissionShare(missions, store, grants, {
         missionId: coerceString(args.missionId),
         toAgentId: coerceString(args.toAgentId),
@@ -843,11 +914,11 @@ export async function dispatchTool(
     }
 
     case "coordinate": {
-      // Producer (brick 5). Self identity comes from whoami (the dispatch is
-      // store-only); the mission is named by its missionKey inside the library.
-      // Gated on BOTH a GrantStore (consent via the "coordinate" scope) and a
-      // MissionStore — like share_mission.
-      if (!missions || !grants) return { result: NO_MISSION_STORE, isError: true }
+      // Producer (brick 5). Self identity comes from controlContext.selfAgentId or
+      // whoami; the mission is named by its missionKey inside the library. Gated on
+      // BOTH a MissionStore and a GrantStore (consent via the "coordinate" scope).
+      if (!missions) return { result: NO_MISSION_STORE, isError: true }
+      if (!grants) return { result: NO_GRANT_STORE, isError: true }
       const intent = coerceString(args.intent)
       if (!isCoordinationIntent(intent)) {
         return {
@@ -855,14 +926,21 @@ export async function dispatchTool(
           isError: true,
         }
       }
-      const self = await whoami(store)
-      const selfAgentId = self.selfFriendId ?? ""
+      const proposedAssignee = parseMaybeJson<AgentAttribution>(args.proposedAssignee)
+      if (intent === "handoff" && !isValidProposedAssignee(proposedAssignee)) {
+        return {
+          result: { ok: false, status: "invalid", message: "handoff requires proposedAssignee { agentId?, agentName? } naming at least one" },
+          isError: true,
+        }
+      }
+      const selfAgentId = await resolveSelfAgentId(store, controlContext)
+      if (!selfAgentId) return { result: NO_SELF_IDENTITY, isError: true }
       const result = await prepareCoordination(missions, store, grants, {
         missionId: coerceString(args.missionId),
         toAgentId: coerceString(args.toAgentId),
         intent,
         note: coerceOptionalString(args.note),
-        proposedAssignee: parseMaybeJson<AgentAttribution>(args.proposedAssignee),
+        proposedAssignee,
         selfAgentId,
         // gap-1 (p11 inc2): an optional task-spec, meaningful only on a `request`. The
         // library mints the requestId + records the delegation first-party.
@@ -882,10 +960,16 @@ export async function dispatchTool(
       if (
         !hasMissionSubject(envelope) ||
         !isCoordinationIntent(envelope.intent) ||
+        !isBoundedCoordinationIssuedAt(envelope.issuedAt) ||
+        (envelope.intent === "handoff" && !isValidProposedAssignee(envelope.proposedAssignee)) ||
         (task !== undefined && !(isRecord(task) && typeof task.requestId === "string" && task.requestId !== ""))
       ) {
         return {
-          result: { ok: false, status: "invalid", message: "the envelope needs a subject with a missionKey, an intent, and a task, when given, with a requestId" },
+          result: {
+            ok: false,
+            status: "invalid",
+            message: "the envelope needs a subject with a missionKey, a valid intent, a valid non-future ISO issuedAt, a proposedAssignee for handoff, and a task, when given, with a requestId",
+          },
           isError: true,
         }
       }
@@ -911,18 +995,31 @@ export async function dispatchTool(
     }
 
     case "send_result": {
-      // Producer (gap-2): B returns its deliverable. Self identity comes from whoami
-      // (the dispatch is store-only); the mission is named by its missionKey inside the
-      // library. Gated on BOTH a GrantStore (consent via the "coordinate" scope) and a
-      // MissionStore — exactly like share_mission.
-      if (!missions || !grants) return { result: NO_MISSION_STORE, isError: true }
-      const self = await whoami(store)
-      const selfAgentId = self.selfFriendId ?? ""
+      // Producer (gap-2): B returns its deliverable. Self identity comes from
+      // controlContext.selfAgentId or whoami; the mission is named by its missionKey
+      // inside the library. Gated on BOTH a MissionStore and a GrantStore (consent
+      // via the "coordinate" scope).
+      if (!missions) return { result: NO_MISSION_STORE, isError: true }
+      if (!grants) return { result: NO_GRANT_STORE, isError: true }
+      const requestId = coerceString(args.requestId)
+      const deliverable = parseMaybeJson<{ summary: string; artifact?: string; outputs?: Record<string, string> }>(args.result)
+      if (!isValidMissionRequestId(requestId) || !isValidMissionResultInput(deliverable)) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message: "send_result needs a non-empty requestId and a result object { summary, artifact?, outputs? } with a non-empty summary",
+          },
+          isError: true,
+        }
+      }
+      const selfAgentId = await resolveSelfAgentId(store, controlContext)
+      if (!selfAgentId) return { result: NO_SELF_IDENTITY, isError: true }
       const result = await prepareMissionResult(missions, store, grants, {
         missionId: coerceString(args.missionId),
         toAgentId: coerceString(args.toAgentId),
-        requestId: coerceString(args.requestId),
-        result: parseMaybeJson<{ summary: string; artifact?: string; outputs?: Record<string, string> }>(args.result) ?? { summary: "" },
+        requestId,
+        result: deliverable,
         selfAgentId,
         proof: coerceOptionalString(args.proof),
       })

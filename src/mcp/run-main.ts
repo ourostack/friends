@@ -66,7 +66,16 @@ export function runMain(
   // SECURITY (finding 3 / 3-A): thread the FileAuditSink into the live server so trust
   // mutations are audited. The `friends-mcp` bin speaks owner-only stdio, so the
   // default actor/originSense (the stdio owner boundary) is the correct attribution.
-  const server = createFriendsMcpServer({ store, grants, missions, audit, stdin: io.stdin, stdout: io.stdout })
+  const selfAgentId = env.FRIENDS_AGENT_ID?.trim()
+  const server = createFriendsMcpServer({
+    store,
+    grants,
+    missions,
+    audit,
+    ...(selfAgentId ? { controlContext: { selfAgentId } } : {}),
+    stdin: io.stdin,
+    stdout: io.stdout,
+  })
   server.start()
   return server
 }

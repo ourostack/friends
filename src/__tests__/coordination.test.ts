@@ -320,7 +320,7 @@ describe("prepareCoordination — producer", () => {
     if (!result.ok) expect(result.status).toBe("not_assignee")
   })
 
-  it("a handoff by the CURRENT assignee succeeds and carries proposedAssignee on the envelope", async () => {
+  it("a handoff by the CURRENT assignee succeeds, carries proposedAssignee on the envelope, and logs it first-party (#224)", async () => {
     const missions = new MemoryMissionStore([
       mission({ coordination: { assignee: { agentId: "agent-self" }, assignedAt: NOW, log: [] } }),
     ])
@@ -336,23 +336,55 @@ describe("prepareCoordination — producer", () => {
       expect(result.envelope.intent).toBe("handoff")
       expect(result.envelope.proposedAssignee).toEqual({ agentId: "agent-c" })
     }
-    // a handoff does NOT move the producer's own assignee (only an accept does).
+    // a handoff does NOT move the producer's own assignee (only an accept does),
+    // and records proposedAssignee on the producer's coordination log.
     const stored = await missions.get("m-local-uuid")
     expect(stored!.coordination!.assignee).toEqual({ agentId: "agent-self" })
+    expect(stored!.coordination!.log[0].proposedAssignee).toEqual({ agentId: "agent-c" })
   })
 
-  it("a handoff WITHOUT a proposedAssignee omits the field on the envelope", async () => {
+  it("a handoff WITHOUT a valid proposedAssignee is refused as invalid and writes nothing (#224)", async () => {
+    for (const proposedAssignee of [
+      undefined,
+      null,
+      "agent-c",
+      [],
+      {},
+      { agentId: "" },
+      { agentId: "   " },
+      { agentId: 5 },
+      { agentName: "" },
+      { agentName: 5 },
+      { agentId: "agent-c", agentName: "" },
+    ]) {
+      const missions = new MemoryMissionStore([
+        mission({ coordination: { assignee: { agentId: "agent-self" }, assignedAt: NOW, log: [] } }),
+      ])
+      const result = await prepareCoordination(missions, new MemoryStore([recipientAgent("friend", "agent-c")]), new MemoryGrantStore(), {
+        missionId: "m-local-uuid",
+        toAgentId: "agent-c",
+        intent: "handoff",
+        proposedAssignee: proposedAssignee as never,
+        selfAgentId: "agent-self",
+      })
+      expect(result.ok, JSON.stringify(proposedAssignee)).toBe(false)
+      if (!result.ok) expect(result.status).toBe("invalid")
+      expect(missions.putCalls).toBe(0)
+    }
+
+    // Valid agentName-only attribution is accepted and logged.
     const missions = new MemoryMissionStore([
       mission({ coordination: { assignee: { agentId: "agent-self" }, assignedAt: NOW, log: [] } }),
     ])
-    const result = await prepareCoordination(missions, new MemoryStore([recipientAgent("friend", "agent-c")]), new MemoryGrantStore(), {
+    const named = await prepareCoordination(missions, new MemoryStore([recipientAgent("friend", "agent-c")]), new MemoryGrantStore(), {
       missionId: "m-local-uuid",
       toAgentId: "agent-c",
       intent: "handoff",
+      proposedAssignee: { agentName: "Carol" },
       selfAgentId: "agent-self",
     })
-    expect(result.ok).toBe(true)
-    if (result.ok) expect("proposedAssignee" in result.envelope).toBe(false)
+    expect(named.ok).toBe(true)
+    expect((await missions.get("m-local-uuid"))!.coordination!.log[0].proposedAssignee).toEqual({ agentName: "Carol" })
   })
 
   it("a NON-handoff intent never carries proposedAssignee even if one is passed (it is handoff-only)", async () => {
@@ -617,7 +649,7 @@ describe("importCoordination — consumer (the non-clobbering merge)", () => {
     }
   })
 
-  it("a handoff does NOT set assignee on receipt (non-transitive) — proposal logged only ('logged')", async () => {
+  it("a handoff does NOT set assignee on receipt (non-transitive) — logs proposedAssignee on consumer ('logged') (#224)", async () => {
     const missions = new MemoryMissionStore([mission()])
     const result = await importCoordination(missions, {
       envelope: envelope({ intent: "handoff", proposedAssignee: { agentId: "agent-c" } }),
@@ -629,7 +661,101 @@ describe("importCoordination — consumer (the non-clobbering merge)", () => {
       expect(result.status).toBe("logged")
       expect(result.record.coordination!.assignee).toBeUndefined()
       expect(result.record.coordination!.log[0].intent).toBe("handoff")
+      expect(result.record.coordination!.log[0].proposedAssignee).toEqual({ agentId: "agent-c" })
     }
+  })
+
+  it("two distinct handoff proposals in the same millisecond are both logged, while an identical replay is a no-op (#224)", async () => {
+    const missions = new MemoryMissionStore([mission()])
+    const first = await importCoordination(missions, {
+      envelope: envelope({ intent: "handoff", proposedAssignee: { agentId: "agent-c" }, issuedAt: NOW }),
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    })
+    expect(first.ok).toBe(true)
+    const replay = await importCoordination(missions, {
+      envelope: envelope({ intent: "handoff", proposedAssignee: { agentId: "agent-c" }, issuedAt: NOW }),
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    })
+    expect(replay.ok).toBe(true)
+    expect((await missions.get("m-local-uuid"))!.coordination!.log).toHaveLength(1)
+
+    const distinct = await importCoordination(missions, {
+      envelope: envelope({ intent: "handoff", proposedAssignee: { agentId: "agent-d" }, issuedAt: NOW }),
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    })
+    expect(distinct.ok).toBe(true)
+    expect((await missions.get("m-local-uuid"))!.coordination!.log.map((e) => e.proposedAssignee)).toEqual([
+      { agentId: "agent-c" },
+      { agentId: "agent-d" },
+    ])
+  })
+
+  it("rejects unrecognized intent, missing handoff proposedAssignee, and malformed/future issuedAt (#224)", async () => {
+    const missions = new MemoryMissionStore([
+      mission({ coordination: { assignee: { agentId: "agent-holder" }, assignedAt: NOW, log: [] } }),
+    ])
+    const clockMs = Date.parse("2026-03-14T18:30:00.000Z")
+
+    const badIntent = await importCoordination(missions, {
+      envelope: envelope({ intent: "seize" as never, issuedAt: NOW }),
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    }, { now: clockMs })
+    expect(badIntent).toMatchObject({ ok: false, status: "invalid" })
+
+    const noProposed = await importCoordination(missions, {
+      envelope: envelope({ intent: "handoff", issuedAt: NOW }),
+      fromAgentId: "agent-a",
+      trustOfSource: "friend",
+    }, { now: clockMs })
+    expect(noProposed).toMatchObject({ ok: false, status: "invalid" })
+
+    for (const badIssuedAt of [
+      undefined,
+      "",
+      "9999",
+      "not-a-date",
+      "2026-03-14",
+      "2026-03-14T18:00:00",
+      "2026-02-30T00:00:00Z",
+      "9999-12-31T23:59:59.999Z",
+      "2026-03-14T18:35:00.000Z", // 5 min ahead of clockMs (> 2 min default skew)
+    ]) {
+      const r = await importCoordination(missions, {
+        envelope: envelope({ intent: "accept", issuedAt: badIssuedAt as never }),
+        fromAgentId: "agent-acq",
+        trustOfSource: "acquaintance",
+      }, { now: new Date(clockMs) })
+      expect(r, String(badIssuedAt)).toMatchObject({ ok: false, status: "invalid" })
+    }
+    expect(missions.putCalls).toBe(0)
+    expect((await missions.get("m-local-uuid"))!.coordination!.assignee).toEqual({ agentId: "agent-holder" })
+
+    // Within maxFutureSkewMs succeeds, and timezone offsets compare by epoch ms.
+    const withinSkew = await importCoordination(missions, {
+      envelope: envelope({ intent: "accept", issuedAt: "2026-03-14T20:31:00.000+02:00" }), // 18:31Z = 1 min ahead
+      fromAgentId: "agent-b",
+      trustOfSource: "friend",
+    }, { now: clockMs, maxFutureSkewMs: 2 * 60 * 1000 })
+    expect(withinSkew).toMatchObject({ ok: true, status: "assigned" })
+    expect((await missions.get("m-local-uuid"))!.coordination!.assignee).toEqual({ agentId: "agent-b" })
+  })
+
+  it("heals a previously-poisoned persisted assignedAt ('9999') when a valid bounded accept arrives (#224)", async () => {
+    const missions = new MemoryMissionStore([
+      mission({ coordination: { assignee: { agentId: "agent-poison" }, assignedAt: "9999", log: [] } }),
+    ])
+    const recovered = await importCoordination(missions, {
+      envelope: envelope({ intent: "accept", issuedAt: NOW }),
+      fromAgentId: "agent-legit",
+      trustOfSource: "friend",
+    })
+    expect(recovered).toMatchObject({ ok: true, status: "assigned" })
+    expect((await missions.get("m-local-uuid"))!.coordination!.assignee).toEqual({ agentId: "agent-legit" })
+    expect((await missions.get("m-local-uuid"))!.coordination!.assignedAt).toBe(NOW)
   })
 
   it("an existing mission with NO prior coordination gains a coordination sub-object on first import", async () => {
