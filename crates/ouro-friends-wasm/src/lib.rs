@@ -16,6 +16,10 @@ use ouro_friends::a2a::envelope::{
 use ouro_friends::a2a::{jcs, seal, sign};
 use ouro_friends::grants::{is_grant_effective, ShareGrant};
 use ouro_friends::normalize::normalize_friend_record;
+use ouro_friends::room_grants::{
+    evaluate_room_scopes, is_grantable_room_scope, is_room_grant_effective, is_sealed_room_scope,
+    EvaluateRoomScopesInput, ScopedRoomGrant,
+};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
@@ -265,4 +269,33 @@ pub fn grant_effective(grant: &str, now_ms: f64) -> bool {
 #[wasm_bindgen(js_name = isTrustLevel)]
 pub fn is_trust_level(level: &str) -> bool {
     level.parse::<ouro_friends::types::TrustLevel>().is_ok()
+}
+
+/// Whether `scope` is a valid, non-sealed scope that a scoped room grant may unlock.
+#[wasm_bindgen(js_name = isGrantableRoomScope)]
+pub fn wasm_is_grantable_room_scope(scope: &str) -> bool {
+    is_grantable_room_scope(scope)
+}
+
+/// Whether `scope` names a structurally sealed domain (`private_1on1`, wildcards, tools, etc.).
+#[wasm_bindgen(js_name = isSealedRoomScope)]
+pub fn wasm_is_sealed_room_scope(scope: &str) -> bool {
+    is_sealed_room_scope(scope)
+}
+
+/// Whether a scoped room grant (JSON) is structurally valid and currently active at `now_ms`.
+#[wasm_bindgen(js_name = isRoomGrantEffective)]
+pub fn wasm_is_room_grant_effective(grant: &str, now_ms: f64) -> bool {
+    serde_json::from_str::<ScopedRoomGrant>(grant)
+        .is_ok_and(|g| is_room_grant_effective(&g, now_ms as i64))
+}
+
+/// Evaluate effective read-only room scopes for a room and live roster. Takes a JSON
+/// `EvaluateRoomScopesInput` and returns JSON `RoomScopeEvaluation`.
+#[wasm_bindgen(js_name = evaluateRoomScopes)]
+pub fn wasm_evaluate_room_scopes(input: &str) -> Result<String, JsError> {
+    let parsed: EvaluateRoomScopesInput = serde_json::from_str(input)
+        .map_err(|e| JsError::new(&format!("evaluateRoomScopes: invalid JSON ({e})")))?;
+    let outcome = evaluate_room_scopes(&parsed);
+    serde_json::to_string(&outcome).map_err(|e| JsError::new(&e.to_string()))
 }

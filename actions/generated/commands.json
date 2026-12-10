@@ -593,6 +593,96 @@
       }
     },
     {
+      "name": "grant-room-scope",
+      "summary": "Mint an owner-authorized, revocable, time-bounded scoped room grant unlocking named read-only project scopes (such as 'q1-pilot') for a room and explicit external participant allowlist. Keeps private_1on1, wildcards, global internal notes, and mutating personal tools structurally sealed, commits inline only from a local owner session, and drops back to fail-closed immediately if any unapproved external joins.",
+      "effect": "others",
+      "flags": {
+        "room-id": {
+          "type": "string",
+          "description": "room or meeting external id (e.g. group:q1-pilot;+;m1)",
+          "required": true
+        },
+        "scopes": {
+          "type": "string",
+          "description": "explicit read-only project scopes to unlock (e.g. ['q1-pilot']); sealed domains like private_1on1 and wildcards are rejected, as JSON.",
+          "required": true
+        },
+        "granted-by": {
+          "type": "string",
+          "description": "friend uuid of the verified active human family owner authorizing this grant",
+          "required": true
+        },
+        "participants": {
+          "type": "string",
+          "description": "explicit platform-verified external participants [{ provider, externalId, tenantId? }] approved under this grant, as JSON."
+        },
+        "expires-at": {
+          "type": "string",
+          "description": "optional future ISO 8601 expiry timestamp (do not combine with ttl_seconds)"
+        },
+        "ttl-seconds": {
+          "type": "number",
+          "description": "optional positive integer TTL in seconds (do not combine with expires_at)"
+        },
+        "reason": {
+          "type": "string",
+          "description": "optional owner note recorded on the grant (e.g. 'Jordan under NDA for Q1 pilot')"
+        }
+      }
+    },
+    {
+      "name": "revoke-room-scope",
+      "summary": "Revoke a scoped room grant by grant_id, or revoke every active grant for a room_id (e.g. on session close), tombstoning each grant so the audit trail survives and immediately sealing the room back to fail-closed default.",
+      "effect": "private",
+      "flags": {
+        "grant-id": {
+          "type": "string",
+          "description": "specific scoped room grant id to revoke (pass grant_id or room_id, not both)"
+        },
+        "room-id": {
+          "type": "string",
+          "description": "revoke all currently active grants for this room id (e.g. on session close)"
+        },
+        "revoked-by": {
+          "type": "string",
+          "description": "optional friend uuid of the verified owner revoking the grant"
+        }
+      }
+    },
+    {
+      "name": "evaluate-room-scopes",
+      "summary": "Pure read: inspect stored room grants for room_id and evaluate effective active project scopes against the live roster. Fails closed to [] whenever no grant is effective, roster is absent/unverified, any non-grantable participant (anonymous, unverified, voiceprint, or agent_peer) is present, or any unapproved external joins. Returns per-scope allow/deny decisions and sealed invariants.",
+      "effect": "private",
+      "readOnly": true,
+      "flags": {
+        "room-id": {
+          "type": "string",
+          "description": "room or meeting external id to evaluate",
+          "required": true
+        },
+        "roster": {
+          "type": "string",
+          "description": "current live room participants [{ provider, externalId, tenantId?, participantType?, authenticated?, identitySource? }], as JSON."
+        },
+        "home-tenant-id": {
+          "type": "string",
+          "description": "host organization tenant id; mismatches require explicit participant approval"
+        },
+        "roster-verified": {
+          "type": "boolean",
+          "description": "whether the roster is platform-confirmed and fresh (false fails closed)"
+        },
+        "requested-scopes": {
+          "type": "string",
+          "description": "optional scope names to check explicitly (e.g. ['q1-pilot', 'internal-roadmap', 'private_1on1']), as JSON."
+        },
+        "include-inactive": {
+          "type": "boolean",
+          "description": "set true to include revoked and expired grants in the returned grant audit list"
+        }
+      }
+    },
+    {
       "name": "share-profile",
       "summary": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",
       "effect": "others",

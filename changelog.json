@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.38",
+      "changes": [
+        "Add Scoped Room Grants across the Rust core (crates/ouro-friends room_grants and FileRoomGrantStore), WebAssembly bridge (isGrantableRoomScope, isSealedRoomScope, isRoomGrantEffective, evaluateRoomScopes), TypeScript library (grantRoomScope, revokeRoomScope, evaluateRoomScopes, FileRoomGrantStore), MCP/Ouro AX/OpenClaw surfaces (grant_room_scope, revoke_room_scope, evaluate_room_scopes; 39 tools total), and cross-language golden vectors (fixtures/golden/room-grants.json): external joiners default fail-closed, verified active human family owners can unlock named read-only project scopes with optional participant allowlists and TTL/expiry while structurally sealing private_1on1, wildcards, global internal notes, and mutating tools, any unapproved external joiner drops active room scopes immediately and triggers evaluate_meeting_transition room_scope_invalidated voice resets, and revocation or TTL expiry immediately seals scopes back to default."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.37",
       "changes": [
         "Add live voice and Teams meeting readiness primitives (resolveSpeaker / resolve_speaker and evaluateMeetingTransition / evaluate_meeting_transition with buildMeetingCapabilityEnvelope), failing closed to stranger for unknown, unverified, voiceprint-only, cross-tenant, revoked, or peer-agent speakers, emitting ceiling_dropped and requires_voice_session_reset on lower-trust or external joins, gating re-elevation on roster_verified, updating openclaw.plugin.json and Ouro AX cards to 36 tools, and adding a runnable real MCP + WebSocket end-to-end validation harness (npm run example:live-meeting-voice)."

@@ -110,7 +110,9 @@ export {
 
 export { FileFriendStore } from "./store-file"
 export { FileGrantStore, grantsDirFor } from "./grant-store-file"
+export { FileRoomGrantStore, roomGrantsDirFor } from "./room-grant-store-file"
 export { FileMissionStore, missionsDirFor } from "./mission-store-file"
+export type { RoomGrantStore } from "./room-grant-store"
 export { openFileBundle } from "./file-bundle"
 export type { FileBundle } from "./file-bundle"
 
@@ -340,6 +342,42 @@ export type {
 export type { MissionTaskSpec, MissionResult, MissionResultEnvelope } from "./types"
 
 export { grantShare, revokeShare, listShares, isGrantEffective } from "./grants"
+
+// -- Scoped room grants (fail-closed external default + live owner-authorized project scopes) --
+export {
+  MAX_ROOM_GRANT_TTL_SECONDS,
+  MAX_ROOM_SCOPE_LEN,
+  isSealedRoomScope,
+  normalizeRoomScope,
+  isGrantableRoomScope,
+  normalizeRoomParticipantRef,
+  isVerifiedRoomGrantOwner,
+  isRoomGrantEffective,
+  evaluateRoomScopesPure,
+  grantRoomScope,
+  revokeRoomScope,
+  evaluateRoomScopes,
+} from "./room-grants"
+export type {
+  RoomParticipantRef,
+  ScopedRoomGrant,
+  ListedRoomGrant,
+  RoomRosterEntry,
+  UnapprovedRoomParticipant,
+  RoomScopeSealedInvariants,
+  RoomScopeEvaluationReason,
+  ScopeDecisionReason,
+  ScopeDecision,
+  EvaluateRoomScopesPureInput,
+  RoomScopeEvaluation,
+  EvaluateRoomScopesResult,
+  GrantRoomScopeInput,
+  RoomGrantControlContext,
+  GrantRoomScopeResult,
+  RevokeRoomScopeInput,
+  RevokeRoomScopeResult,
+  EvaluateRoomScopesInput,
+} from "./room-grants"
 
 // -- Observability seam --
 // The package emits structured events through a no-op `emitNervesEvent` by

@@ -16,6 +16,10 @@ use ouro_friends::grant_store::FileGrantStore;
 use ouro_friends::grants::{is_grant_effective, GrantStore, ShareGrant};
 use ouro_friends::mutations::{set_friend_trust, OpStatus};
 use ouro_friends::normalize::normalize_friend_record;
+use ouro_friends::room_grants::{
+    evaluate_room_scopes, is_grantable_room_scope, is_room_grant_effective, is_sealed_room_scope,
+    EvaluateRoomScopesInput, RoomScopeEvaluation, ScopedRoomGrant,
+};
 use ouro_friends::store::{FileFriendStore, FriendStore, PutOptions};
 use ouro_friends::types::{FriendRecord, ShareScope, TrustLevel};
 use ouro_friends::{is_safe_record_id, FriendsError};
@@ -556,6 +560,44 @@ fn consent_policies_match_typescript() {
             policy.consents(&store, &decision).unwrap(),
             case["consents"].as_bool().unwrap(),
             "{case}"
+        );
+    }
+}
+
+#[test]
+fn scoped_room_grants_match_typescript() {
+    let vectors = fixture("room-grants.json");
+    for case in vectors["scopes"].as_array().unwrap() {
+        let scope = case["scope"].as_str().unwrap();
+        assert_eq!(
+            is_grantable_room_scope(scope),
+            case["grantable"].as_bool().unwrap(),
+            "grantable({scope:?})"
+        );
+        assert_eq!(
+            is_sealed_room_scope(scope),
+            case["sealed"].as_bool().unwrap(),
+            "sealed({scope:?})"
+        );
+    }
+    for case in vectors["effective"].as_array().unwrap() {
+        let grant: ScopedRoomGrant = serde_json::from_value(case["grant"].clone()).unwrap();
+        assert_eq!(
+            is_room_grant_effective(&grant, case["nowMs"].as_i64().unwrap()),
+            case["effective"].as_bool().unwrap(),
+            "{}",
+            case["description"].as_str().unwrap()
+        );
+    }
+    for case in vectors["evaluations"].as_array().unwrap() {
+        let input: EvaluateRoomScopesInput = serde_json::from_value(case["input"].clone()).unwrap();
+        let expected: RoomScopeEvaluation =
+            serde_json::from_value(case["expected"].clone()).unwrap();
+        assert_eq!(
+            evaluate_room_scopes(&input),
+            expected,
+            "{}",
+            case["description"].as_str().unwrap()
         );
     }
 }

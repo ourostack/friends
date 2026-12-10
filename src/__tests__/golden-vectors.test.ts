@@ -17,6 +17,12 @@ import { openSealed } from "../a2a-client/seal"
 import { FileFriendStore } from "../store-file"
 import { isGrantEffective } from "../grants"
 import { FileGrantStore } from "../grant-store-file"
+import {
+  evaluateRoomScopesPure,
+  isGrantableRoomScope,
+  isRoomGrantEffective,
+  isSealedRoomScope,
+} from "../room-grants"
 import { setFriendTrust } from "../trust-mutation"
 import { StaleRecordError } from "../store"
 import { isSafeRecordId } from "../util/safe-id"
@@ -27,6 +33,7 @@ const load = (name: string): any => JSON.parse(fs.readFileSync(path.join(__dirna
 const a2a = load("a2a.json")
 const friends = load("friends.json")
 const grants = load("grants.json")
+const roomGrants = load("room-grants.json")
 
 const tmpDirs: string[] = []
 function tmp(): string {
@@ -190,6 +197,36 @@ describe("golden vectors: grants", () => {
       fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(raw))
       const grant = await new FileGrantStore(dir).get(id)
       expect({ name, grant: grant ?? null }).toEqual({ name, grant: expected ?? null })
+    }
+  })
+})
+
+describe("golden vectors: room-grants", () => {
+  it("validates grantable and sealed room scopes as published", () => {
+    for (const { scope, grantable, sealed } of roomGrants.scopes) {
+      expect({ scope, grantable: isGrantableRoomScope(scope), sealed: isSealedRoomScope(scope) }).toEqual({
+        scope,
+        grantable,
+        sealed,
+      })
+    }
+  })
+
+  it("decides room grant effectiveness as published", () => {
+    for (const { description, grant, nowMs, effective } of roomGrants.effective) {
+      expect({ description, effective: isRoomGrantEffective(grant, new Date(nowMs)) }).toEqual({
+        description,
+        effective,
+      })
+    }
+  })
+
+  it("evaluates scoped room grants identically to the Rust core", () => {
+    for (const { description, input, expected } of roomGrants.evaluations) {
+      expect({ description, result: evaluateRoomScopesPure(input) }).toEqual({
+        description,
+        result: expected,
+      })
     }
   })
 })

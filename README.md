@@ -321,7 +321,7 @@ You can also `npm pack` then
 Content-Length and newline-delimited JSON — auto-detected from the first message, so it works with
 harnesses on either convention.
 
-#### The tool surface — 36 tools
+#### The tool surface — 39 tools
 
 A thin 1:1 mapping over the library (no domain logic in the server):
 
@@ -345,7 +345,10 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `channel_caps` | Return a channel's capabilities. |
 | `resolve_room` | Resolve a room (a group's external id) into its members, each with trust context and `knownVia`. |
 | `resolve_speaker` | Resolve an authenticated live meeting speaker ID (never voiceprints) within an optional room context into effective trust, low-latency style summary, and capability envelope; fails closed to `stranger`. |
-| `evaluate_meeting_transition` | Compare `previous_roster` and `current_roster` to compute room trust ceiling before and after, emitting `ceiling_dropped`, `requires_voice_session_reset` (for realtime WebSocket KV-cache flush), and updated capability/memory envelope; blocks re-elevation unless `roster_verified` is confirmed. |
+| `evaluate_meeting_transition` | Compare `previous_roster` and `current_roster` to compute room trust ceiling before and after, emitting `ceiling_dropped`, `requires_voice_session_reset` (for realtime WebSocket KV-cache flush), active room-scope drops, and updated capability/memory envelope; blocks re-elevation unless `roster_verified` is confirmed. |
+| `grant_room_scope` | Mint an owner-verified, revocable, time-bounded scoped room grant unlocking named read-only project scopes (such as `q1-pilot`) for a room and explicit external participant allowlist while structurally sealing `private_1on1`, global internal notes, and mutating tools. |
+| `revoke_room_scope` | Revoke one scoped room grant by `grant_id` or seal every active grant for a `room_id` (tombstoned so the audit trail survives), immediately returning the room to fail-closed default. |
+| `evaluate_room_scopes` | Inspect stored room grants and evaluate active read-only project scopes for a live roster, failing closed immediately whenever any unapproved external, unverified roster, or non-grantable participant is present. |
 | `share_profile` | **Producer** — prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent. |
 | `import_profile` | **Consumer** — import a profile-share envelope (non-clobbering merge into the imported namespace; never touches first-party notes or trust). |
 | `grant_share` | Mint an explicit, revocable consent grant (an agent may receive a scope of a subject — a friend's profile or a mission). |

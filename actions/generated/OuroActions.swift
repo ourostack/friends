@@ -52,6 +52,9 @@ public enum OuroActions {
         "resolve_room": .read,
         "resolve_speaker": .read,
         "evaluate_meeting_transition": .read,
+        "grant_room_scope": .consequential,
+        "revoke_room_scope": .write,
+        "evaluate_room_scopes": .read,
         "share_profile": .consequential,
         "import_profile": .write,
         "grant_share": .consequential,
@@ -2261,6 +2264,307 @@ public struct EvaluateMeetingTransitionButton<Label: View>: View {
 extension EvaluateMeetingTransitionButton where Label == Text {
     public init(_ input: EvaluateMeetingTransitionInput) {
         self.init(input) { Text(verbatim: "Evaluate meeting transition") }
+    }
+}
+
+// MARK: grant_room_scope (consequential)
+
+public struct GrantRoomScopeInput: Codable, Sendable, Hashable {
+    public var roomId: String
+    public var grantedBy: String
+    public var expiresAt: String?
+    public var ttlSeconds: Double?
+    public var reason: String?
+    public init(roomId: String, grantedBy: String, expiresAt: String? = nil, ttlSeconds: Double? = nil, reason: String? = nil) {
+        self.roomId = roomId
+        self.grantedBy = grantedBy
+        self.expiresAt = expiresAt
+        self.ttlSeconds = ttlSeconds
+        self.reason = reason
+    }
+}
+
+public struct GrantRoomScopeOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Grant room scope: Grant an explicit, read-only project scope for a room or meeting, verified by the owner.
+@MainActor
+public enum GrantRoomScopeAction {
+    public static let id = "grant_room_scope"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (GrantRoomScopeInput) async throws -> GrantRoomScopeOutput)?
+    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
+    public static let confirmation: LocalizedStringResource = "Unlock these read-only project scopes for this room and approved participants until revoked or expired?"
+    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
+    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
+    public static var confirm: (@MainActor @Sendable (GrantRoomScopeInput) async throws -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (GrantRoomScopeInput, Result<GrantRoomScopeOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: GrantRoomScopeInput) async throws -> GrantRoomScopeOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct GrantRoomScopeIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Grant room scope"
+    public static let description = IntentDescription("Grant an explicit, read-only project scope for a room or meeting, verified by the owner.")
+
+    @Parameter(title: "Room", description: "room or meeting external id (e.g. group:q1-pilot;+;m1)")
+    public var roomId: String
+    @Parameter(title: "Granted by", description: "friend uuid of the verified active human family owner authorizing this grant")
+    public var grantedBy: String
+    @Parameter(title: "Expires at", description: "optional future ISO 8601 expiry timestamp (do not combine with ttl_seconds)")
+    public var expiresAt: String?
+    @Parameter(title: "TTL seconds", description: "optional positive integer TTL in seconds (do not combine with expires_at)")
+    public var ttlSeconds: Double?
+    @Parameter(title: "Reason", description: "optional owner note recorded on the grant (e.g. 'Jordan under NDA for Q1 pilot')")
+    public var reason: String?
+
+    public init() {}
+
+    public init(_ input: GrantRoomScopeInput) {
+        self.init()
+        self.roomId = input.roomId
+        self.grantedBy = input.grantedBy
+        self.expiresAt = input.expiresAt
+        self.ttlSeconds = input.ttlSeconds
+        self.reason = input.reason
+    }
+
+    public var input: GrantRoomScopeInput {
+        GrantRoomScopeInput(roomId: roomId, grantedBy: grantedBy, expiresAt: expiresAt, ttlSeconds: ttlSeconds, reason: reason)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Consequential: the person says yes before it acts.
+        if let confirm = GrantRoomScopeAction.confirm { try await confirm(self.input) } else { try await requestConfirmation(result: .result(dialog: IntentDialog(GrantRoomScopeAction.confirmation))) }
+        let input = self.input
+        let result: Result<GrantRoomScopeOutput, any Error>
+        do { result = .success(try await GrantRoomScopeAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = GrantRoomScopeAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for grant_room_scope: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct GrantRoomScopeButton<Label: View>: View {
+    public let input: GrantRoomScopeInput
+    let label: Label
+
+    public init(_ input: GrantRoomScopeInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: GrantRoomScopeIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Grant an explicit, read-only project scope for a room or meeting, verified by the owner."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension GrantRoomScopeButton where Label == Text {
+    public init(_ input: GrantRoomScopeInput) {
+        self.init(input) { Text(verbatim: "Grant room scope") }
+    }
+}
+
+// MARK: revoke_room_scope (write)
+
+public struct RevokeRoomScopeInput: Codable, Sendable, Hashable {
+    public var grantId: String?
+    public var roomId: String?
+    public var revokedBy: String?
+    public init(grantId: String? = nil, roomId: String? = nil, revokedBy: String? = nil) {
+        self.grantId = grantId
+        self.roomId = roomId
+        self.revokedBy = revokedBy
+    }
+}
+
+public struct RevokeRoomScopeOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Revoke room scope: Revoke one scoped room grant or seal all active grants for a room.
+@MainActor
+public enum RevokeRoomScopeAction {
+    public static let id = "revoke_room_scope"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (RevokeRoomScopeInput) async throws -> RevokeRoomScopeOutput)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (RevokeRoomScopeInput, Result<RevokeRoomScopeOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: RevokeRoomScopeInput) async throws -> RevokeRoomScopeOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct RevokeRoomScopeIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Revoke room scope"
+    public static let description = IntentDescription("Revoke one scoped room grant or seal all active grants for a room.")
+
+    @Parameter(title: "Grant id", description: "specific scoped room grant id to revoke (pass grant_id or room_id, not both)")
+    public var grantId: String?
+    @Parameter(title: "Room", description: "revoke all currently active grants for this room id (e.g. on session close)")
+    public var roomId: String?
+    @Parameter(title: "Revoked by", description: "optional friend uuid of the verified owner revoking the grant")
+    public var revokedBy: String?
+
+    public init() {}
+
+    public init(_ input: RevokeRoomScopeInput) {
+        self.init()
+        self.grantId = input.grantId
+        self.roomId = input.roomId
+        self.revokedBy = input.revokedBy
+    }
+
+    public var input: RevokeRoomScopeInput {
+        RevokeRoomScopeInput(grantId: grantId, roomId: roomId, revokedBy: revokedBy)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<RevokeRoomScopeOutput, any Error>
+        do { result = .success(try await RevokeRoomScopeAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = RevokeRoomScopeAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for revoke_room_scope: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct RevokeRoomScopeButton<Label: View>: View {
+    public let input: RevokeRoomScopeInput
+    let label: Label
+
+    public init(_ input: RevokeRoomScopeInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: RevokeRoomScopeIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Revoke one scoped room grant or seal all active grants for a room."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension RevokeRoomScopeButton where Label == Text {
+    public init(_ input: RevokeRoomScopeInput) {
+        self.init(input) { Text(verbatim: "Revoke room scope") }
+    }
+}
+
+// MARK: evaluate_room_scopes (read)
+
+public struct EvaluateRoomScopesInput: Codable, Sendable, Hashable {
+    public var roomId: String
+    public var homeTenantId: String?
+    public var rosterVerified: Bool?
+    public var includeInactive: Bool?
+    public init(roomId: String, homeTenantId: String? = nil, rosterVerified: Bool? = nil, includeInactive: Bool? = nil) {
+        self.roomId = roomId
+        self.homeTenantId = homeTenantId
+        self.rosterVerified = rosterVerified
+        self.includeInactive = includeInactive
+    }
+}
+
+public struct EvaluateRoomScopesOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Evaluate room scopes: Inspect scoped room grants and evaluate which read-only project scopes are active for a live roster.
+@MainActor
+public enum EvaluateRoomScopesAction {
+    public static let id = "evaluate_room_scopes"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (EvaluateRoomScopesInput) async throws -> EvaluateRoomScopesOutput)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (EvaluateRoomScopesInput, Result<EvaluateRoomScopesOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: EvaluateRoomScopesInput) async throws -> EvaluateRoomScopesOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct EvaluateRoomScopesIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Evaluate room scopes"
+    public static let description = IntentDescription("Inspect scoped room grants and evaluate which read-only project scopes are active for a live roster.")
+
+    @Parameter(title: "Room", description: "room or meeting external id to evaluate")
+    public var roomId: String
+    @Parameter(title: "Home tenant", description: "host organization tenant id; mismatches require explicit participant approval")
+    public var homeTenantId: String?
+    @Parameter(title: "Roster verified", description: "whether the roster is platform-confirmed and fresh (false fails closed)")
+    public var rosterVerified: Bool?
+    @Parameter(title: "Include inactive", description: "set true to include revoked and expired grants in the returned grant audit list")
+    public var includeInactive: Bool?
+
+    public init() {}
+
+    public init(_ input: EvaluateRoomScopesInput) {
+        self.init()
+        self.roomId = input.roomId
+        self.homeTenantId = input.homeTenantId
+        self.rosterVerified = input.rosterVerified
+        self.includeInactive = input.includeInactive
+    }
+
+    public var input: EvaluateRoomScopesInput {
+        EvaluateRoomScopesInput(roomId: roomId, homeTenantId: homeTenantId, rosterVerified: rosterVerified, includeInactive: includeInactive)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<EvaluateRoomScopesOutput, any Error>
+        do { result = .success(try await EvaluateRoomScopesAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = EvaluateRoomScopesAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for evaluate_room_scopes: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct EvaluateRoomScopesButton<Label: View>: View {
+    public let input: EvaluateRoomScopesInput
+    let label: Label
+
+    public init(_ input: EvaluateRoomScopesInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: EvaluateRoomScopesIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Inspect scoped room grants and evaluate which read-only project scopes are active for a live roster."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension EvaluateRoomScopesButton where Label == Text {
+    public init(_ input: EvaluateRoomScopesInput) {
+        self.init(input) { Text(verbatim: "Evaluate room scopes") }
     }
 }
 

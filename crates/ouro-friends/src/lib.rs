@@ -22,6 +22,7 @@ pub mod types;
 pub mod consent;
 pub mod delegation;
 pub mod grants;
+pub mod room_grants;
 
 #[cfg(feature = "fs")]
 pub mod grant_store;
@@ -29,6 +30,8 @@ pub mod grant_store;
 pub mod mutations;
 #[cfg(feature = "fs")]
 pub mod resolver;
+#[cfg(feature = "fs")]
+pub mod room_grant_store;
 #[cfg(feature = "fs")]
 pub mod store;
 
