@@ -56,11 +56,33 @@ export interface PrepareMissionResultInput {
   proof?: string
 }
 
-export type PrepareMissionResultStatus = "not_found" | "no_consent"
+export type PrepareMissionResultStatus = "not_found" | "no_consent" | "invalid"
 
 export type PrepareMissionResultResult =
   | { ok: true; envelope: MissionResultEnvelope }
-  | { ok: false; status: PrepareMissionResultStatus }
+  | { ok: false; status: PrepareMissionResultStatus; message?: string }
+
+const FORBIDDEN_REQUEST_IDS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
+
+/** Whether `value` is a valid delegation correlation key (`requestId`). */
+export function isValidMissionRequestId(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && !FORBIDDEN_REQUEST_IDS.has(value)
+}
+
+/** Whether `value` is a well-formed result deliverable (`{ summary, artifact?, outputs? }`). */
+export function isValidMissionResultInput(
+  value: unknown,
+): value is { summary: string; artifact?: string; outputs?: Record<string, string> } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.summary !== "string" || candidate.summary.trim() === "") return false
+  if (candidate.artifact !== undefined && typeof candidate.artifact !== "string") return false
+  if (candidate.outputs !== undefined) {
+    if (!candidate.outputs || typeof candidate.outputs !== "object" || Array.isArray(candidate.outputs)) return false
+    if (!Object.values(candidate.outputs).every((v) => typeof v === "string")) return false
+  }
+  return true
+}
 
 /**
  * Producer half of the result-return. Resolves the local mission by `missionId`; names
@@ -77,6 +99,14 @@ export async function prepareMissionResult(
   input: PrepareMissionResultInput,
   consent: ConsentPolicy = DEFAULT_CONSENT_POLICY,
 ): Promise<PrepareMissionResultResult> {
+  if (!isValidMissionRequestId(input.requestId) || !isValidMissionResultInput(input.result)) {
+    return {
+      ok: false,
+      status: "invalid",
+      message: "send_result needs a non-empty requestId and a result object { summary, artifact?, outputs? } with a non-empty summary",
+    }
+  }
+
   const record = await missions.get(input.missionId)
   if (!record) {
     return { ok: false, status: "not_found" }

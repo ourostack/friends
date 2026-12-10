@@ -523,11 +523,35 @@ extension GetFriendButton where Label == Text {
 
 // MARK: list_friends (read)
 
+public enum ListFriendsTrustValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case family = "family"
+    case friend = "friend"
+    case acquaintance = "acquaintance"
+    case stranger = "stranger"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Trust"
+    public static let caseDisplayRepresentations: [ListFriendsTrustValue: DisplayRepresentation] = [
+        .family: "family",
+        .friend: "friend",
+        .acquaintance: "acquaintance",
+        .stranger: "stranger",
+    ]
+}
+
+public enum ListFriendsKindValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case human = "human"
+    case agent = "agent"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Kind"
+    public static let caseDisplayRepresentations: [ListFriendsKindValue: DisplayRepresentation] = [
+        .human: "human",
+        .agent: "agent",
+    ]
+}
+
 public struct ListFriendsInput: Codable, Sendable, Hashable {
-    public var trust: String?
-    public var kind: String?
+    public var trust: ListFriendsTrustValue?
+    public var kind: ListFriendsKindValue?
     public var limit: String?
-    public init(trust: String? = nil, kind: String? = nil, limit: String? = nil) {
+    public init(trust: ListFriendsTrustValue? = nil, kind: ListFriendsKindValue? = nil, limit: String? = nil) {
         self.trust = trust
         self.kind = kind
         self.limit = limit
@@ -560,10 +584,10 @@ public struct ListFriendsIntent: AppIntent {
     public static let description = IntentDescription("List the friend records, optionally filtered.")
 
     @Parameter(title: "Trust", description: "filter by trust level: family/friend/acquaintance/stranger")
-    public var trust: String?
+    public var trust: ListFriendsTrustValue?
     @Parameter(title: "Kind", description: "filter by kind: human/agent")
-    public var kind: String?
-    @Parameter(title: "Limit", description: "max number of records to return")
+    public var kind: ListFriendsKindValue?
+    @Parameter(title: "Limit", description: "max number of records to return (non-negative integer)")
     public var limit: String?
 
     public init() {}
@@ -2696,7 +2720,7 @@ public struct ListMissionsIntent: AppIntent {
     public static let title: LocalizedStringResource = "List missions"
     public static let description = IntentDescription("List the mission records.")
 
-    @Parameter(title: "Limit", description: "max number of records to return")
+    @Parameter(title: "Limit", description: "max number of records to return (non-negative integer)")
     public var limit: String?
 
     public init() {}
@@ -3004,7 +3028,7 @@ public struct CoordinateIntent: AppIntent {
     public var missionId: String
     @Parameter(title: "To agent", description: "the recipient agent's join-key agentId")
     public var toAgentId: String
-    @Parameter(title: "Intent", description: "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; proposes a new assignee)")
+    @Parameter(title: "Intent", description: "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; requires proposedAssignee)")
     public var intent: CoordinateIntentValue
     @Parameter(title: "Note", description: "optional free text carried on the message + logged")
     public var note: String?

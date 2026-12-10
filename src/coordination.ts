@@ -40,10 +40,49 @@ import type {
   MissionTaskSpec,
   TrustLevel,
 } from "./types"
+import { isCoordinationIntent } from "./types"
 import type { ConsentPolicy, ConsentRecipient } from "./consent"
 import { DEFAULT_CONSENT_POLICY } from "./consent"
 import type { AgentVerifier } from "./verifier"
 import { DEFAULT_AGENT_VERIFIER } from "./verifier"
+
+/** Max time an imported coordination envelope's `issuedAt` may lie ahead of the clock
+ * (matches `DEFAULT_MAX_FUTURE_SKEW_MS` in `a2a-client/envelope-binding.ts`). */
+export const DEFAULT_COORDINATION_MAX_FUTURE_SKEW_MS = 2 * 60 * 1000
+
+const ISO_DATE_TIME_WITH_ZONE =
+  /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+
+/** Whether `value` is a non-empty `AgentAttribution` suitable for a handoff's `proposedAssignee`:
+ * a plain object naming a non-empty `agentId` or `agentName` (and no blank/non-string values). */
+export function isValidProposedAssignee(value: unknown): value is AgentAttribution {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const candidate = value as Record<string, unknown>
+  const hasId = typeof candidate.agentId === "string" && candidate.agentId.trim() !== ""
+  const hasName = typeof candidate.agentName === "string" && candidate.agentName.trim() !== ""
+  if (candidate.agentId !== undefined && !hasId) return false
+  if (candidate.agentName !== undefined && !hasName) return false
+  return hasId || hasName
+}
+
+/** Whether `value` is a real ISO-8601 date-time with an explicit timezone that is not further
+ * ahead of `nowMs` than `maxFutureSkewMs`. Stops malformed strings or far-future timestamps
+ * (such as `"9999"`) from poisoning last-writer-wins assignment ordering (#224). */
+export function isBoundedCoordinationIssuedAt(
+  value: unknown,
+  nowMs: number = Date.now(),
+  maxFutureSkewMs: number = DEFAULT_COORDINATION_MAX_FUTURE_SKEW_MS,
+): value is string {
+  if (typeof value !== "string") return false
+  const match = ISO_DATE_TIME_WITH_ZONE.exec(value)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (check.getUTCMonth() !== month - 1) return false
+  return Date.parse(value) - nowMs <= maxFutureSkewMs
+}
 
 // ── Envelope ──
 
@@ -116,11 +155,11 @@ export interface PrepareCoordinationInput {
   proof?: string
 }
 
-export type PrepareCoordinationStatus = "not_found" | "no_consent" | "not_assignee"
+export type PrepareCoordinationStatus = "not_found" | "no_consent" | "not_assignee" | "invalid"
 
 export type PrepareCoordinationResult =
   | { ok: true; envelope: CoordinationEnvelope }
-  | { ok: false; status: PrepareCoordinationStatus }
+  | { ok: false; status: PrepareCoordinationStatus; message?: string }
 
 /** Whether this agent currently HOLDS the mission's assignment — the one
  * producer-side precondition (you can only hand off what you hold). A one-line
@@ -149,6 +188,7 @@ function applyOutgoingIntent(
     at: now,
     provenance: { origin: "first_party" },
     ...(input.note !== undefined ? { note: input.note } : {}),
+    ...(input.intent === "handoff" ? { proposedAssignee: input.proposedAssignee } : {}),
   }
   const withLog = appendLog(record.coordination, entry)
   const coordination: MissionCoordination =
@@ -204,6 +244,14 @@ export async function prepareCoordination(
   input: PrepareCoordinationInput,
   consent: ConsentPolicy = DEFAULT_CONSENT_POLICY,
 ): Promise<PrepareCoordinationResult> {
+  if (input.intent === "handoff" && !isValidProposedAssignee(input.proposedAssignee)) {
+    return {
+      ok: false,
+      status: "invalid",
+      message: "handoff requires a proposedAssignee { agentId?, agentName? } naming at least one",
+    }
+  }
+
   const record = await missions.get(input.missionId)
   if (!record) {
     return { ok: false, status: "not_found" }
@@ -246,7 +294,7 @@ export async function prepareCoordination(
     intent: input.intent,
     issuedAt: now,
     ...(input.note !== undefined ? { note: input.note } : {}),
-    ...(input.intent === "handoff" && input.proposedAssignee !== undefined
+    ...(input.intent === "handoff"
       ? { proposedAssignee: input.proposedAssignee }
       : {}),
     ...(taskSpec ? { task: taskSpec } : {}),
@@ -290,13 +338,14 @@ export type ImportCoordinationStatus =
   | "logged"
   | "assigned"
   | "seeded"
+  | "invalid"
   | "no_mission"
   | "untrusted_source"
   | "untrusted_introduction"
 
 export type ImportCoordinationResult =
   | { ok: true; status: "logged" | "assigned" | "seeded"; record: MissionRecord }
-  | { ok: false; status: "no_mission" | "untrusted_source" | "untrusted_introduction" }
+  | { ok: false; status: "invalid" | "no_mission" | "untrusted_source" | "untrusted_introduction"; message?: string }
 
 export interface ImportCoordinationOptions {
   /** Authentication seam. Defaults to TOFU. Authorization (trust) is still applied
@@ -305,16 +354,32 @@ export interface ImportCoordinationOptions {
   /** Minimum trust a source must hold for its messages to be accepted at all.
    * Default `acquaintance`: a stranger source is refused. */
   minTrustToAccept?: TrustLevel
+  /** Clock override (Date or epoch ms) for bounding `issuedAt` against future skew. Defaults to `Date.now()`. */
+  now?: Date | number
+  /** Max time an envelope's `issuedAt` may be ahead of `now`. Defaults to `DEFAULT_COORDINATION_MAX_FUTURE_SKEW_MS` (2 minutes). */
+  maxFutureSkewMs?: number
+}
+
+function sameAttribution(a: AgentAttribution | undefined, b: AgentAttribution | undefined): boolean {
+  return a?.agentId === b?.agentId && a?.agentName === b?.agentName
 }
 
 /** Whether an incoming intent is already in the log under the same identity-tuple
- * `(intent, fromAgentId, issuedAt)` — the same idempotency technique
- * mergeImportedOutcomes uses, so a replayed coordination message is a no-op on the
- * log. `issuedAt` is matched against the entry's `at` (imports stamp `at = issuedAt`). */
-function alreadyLogged(coordination: MissionCoordination | undefined, intent: CoordinationIntent, fromAgentId: string, issuedAt: string): boolean {
+ * `(intent, fromAgentId, issuedAt)` (and `proposedAssignee` for a handoff, so two
+ * distinct handoff proposals in the same millisecond are not collapsed). `issuedAt`
+ * is matched against the entry's `at` (imports stamp `at = issuedAt`). */
+function alreadyLogged(
+  coordination: MissionCoordination | undefined,
+  envelope: CoordinationEnvelope,
+  fromAgentId: string,
+): boolean {
   if (!coordination) return false
   return coordination.log.some(
-    (e) => e.intent === intent && e.fromAgentId === fromAgentId && e.at === issuedAt,
+    (e) =>
+      e.intent === envelope.intent &&
+      e.fromAgentId === fromAgentId &&
+      e.at === envelope.issuedAt &&
+      (envelope.intent !== "handoff" || sameAttribution(e.proposedAssignee, envelope.proposedAssignee)),
   )
 }
 
@@ -323,20 +388,23 @@ function alreadyLogged(coordination: MissionCoordination | undefined, intent: Co
  * never duplicated). Applies the assignee effect — the ONLY mutation beyond the
  * log, and tightly bounded:
  *   - `accept`  → set assignee = the sender (the accepter is claiming it), with
- *     last-writer-wins by `issuedAt`: a later accept overrides an earlier one, an
- *     earlier accept never clobbers a later holder.
+ *     last-writer-wins by `issuedAt` (numeric epoch comparison; a poisoned/unparseable
+ *     or far-future persisted `assignedAt` does not permanently lock out a valid accept).
  *   - everything else (request/offer/decline/handoff) → log only; a `handoff`
- *     NEVER sets assignee on receipt (non-transitive — only a self-accept does).
+ *     NEVER sets assignee on receipt (non-transitive — only a self-accept does),
+ *     and records `proposedAssignee` on the log entry.
  * NEVER recomputes status/participants/trustLevel/standing (non-transitive). */
 function applyIncomingIntent(
   record: MissionRecord,
   envelope: CoordinationEnvelope,
   fromAgentId: string,
   now: string,
+  nowMs: number,
+  maxFutureSkewMs: number,
 ): { record: MissionRecord; assigned: boolean } {
   // Replay/idempotency: a message already in the log adds nothing (and can't move
   // the assignee a second time).
-  if (alreadyLogged(record.coordination, envelope.intent, fromAgentId, envelope.issuedAt)) {
+  if (alreadyLogged(record.coordination, envelope, fromAgentId)) {
     return { record, assigned: false }
   }
 
@@ -346,15 +414,22 @@ function applyIncomingIntent(
     at: envelope.issuedAt,
     provenance: { origin: "imported", assertedBy: { agentId: fromAgentId }, importedAt: now },
     ...(envelope.note !== undefined ? { note: envelope.note } : {}),
+    ...(envelope.intent === "handoff" ? { proposedAssignee: envelope.proposedAssignee } : {}),
   }
   const withLog = appendLog(record.coordination, entry)
 
   if (envelope.intent === "accept") {
-    // Last-writer-wins by issuedAt: the accept with the later issuedAt is the
-    // effective assignee. An earlier-issued accept arriving after a later one does
+    // Last-writer-wins by issuedAt (epoch ms): the accept with the later issuedAt is
+    // the effective assignee. An earlier-issued accept arriving after a later one does
     // NOT clobber the later holder (both stay in the append-only log either way).
+    // A persisted assignedAt that fails the timestamp/skew bound (e.g. a legacy "9999")
+    // does not permanently freeze assignment against a valid incoming accept.
     const currentAssignedAt = record.coordination?.assignedAt
-    const isLater = currentAssignedAt === undefined || envelope.issuedAt >= currentAssignedAt
+    const currentMs =
+      currentAssignedAt !== undefined && isBoundedCoordinationIssuedAt(currentAssignedAt, nowMs, maxFutureSkewMs)
+        ? Date.parse(currentAssignedAt)
+        : undefined
+    const isLater = currentMs === undefined || Date.parse(envelope.issuedAt) >= currentMs
     const coordination: MissionCoordination = isLater
       ? { ...withLog, assignee: { agentId: fromAgentId }, assignedAt: envelope.issuedAt }
       : withLog
@@ -443,6 +518,31 @@ export async function importCoordination(
 ): Promise<ImportCoordinationResult> {
   const verifier = options.verifier ?? DEFAULT_AGENT_VERIFIER
   const minTrust = options.minTrustToAccept ?? "acquaintance"
+  const nowMs =
+    options.now === undefined
+      ? Date.now()
+      : typeof options.now === "number"
+        ? options.now
+        : options.now.getTime()
+  const maxFutureSkewMs = options.maxFutureSkewMs ?? DEFAULT_COORDINATION_MAX_FUTURE_SKEW_MS
+
+  if (!isCoordinationIntent(input.envelope.intent)) {
+    return { ok: false, status: "invalid", message: "unrecognized coordination intent" }
+  }
+  if (!isBoundedCoordinationIssuedAt(input.envelope.issuedAt, nowMs, maxFutureSkewMs)) {
+    return {
+      ok: false,
+      status: "invalid",
+      message: "issuedAt must be a valid ISO-8601 date-time with timezone and not in the future beyond the clock-skew window",
+    }
+  }
+  if (input.envelope.intent === "handoff" && !isValidProposedAssignee(input.envelope.proposedAssignee)) {
+    return {
+      ok: false,
+      status: "invalid",
+      message: "handoff requires a proposedAssignee { agentId?, agentName? } naming at least one",
+    }
+  }
 
   // Authentication (caller's seam) AND authorization (trust ladder) must BOTH pass.
   const authenticated = verifier.verify(input.fromAgentId, input.envelope.proof)
@@ -457,7 +557,7 @@ export async function importCoordination(
     return { ok: false, status: "untrusted_source" }
   }
 
-  const now = new Date().toISOString()
+  const now = new Date(nowMs).toISOString()
   const existing = await missions.findByMissionKey(input.envelope.subject.missionKey)
 
   if (!existing) {
@@ -466,7 +566,7 @@ export async function importCoordination(
       return { ok: false, status: "untrusted_introduction" }
     }
     const seeded = seedMission(input.envelope, now)
-    const { record: withIntent, assigned } = applyIncomingIntent(seeded, input.envelope, input.fromAgentId, now)
+    const { record: withIntent, assigned } = applyIncomingIntent(seeded, input.envelope, input.fromAgentId, now, nowMs, maxFutureSkewMs)
     await missions.put(withIntent.id, withIntent)
     emitNervesEvent({
       component: "friends",
@@ -480,7 +580,7 @@ export async function importCoordination(
     return { ok: true, status: "seeded", record: withIntent }
   }
 
-  const { record: updated, assigned } = applyIncomingIntent(existing, input.envelope, input.fromAgentId, now)
+  const { record: updated, assigned } = applyIncomingIntent(existing, input.envelope, input.fromAgentId, now, nowMs, maxFutureSkewMs)
   await missions.put(updated.id, updated)
   emitNervesEvent({
     component: "friends",

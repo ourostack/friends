@@ -100,16 +100,26 @@
       "readOnly": true,
       "flags": {
         "trust": {
-          "type": "string",
-          "description": "filter by trust level: family/friend/acquaintance/stranger"
+          "type": "enum",
+          "description": "filter by trust level: family/friend/acquaintance/stranger",
+          "values": [
+            "family",
+            "friend",
+            "acquaintance",
+            "stranger"
+          ]
         },
         "kind": {
-          "type": "string",
-          "description": "filter by kind: human/agent"
+          "type": "enum",
+          "description": "filter by kind: human/agent",
+          "values": [
+            "human",
+            "agent"
+          ]
         },
         "limit": {
           "type": "string",
-          "description": "max number of records to return"
+          "description": "max number of records to return (non-negative integer)"
         }
       }
     },
@@ -477,7 +487,7 @@
     },
     {
       "name": "share-profile",
-      "summary": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from whoami. Returns { ok, envelope } or { ok:false, status }.",
+      "summary": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",
       "effect": "others",
       "flags": {
         "friend-id": {
@@ -650,13 +660,13 @@
       "flags": {
         "limit": {
           "type": "string",
-          "description": "max number of records to return"
+          "description": "max number of records to return (non-negative integer)"
         }
       }
     },
     {
       "name": "share-mission",
-      "summary": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
+      "summary": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
       "effect": "others",
       "flags": {
         "mission-id": {
@@ -698,7 +708,7 @@
     },
     {
       "name": "coordinate",
-      "summary": "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) proposes a new assignee whose own accept confirms it (non-transitive). Self identity comes from whoami. Returns { ok, envelope } or { ok:false, status: not_found|no_consent|not_assignee }.",
+      "summary": "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) requires proposedAssignee whose own accept confirms it (non-transitive) and logs proposedAssignee on both sides. Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent|not_assignee }.",
       "effect": "others",
       "flags": {
         "mission-id": {
@@ -713,7 +723,7 @@
         },
         "intent": {
           "type": "enum",
-          "description": "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; proposes a new assignee)",
+          "description": "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; requires proposedAssignee)",
           "values": [
             "request",
             "offer",
@@ -729,7 +739,7 @@
         },
         "proposed-assignee": {
           "type": "string",
-          "description": "the proposed new assignee { agentId?, agentName? } — meaningful ONLY on intent=handoff, as JSON."
+          "description": "the proposed new assignee { agentId?, agentName? } — required on intent=handoff, as JSON."
         },
         "task": {
           "type": "string",
@@ -743,7 +753,7 @@
     },
     {
       "name": "import-coordination",
-      "summary": "Consumer (brick 5, non-clobbering merge): import a coordination message. Resolves the mission by missionKey; appends the intent to coordination.log stamped origin:imported WITHOUT touching first-party learnings/notes/status; only an 'accept' sets the assignee (last-writer-wins by issuedAt); a 'handoff' doesn't set the assignee on its own (only an accept does); status/trust/standing stay as they were; source trust caps acceptance; a friend/family peer may seed an unknown mission. Returns { ok, status: logged|assigned|seeded, record } or { ok:false, status }.",
+      "summary": "Consumer (brick 5, non-clobbering merge): import a coordination message. Resolves the mission by missionKey; appends the intent to coordination.log stamped origin:imported WITHOUT touching first-party learnings/notes/status; only an 'accept' sets the assignee (last-writer-wins by bounded ISO issuedAt); a 'handoff' requires and logs proposedAssignee without setting the assignee on its own (only an accept does); status/trust/standing stay as they were; source trust caps acceptance; a friend/family peer may seed an unknown mission. Returns { ok, status: logged|assigned|seeded, record } or { ok:false, status }.",
       "effect": "private",
       "flags": {
         "envelope": {
@@ -768,7 +778,7 @@
     },
     {
       "name": "send-result",
-      "summary": "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: not_found|no_consent }.",
+      "summary": "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent }.",
       "effect": "others",
       "flags": {
         "mission-id": {

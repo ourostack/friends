@@ -296,7 +296,11 @@ async function processClaimed(
     return { state: "rejected", reason: verifier.verify(fromAgentId, proof) ? "untrusted_source" : "bad_signature" }
   }
   // openSealedEnvelope admits only FRIENDS_KINDS, so the remaining kind is coordination.
-  const r = await importCoordination(input.missionStore, importInput, { verifier })
+  const r = await importCoordination(input.missionStore, importInput, {
+    verifier,
+    ...(input.options?.now !== undefined ? { now: input.options.now } : {}),
+    ...(input.options?.maxFutureSkewMs !== undefined ? { maxFutureSkewMs: input.options.maxFutureSkewMs } : {}),
+  })
   return done(mapImport(r, opened.friendsKind, bound))
 }
 

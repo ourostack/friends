@@ -157,6 +157,19 @@ describe("upsertGroupContextParticipants", () => {
     expect(Array.from(store.records.values())).toEqual([])
   })
 
+  it("rejects a participant missing a string externalId with a clear error instead of crashing with TypeError (#215)", async () => {
+    const store = new MemoryStore()
+    await expect(
+      upsertGroupContextParticipants({
+        store,
+        participants: [{ provider: "imessage-handle" } as unknown as GroupContextParticipant],
+        groupExternalId: "group:any;+;g1",
+        now: () => NOW,
+      }),
+    ).rejects.toThrow("group participant must include a string externalId")
+    expect(store.records.size).toBe(0)
+  })
+
   it("ignores blank handles and is a no-op for a known acquaintance already in the group", async () => {
     const store = new MemoryStore([
       stranger({

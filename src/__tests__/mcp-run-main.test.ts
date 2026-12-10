@@ -125,6 +125,36 @@ describe("runMain", () => {
     stdout.destroy()
   })
 
+  it("threads FRIENDS_AGENT_ID as controlContext.selfAgentId for outbound envelopes (#224)", async () => {
+    const { stdin, stdout, cap } = harness()
+    const dir = tmpDir("agentid")
+    const server = runMain(
+      ["node", "bin.js", "--dir", dir],
+      { FRIENDS_AGENT_ID: "did:key:zConfiguredSelf" },
+      { stdin, stdout, onError },
+    )
+    expect(server).not.toBeNull()
+
+    stdin.write(frame({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "onboard_agent", arguments: { name: "Peer", agentId: "peer-1", trustLevel: "friend" } } }))
+    await waitFor(() => cap.out.includes("\"id\":1"), "onboard_agent response")
+    cap.out = ""
+
+    stdin.write(frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "record_mission", arguments: { missionKey: "M-1" } } }))
+    await waitFor(() => cap.out.includes("\"id\":2"), "record_mission response")
+    const missionId = JSON.parse(JSON.parse(cap.out.slice(cap.out.indexOf("{"))).result.content[0].text).id as string
+    cap.out = ""
+
+    stdin.write(frame({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "coordinate", arguments: { missionId, toAgentId: "peer-1", intent: "request" } } }))
+    await waitFor(() => cap.out.includes("\"id\":3"), "coordinate response")
+    const coord = JSON.parse(JSON.parse(cap.out.slice(cap.out.indexOf("{"))).result.content[0].text) as { ok: boolean; envelope: { fromAgentId: string } }
+    expect(coord.ok).toBe(true)
+    expect(coord.envelope.fromAgentId).toBe("did:key:zConfiguredSelf")
+
+    server!.stop()
+    stdin.destroy()
+    stdout.destroy()
+  })
+
   it("prefers the --dir flag over FRIENDS_DIR when both are present", async () => {
     const { stdin, stdout } = harness()
     const flagDir = tmpDir("flagwins")

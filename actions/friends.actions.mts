@@ -88,8 +88,8 @@ export default defineActions(
       agent: "Fetch a single friend record by uuid or by name.",
       when: "Reading one person's or agent's whole record, with its notes and linked identities, before acting on it",
       errors: [
-        { code: "not-found", means: "No record has that uuid, and none was found by that name; a friends directory that can't be scanned also reads as not found.", fix: "Call list_friends to find the record, then call get_friend with its id." },
-        { code: "tool-failed", means: "The record's file could not be read or parsed; the message says why.", fix: "Check the file the message names in the friends directory, then fetch the record again." },
+        { code: "not-found", means: "No record has that uuid, and none was found by that name (or two records share the name).", fix: "Call list_friends to find the record, then call get_friend with its id." },
+        { code: "tool-failed", means: "The friends directory or record file could not be read; the message says why.", fix: "Check the file or folder the message names in the friends directory, then fetch the record again." },
       ],
       openInput: true,
       input: {
@@ -105,13 +105,14 @@ export default defineActions(
       agent: "List friend records, optionally filtered by trust level and kind, optionally limited.",
       when: "Browsing everyone known, or narrowing to humans or agents at one trust level, before picking a record",
       errors: [
-        { code: "tool-failed", means: "A record file could not be read; the message says why (a directory that can't be read lists as empty instead).", fix: "Check the file the message names in the friends directory, then list again." },
+        { code: "invalid", means: "The trust filter isn't family, friend, acquaintance or stranger, kind isn't human or agent, or limit isn't a whole number of 0 or more.", fix: "Omit invalid filters or pass trust (family, friend, acquaintance, stranger), kind (human, agent), and a non-negative integer limit." },
+        { code: "tool-failed", means: "The friends directory or a record file could not be read; the message says why.", fix: "Check the file or folder the message names in the friends directory, then list again." },
       ],
       openInput: true,
       input: {
-        trust: field.string({ label: "Trust", description: "filter by trust level: family/friend/acquaintance/stranger", optional: true }),
-        kind: field.string({ label: "Kind", description: "filter by kind: human/agent", optional: true }),
-        limit: field.string({ label: "Limit", description: "max number of records to return", optional: true }),
+        trust: field.enum({ label: "Trust", description: "filter by trust level: family/friend/acquaintance/stranger", values: TRUST, optional: true }),
+        kind: field.enum({ label: "Kind", description: "filter by kind: human/agent", values: ["human", "agent"], optional: true }),
+        limit: field.string({ label: "Limit", description: "max number of records to return (non-negative integer)", optional: true }),
       },
       output: {},
     }),
@@ -384,7 +385,9 @@ export default defineActions(
       agent: "Resolve a room (a group's external id) into its members, each with their trust context and how they're known (direct/group_only). Pure read.",
       when: "Before replying in a group chat: see who is in the room and how far each member is trusted",
       errors: [
-        { code: "tool-failed", means: "A record file the room is built from could not be read; the message says why (a directory that can't be read gives an empty room instead).", fix: "Check the file the message names in the friends directory, then resolve the room again." },
+        { code: "invalid", means: "The groupExternalId is missing or blank.", fix: "Pass a non-empty groupExternalId." },
+        { code: "not-found", means: "No friend record carries that groupExternalId, so no such room is known here.", fix: "Check the groupExternalId, or call upsert_group with the room's participants first." },
+        { code: "tool-failed", means: "The friends directory or a record file the room is built from could not be read; the message says why.", fix: "Check the file or folder the message names in the friends directory, then resolve the room again." },
       ],
       openInput: true,
       input: {
@@ -398,11 +401,12 @@ export default defineActions(
       consent: "consequential",
       label: "Share profile",
       description: "Prepare a profile to send to another agent, within your consent.",
-      agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from whoami. Returns { ok, envelope } or { ok:false, status }.",
+      agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",
       when: "Another agent should learn what this agent knows about someone, as far as the owner's consent policy allows",
       errors: [
         { code: "unsupported", means: "The host built this server without a grant store, so it can't check consent and share; friends-mcp --dir always wires one.", fix: "Construct the server with a grant store (or run friends-mcp --dir <path>), then check consent and share again." },
         { code: "invalid", means: "The scope is not a share scope friends knows, so nothing was prepared.", fix: "Pass scope name, identity, notes:safe, notes:all or outcomes." },
+        { code: "no-self", means: "No self identity is configured or recorded in the friends store, so the envelope has no sender id.", fix: "Imprint an owner/family record with resolve_party (or configure FRIENDS_AGENT_ID / selfAgentId), then share again." },
         { code: "not-found", means: "No friend record has that uuid or name, or two share the name, or its file can't be read, so there is nothing to share.", fix: "Call list_friends to find the record, then share it by uuid." },
         { code: "no-consent", means: "The consent policy refuses this scope to that recipient: name needs trust of friend or above, identity needs family or a grant, and the notes and outcomes scopes need a grant.", fix: "Ask the owner to grant_share the scope with the friend's uuid as subjectKey and this toAgentId; a grant can't unlock name, which needs a friend." },
         { code: "tool-failed", means: "A friend record or the grant store threw while the share was built; the message says why.", fix: "Check the file or folder the message names in the friends directory, then share the profile again." },
@@ -507,7 +511,7 @@ export default defineActions(
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so there is no mission to record; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then record again." },
         { code: "invalid", means: "The missionKey is empty, the status isn't one of the five, or participants, learnings or outcomes isn't a list of the shape it takes; nothing was saved.", fix: "Pass a missionKey and a status of active, succeeded, partial, failed or abandoned, with each list shaped as its input describes." },
-        { code: "tool-failed", means: "The mission file could not be written; the message says why.", fix: "Check that the friends directory's _missions folder is writable, then record again." },
+        { code: "tool-failed", means: "A mission file could not be read or written, or an existing mission file is corrupt; the message says which.", fix: "Repair or inspect the file the message names in the friends directory's _missions folder, ensure it is writable, then record again." },
       ],
       openInput: true,
       input: {
@@ -529,7 +533,8 @@ export default defineActions(
       when: "Reading one shared work record in full, with its learnings, outcomes and participants, by its local id",
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so it can't read a mission; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then read a mission again." },
-        { code: "not-found", means: "No mission has that local id, or its file is unreadable or corrupt.", fix: "Call list_missions to find the mission's id, then fetch it." },
+        { code: "not-found", means: "No mission has that local id (or the id is not a valid safe record id).", fix: "Call list_missions to find the mission's id, then fetch it." },
+        { code: "tool-failed", means: "The mission file could not be read or is corrupt; the message says why.", fix: "Inspect the file the message names in the friends directory's _missions folder, then fetch the mission again." },
       ],
       openInput: true,
       input: {
@@ -546,10 +551,12 @@ export default defineActions(
       when: "Browsing every shared work record this agent keeps, to find one's local id or see what is open",
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so it can't list missions; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then list missions again." },
+        { code: "invalid", means: "The limit is not a non-negative integer (0 or more).", fix: "Omit limit or pass a whole number of 0 or more." },
+        { code: "tool-failed", means: "The _missions directory or a mission file could not be read or is corrupt; the message says which.", fix: "Inspect the file or folder the message names in the friends directory's _missions folder, then list missions again." },
       ],
       openInput: true,
       input: {
-        limit: field.string({ label: "Limit", description: "max number of records to return", optional: true }),
+        limit: field.string({ label: "Limit", description: "max number of records to return (non-negative integer)", optional: true }),
       },
       output: {},
     }),
@@ -558,11 +565,12 @@ export default defineActions(
       consent: "consequential",
       label: "Share mission",
       description: "Prepare a mission to send to another agent, within your consent.",
-      agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
+      agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
       when: "Passing what was learned on shared work, or how it turned out, to another agent that consent covers",
       errors: [
-        { code: "unsupported", means: "The host built this server without a mission store and grant store, so it can't share a mission; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store and grant store (or run friends-mcp --dir <path>), then share a mission again." },
+        { code: "unsupported", means: "The host built this server without a mission store or grant store, so it can't share a mission; the message says which is missing.", fix: "Construct the server with both a mission store and a grant store (or run friends-mcp --dir <path>), then share a mission again." },
         { code: "invalid", means: "The scope is neither mission nor outcomes.", fix: "Pass scope mission for the shareable learnings, or outcomes for the outcomes." },
+        { code: "no-self", means: "No self identity is configured or recorded in the friends store, so the envelope has no sender id.", fix: "Imprint an owner/family record with resolve_party (or configure FRIENDS_AGENT_ID / selfAgentId), then share again." },
         { code: "not-found", means: "No mission has that local id, so there is nothing to share.", fix: "Call list_missions to find the mission's id, then share it." },
         { code: "no-consent", means: "No effective grant covers this scope of the mission for that recipient; trust alone never unlocks mission or outcomes.", fix: "Ask the owner to grant_share the same scope with the mission's missionKey as subjectKey and this toAgentId, then share again." },
         { code: "tool-failed", means: "A store could not read the mission, records or grants the share is built from; the message says why.", fix: "Check that the friends directory is readable, then share the mission again." },
@@ -586,11 +594,11 @@ export default defineActions(
       when: "A peer agent sent a mission-share envelope: merge its learnings and outcomes in as that peer's claims",
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so it can't import a mission; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then import a mission again." },
-        { code: "invalid", means: "No envelope object came with the call, so there is nothing to import.", fix: "Pass the MissionShareEnvelope the peer sent as envelope." },
+        { code: "invalid", means: "The envelope is missing, lacks subject.missionKey, or has malformed learnings or outcomes; nothing was imported.", fix: "Pass the MissionShareEnvelope the peer sent with subject.missionKey and valid learnings/outcomes lists." },
         { code: "unauthenticated", means: "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.", fix: "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged." },
         { code: "untrusted-source", means: "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the envelope was refused and nothing changed.", fix: "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above." },
         { code: "untrusted-introduction", means: "The envelope names a mission this agent doesn't have, and only a friend or family source may start one here.", fix: "Record the mission first with record_mission, or accept new missions only from a friend or family agent." },
-        { code: "tool-failed", means: "The envelope is malformed (no subject, or learnings that aren't a list), or the mission store could not write; the message says which.", fix: "Pass the envelope exactly as the peer sent it; if it is well formed, check that the friends directory's _missions folder is writable." },
+        { code: "tool-failed", means: "The mission store could not read or write, or an existing mission file is corrupt; the message says which.", fix: "Check the file or folder the message names in the friends directory's _missions folder, then import again." },
       ],
       openInput: true,
       input: {
@@ -603,11 +611,12 @@ export default defineActions(
       consent: "consequential",
       label: "Coordinate",
       description: "Offer, accept, decline or hand off a mission to another agent.",
-      agent: "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) proposes a new assignee whose own accept confirms it (non-transitive). Self identity comes from whoami. Returns { ok, envelope } or { ok:false, status: not_found|no_consent|not_assignee }.",
+      agent: "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) requires proposedAssignee whose own accept confirms it (non-transitive) and logs proposedAssignee on both sides. Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent|not_assignee }.",
       when: "Settling which agent takes a piece of shared work: ask, offer, accept, decline or hand it off",
       errors: [
-        { code: "unsupported", means: "The host built this server without a mission store and grant store, so it can't coordinate; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store and grant store (or run friends-mcp --dir <path>), then coordinate again." },
-        { code: "invalid", means: "The intent is not request, offer, accept, decline or handoff.", fix: "Pass intent request, offer, accept, decline or handoff." },
+        { code: "unsupported", means: "The host built this server without a mission store or grant store, so it can't coordinate; the message says which is missing.", fix: "Construct the server with both a mission store and a grant store (or run friends-mcp --dir <path>), then coordinate again." },
+        { code: "invalid", means: "The intent is not request, offer, accept, decline or handoff, or a handoff lacks a valid proposedAssignee.", fix: "Pass intent request, offer, accept, decline or handoff, and include proposedAssignee { agentId?, agentName? } for a handoff." },
+        { code: "no-self", means: "No self identity is configured or recorded in the friends store, so the coordination message has no sender id.", fix: "Imprint an owner/family record with resolve_party (or configure FRIENDS_AGENT_ID / selfAgentId), then coordinate again." },
         { code: "not-found", means: "No mission has that local id, so there is nothing to coordinate.", fix: "Call list_missions to find the mission's id, then coordinate on it." },
         { code: "no-consent", means: "The recipient is trusted below friend (an agent with no record counts as a stranger); a grant can't unlock the coordinate scope.", fix: "Coordinate with a friend or family agent, or ask the owner whether to raise that agent's trust to friend." },
         { code: "not-assignee", means: "A handoff came from an agent that doesn't hold the mission's assignment, so nothing was sent.", fix: "Call get_coordination to see who holds it; accept the mission first, or ask its holder to hand it off." },
@@ -618,9 +627,9 @@ export default defineActions(
       input: {
         missionId: field.string({ label: "Mission", description: "the local mission to coordinate (its local uuid id)" }),
         toAgentId: field.string({ label: "To agent", description: "the recipient agent's join-key agentId" }),
-        intent: field.enum({ label: "Intent", description: "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; proposes a new assignee)", values: ["request", "offer", "accept", "decline", "handoff"] }),
+        intent: field.enum({ label: "Intent", description: "the coordination verb: request (will you take this?) / offer (I'll take this) / accept (yes, I'm on it — sets assignee=self) / decline (no) / handoff (it's yours now — you must hold the assignment; requires proposedAssignee)", values: ["request", "offer", "accept", "decline", "handoff"] }),
         note: field.string({ label: "Note", description: "optional free text carried on the message + logged", optional: true }),
-        proposedAssignee: field.group({ label: "Proposed assignee", description: "the proposed new assignee { agentId?, agentName? } — meaningful ONLY on intent=handoff", optional: true, protocolOnly: true }),
+        proposedAssignee: field.group({ label: "Proposed assignee", description: "the proposed new assignee { agentId?, agentName? } — required on intent=handoff", optional: true, protocolOnly: true }),
         task: field.group({ label: "Task", description: "optional delegation task-spec { summary, details?, inputs? } — meaningful ONLY on intent=request (gap-2); the producer mints a requestId, stamps it on the envelope, and records the delegation first-party for the result-return to correlate against", optional: true, protocolOnly: true }),
         proof: field.string({ label: "Proof", description: "optional opaque proof to stamp on the envelope (for a non-TOFU recipient verifier)", optional: true }),
       },
@@ -631,15 +640,15 @@ export default defineActions(
       consent: "write",
       label: "Import coordination",
       description: "Take in a coordination message from another agent.",
-      agent: "Consumer (brick 5, non-clobbering merge): import a coordination message. Resolves the mission by missionKey; appends the intent to coordination.log stamped origin:imported WITHOUT touching first-party learnings/notes/status; only an 'accept' sets the assignee (last-writer-wins by issuedAt); a 'handoff' doesn't set the assignee on its own (only an accept does); status/trust/standing stay as they were; source trust caps acceptance; a friend/family peer may seed an unknown mission. Returns { ok, status: logged|assigned|seeded, record } or { ok:false, status }.",
+      agent: "Consumer (brick 5, non-clobbering merge): import a coordination message. Resolves the mission by missionKey; appends the intent to coordination.log stamped origin:imported WITHOUT touching first-party learnings/notes/status; only an 'accept' sets the assignee (last-writer-wins by bounded ISO issuedAt); a 'handoff' requires and logs proposedAssignee without setting the assignee on its own (only an accept does); status/trust/standing stay as they were; source trust caps acceptance; a friend/family peer may seed an unknown mission. Returns { ok, status: logged|assigned|seeded, record } or { ok:false, status }.",
       when: "A peer agent sent a coordination message about shared work: log it, and take a newer accept as the assignee",
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so it can't import coordination; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then import coordination again." },
-        { code: "invalid", means: "No envelope object came with the call, so there is nothing to import.", fix: "Pass the CoordinationEnvelope the peer sent as envelope." },
+        { code: "invalid", means: "The envelope lacks subject.missionKey, a valid intent, a bounded ISO issuedAt, a handoff proposedAssignee, or a task requestId; nothing landed.", fix: "Pass the peer's CoordinationEnvelope with a valid non-future ISO issuedAt and a proposedAssignee on handoffs." },
         { code: "unauthenticated", means: "The envelope is unsigned, its signature does not verify, or its sender is not a did:key agent, so nothing was imported.", fix: "Ask the sending agent to sign the envelope with its did:key identity and send it again, unchanged." },
         { code: "untrusted-source", means: "The sending agent is held below acquaintance here (an agent you haven't onboarded counts as a stranger), so the message was refused and nothing changed.", fix: "Call describe_trust on the sending agent; import only from a source trusted at acquaintance or above." },
         { code: "untrusted-introduction", means: "The message names a mission this agent doesn't have, and only a friend or family source may start one here.", fix: "Record the mission first with record_mission, or accept new missions only from a friend or family agent." },
-        { code: "tool-failed", means: "The envelope is malformed (no subject), or the mission store could not write; the message says which.", fix: "Pass the envelope exactly as the peer sent it; if it is well formed, check that the friends directory's _missions folder is writable." },
+        { code: "tool-failed", means: "The mission store could not read or write, or an existing mission file is corrupt; the message says which.", fix: "Check the file or folder the message names in the friends directory's _missions folder, then import again." },
       ],
       openInput: true,
       input: {
@@ -656,7 +665,8 @@ export default defineActions(
       when: "Checking who currently holds a piece of shared work and every ask, offer and handoff so far",
       errors: [
         { code: "unsupported", means: "The host built this server without a mission store, so it can't read coordination; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store (or run friends-mcp --dir <path>), then read coordination again." },
-        { code: "not-found", means: "No mission has that local id, or its file is unreadable or corrupt, so it has no coordination to show.", fix: "Call list_missions to find the mission's id, then read its coordination." },
+        { code: "not-found", means: "No mission has that local id, so it has no coordination to show.", fix: "Call list_missions to find the mission's id, then read its coordination." },
+        { code: "tool-failed", means: "The mission file could not be read or is corrupt; the message says why.", fix: "Inspect the file the message names in the friends directory's _missions folder, then read coordination again." },
       ],
       openInput: true,
       input: {
@@ -669,10 +679,12 @@ export default defineActions(
       consent: "consequential",
       label: "Send result",
       description: "Return your finished work for a mission to the agent that delegated it.",
-      agent: "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: not_found|no_consent }.",
+      agent: "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent }.",
       when: "Delegated work is finished: hand the deliverable back to the agent that asked, tied to its request id",
       errors: [
-        { code: "unsupported", means: "The host built this server without a mission store and grant store, so it can't return a result; friends-mcp --dir always wires one.", fix: "Construct the server with a mission store and grant store (or run friends-mcp --dir <path>), then return a result again." },
+        { code: "unsupported", means: "The host built this server without a mission store or grant store, so it can't return a result; the message says which is missing.", fix: "Construct the server with both a mission store and a grant store (or run friends-mcp --dir <path>), then return a result again." },
+        { code: "invalid", means: "The requestId is missing/empty/forbidden, or result is missing or lacks a non-empty summary; nothing was recorded.", fix: "Pass a non-empty requestId and a result object { summary, artifact?, outputs? } with a non-empty summary." },
+        { code: "no-self", means: "No self identity is configured or recorded in the friends store, so the result envelope has no sender id.", fix: "Imprint an owner/family record with resolve_party (or configure FRIENDS_AGENT_ID / selfAgentId), then send the result again." },
         { code: "not-found", means: "No mission has that local id, so there is nothing to answer.", fix: "Call list_missions to find the mission's id, then send the result on it." },
         { code: "no-consent", means: "The requesting agent is trusted below friend; a grant can't unlock the coordinate scope a result travels under.", fix: "Send results only to a friend or family agent, or ask the owner whether to raise that agent's trust to friend." },
         { code: "tool-failed", means: "A store could not read or write the mission, records or grants; the message says why.", fix: "Check that the friends directory is writable, then send the result again." },

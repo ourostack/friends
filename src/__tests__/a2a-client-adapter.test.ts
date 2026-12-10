@@ -429,11 +429,13 @@ describe("receiveShare — friendsKind routing", () => {
     expect(r).toMatchObject({ state: "completed", friendsKind: "mission_share", bound: true })
   })
 
-  it("coordination routes to importCoordination(missionStore, …)", async () => {
+  it("coordination routes to importCoordination(missionStore, …) and threads clock/skew options", async () => {
     const { sodium, a, b } = await twoAgents()
     const { sealEnvelope } = await import("../a2a-client/sealed-envelope")
     const { wrapInDataPart } = await import("../a2a-client/a2a-message")
-    const coordEnv = { subject: { missionKey: "PROJ-1", title: "Project One" }, fromAgentId: a.did, intent: "request", issuedAt: NOW } as unknown as Record<string, unknown>
+    const futureNow = "2035-06-01T12:00:00.000Z"
+    const slightlyAhead = "2035-06-01T12:03:00.000Z"
+    const coordEnv = { subject: { missionKey: "PROJ-1", title: "Project One" }, fromAgentId: a.did, intent: "request", issuedAt: slightlyAhead } as unknown as Record<string, unknown>
     const sealed = sealEnvelope({ sodium, envelope: coordEnv, friendsKind: "coordination", fromIdentity: a, recipientDid: b.did, recipientX25519Pub: b.x25519Pub })
     const message = wrapInDataPart({ sealedEnvelope: sealed, recipientDid: b.did })
     const r = await receiveShare({
@@ -447,9 +449,26 @@ describe("receiveShare — friendsKind routing", () => {
       recipientDid: b.did,
       recipientIdentity: { x25519Priv: b.x25519Priv, x25519Pub: b.x25519Pub },
       trustOfSource: "friend",
-      options: { now: new Date(NOW) },
+      options: { now: new Date(futureNow), maxFutureSkewMs: 5 * 60 * 1000 },
     })
     expect(r).toMatchObject({ state: "completed", friendsKind: "coordination", bound: true })
+
+    // Default options (omitted `now` / `maxFutureSkewMs`) still route cleanly for current-time coordination.
+    const currentEnv = { subject: { missionKey: "PROJ-2", title: "Project Two" }, fromAgentId: a.did, intent: "request", issuedAt: new Date().toISOString() } as unknown as Record<string, unknown>
+    const sealedCurrent = sealEnvelope({ sodium, envelope: currentEnv, friendsKind: "coordination", fromIdentity: a, recipientDid: b.did, recipientX25519Pub: b.x25519Pub })
+    const rDefault = await receiveShare({
+      sodium,
+      store: new MemoryStore(),
+      missionStore: new MemoryMissionStore(),
+      pinStore: new MemoryPinStore(),
+      didResolution: didKeyResolution(sodium),
+      seen: new SeenLedger(),
+      a2aMessage: wrapInDataPart({ sealedEnvelope: sealedCurrent, recipientDid: b.did }),
+      recipientDid: b.did,
+      recipientIdentity: { x25519Priv: b.x25519Priv, x25519Pub: b.x25519Pub },
+      trustOfSource: "friend",
+    })
+    expect(rDefault).toMatchObject({ state: "completed", friendsKind: "coordination", bound: true })
   })
 })
 

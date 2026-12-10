@@ -342,6 +342,8 @@ export interface CoordinationLogEntry {
   intent: CoordinationIntent
   fromAgentId: string
   note?: string
+  /** On a `handoff` entry, the agent proposed as the next assignee (recorded on both sides). */
+  proposedAssignee?: AgentAttribution
   at: string                  // ISO
   provenance?: NoteProvenance // first_party | imported — the firewall, re-aimed
 }

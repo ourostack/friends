@@ -565,7 +565,7 @@ describe("FileFriendStore", () => {
   describe("when the friends directory becomes unreadable", () => {
     // Construct the store (which mkdir's the path), then swap the directory for a
     // regular file so directory reads/unlinks fail with ENOTDIR — exercising the
-    // defensive catch branches.
+    // fail-closed error propagation paths (#215).
     function storeOverClobberedDir(): FileFriendStore {
       const dir = freshDir()
       dirs.push(dir)
@@ -576,16 +576,38 @@ describe("FileFriendStore", () => {
       return s
     }
 
-    it("findByExternalId returns null", async () => {
-      expect(await storeOverClobberedDir().findByExternalId("aad", "x")).toBeNull()
+    function storeOverRemovedDir(): FileFriendStore {
+      const dir = freshDir()
+      dirs.push(dir)
+      const friendsPath = join(dir, "friends")
+      const s = new FileFriendStore(friendsPath)
+      rmdirSync(friendsPath)
+      return s
+    }
+
+    it("findByExternalId rejects on an unreadable directory instead of returning null (#215)", async () => {
+      await expect(storeOverClobberedDir().findByExternalId("aad", "x")).rejects.toThrow()
     })
 
     it("hasAnyFriends rejects (fails closed) instead of reporting an empty store", async () => {
       await expect(storeOverClobberedDir().hasAnyFriends()).rejects.toThrow()
     })
 
-    it("listAll returns an empty array", async () => {
-      expect(await storeOverClobberedDir().listAll()).toEqual([])
+    it("listAll rejects on an unreadable directory instead of returning [] (#215)", async () => {
+      await expect(storeOverClobberedDir().listAll()).rejects.toThrow()
+    })
+
+    it("get by id and by name both reject on an unreadable directory instead of returning null (#215)", async () => {
+      await expect(storeOverClobberedDir().get("rec-1")).rejects.toThrow()
+      await expect(storeOverClobberedDir().get("Ana Lu")).rejects.toThrow()
+    })
+
+    it("returns empty/null when the directory is genuinely absent (ENOENT)", async () => {
+      const s = storeOverRemovedDir()
+      expect(await s.findByExternalId("aad", "x")).toBeNull()
+      expect(await s.listAll()).toEqual([])
+      expect(await s.get("rec-1")).toBeNull()
+      expect(await s.get("Ana Lu")).toBeNull()
     })
 
     it("delete rethrows a non-ENOENT error", async () => {

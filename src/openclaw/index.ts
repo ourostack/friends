@@ -197,12 +197,32 @@ function createTool(
         }
       }
       const args = normalizeArgs(toolCallIdOrParams, maybeParams)
-      const { store, grants, missions, audit } = openFileBundle(friendsDir)
-      const dispatched = await dispatchTool(store, schema.name, args, grants, missions, audit)
-      return {
-        content: [{ type: "text", text: JSON.stringify(dispatched.result) }],
-        details: dispatched.result,
-        ...(dispatched.isError ? { isError: true } : {}),
+      const selfAgentId = nonEmptyString(env.FRIENDS_AGENT_ID)
+      try {
+        const { store, grants, missions, audit } = openFileBundle(friendsDir)
+        const dispatched = await dispatchTool(
+          store,
+          schema.name,
+          args,
+          grants,
+          missions,
+          audit,
+          selfAgentId !== undefined ? { selfAgentId } : undefined,
+        )
+        return {
+          content: [{ type: "text", text: JSON.stringify(dispatched.result) }],
+          details: dispatched.result,
+          ...(dispatched.isError ? { isError: true } : {}),
+        }
+      } catch (error) {
+        /* v8 ignore next -- defensive: non-Error throw is unreachable; tests inject Error @preserve */
+        const message = error instanceof Error ? error.message : String(error)
+        const details = { ok: false, status: "tool_failed", message }
+        return {
+          content: [{ type: "text", text: JSON.stringify(details) }],
+          details,
+          isError: true,
+        }
       }
     },
   }

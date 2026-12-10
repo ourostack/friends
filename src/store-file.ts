@@ -112,7 +112,15 @@ export class FileFriendStore implements ExternalIdClaimStore {
     // An empty id names nobody: without this it would match a record whose name is empty.
     if (id === "") return null
     // Direct id lookup, only for an id that names a file in the friends directory (#212); any other id is a name.
-    const record = isSafeRecordId(id) ? await this.readJson(path.join(this.friendsPath, `${id}.json`)) : null
+    let record: FriendRecord | null = null
+    if (isSafeRecordId(id)) {
+      try {
+        record = await this.readJson(path.join(this.friendsPath, `${id}.json`))
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+        throw error
+      }
+    }
     if (record) return await this.normalizeWithClaims(record)
 
     // Fallback: if id is a name (not UUID), scan for the one friend of that name. Two of the same name are ambiguous,
@@ -133,7 +141,10 @@ export class FileFriendStore implements ExternalIdClaimStore {
         }
       }
       this.assertFriendsDirectoryIdentity()
-    } catch { return null /* directory unreadable */ }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
     /* v8 ignore stop */
 
     return match
@@ -183,8 +194,9 @@ export class FileFriendStore implements ExternalIdClaimStore {
       this.assertFriendsDirectoryIdentity()
       entries = await fsPromises.readdir(this.friendsPath)
       this.assertFriendsDirectoryIdentity()
-    } catch {
-      return null
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
     }
 
     const matches: FriendRecord[] = []
@@ -231,8 +243,9 @@ export class FileFriendStore implements ExternalIdClaimStore {
       this.assertFriendsDirectoryIdentity()
       entries = await fsPromises.readdir(this.friendsPath)
       this.assertFriendsDirectoryIdentity()
-    } catch {
-      return []
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
     }
 
     const records: FriendRecord[] = []
@@ -1103,9 +1116,10 @@ export class FileFriendStore implements ExternalIdClaimStore {
       try {
         const stat = await handle.stat()
         if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("friend record file is unsafe")
+        const text = await handle.readFile("utf-8")
         let parsed: unknown
         try {
-          parsed = JSON.parse(await handle.readFile("utf-8"))
+          parsed = JSON.parse(text)
         } catch {
           return null
         }
