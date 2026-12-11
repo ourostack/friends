@@ -10,6 +10,12 @@
 
 import { emitNervesEvent } from "./observability"
 import { resolveRoom } from "./room"
+import type { RoomGrantStore } from "./room-grant-store"
+import {
+  evaluateRoomScopes,
+  normalizeRoomScope,
+  type UnapprovedRoomParticipant,
+} from "./room-grants"
 import type { FriendStore } from "./store"
 import type {
   Channel,
@@ -59,6 +65,8 @@ export interface MeetingCapabilityEnvelope {
   allowPrivateMemory: boolean
   allowInternalTools: boolean
   internalContextPermitted: boolean
+  /** Explicitly unlocked read-only project scopes for this room (never private_1on1, global internal notes, or mutating tools). */
+  activeRoomScopes?: readonly string[]
 }
 
 export interface SpeakerStyleSummary {
@@ -116,6 +124,11 @@ export interface EvaluateMeetingTransitionInput {
   groupExternalId?: string
   channel?: Channel
   rosterVerified?: boolean
+  /** Optional scoped room grant store. When supplied with `groupExternalId`, transition evaluation
+   * also tracks active read-only room scopes and triggers a voice session reset whenever an
+   * unapproved external joiner invalidates active scopes. */
+  roomGrants?: RoomGrantStore
+  now?: Date
 }
 
 export interface EvaluatedMeetingParticipant {
@@ -133,7 +146,10 @@ export interface EvaluatedMeetingParticipant {
 
 export type MeetingTransitionDirection = "downgraded" | "elevated" | "unchanged"
 
-export type VoiceSessionResetReason = "ceiling_dropped" | "external_participant_joined"
+export type VoiceSessionResetReason =
+  | "ceiling_dropped"
+  | "external_participant_joined"
+  | "room_scope_invalidated"
 
 export interface EvaluateMeetingTransitionResult {
   groupExternalId?: string
@@ -153,6 +169,11 @@ export interface EvaluateMeetingTransitionResult {
   current_participants: EvaluatedMeetingParticipant[]
   capability_envelope: MeetingCapabilityEnvelope
   previous_capability_envelope: MeetingCapabilityEnvelope
+  active_scopes_before?: string[]
+  active_scopes_after?: string[]
+  scopes_dropped?: boolean
+  dropped_scopes?: string[]
+  unapproved_external_participants?: UnapprovedRoomParticipant[]
 }
 
 const TRUST_RANK: Readonly<Record<TrustLevel, number>> = {
@@ -210,10 +231,36 @@ function minTrustLevel(a: TrustLevel, b: TrustLevel): TrustLevel {
   return TRUST_RANK[a] <= TRUST_RANK[b] ? a : b
 }
 
-export function buildMeetingCapabilityEnvelope(trustCeiling: TrustLevel): MeetingCapabilityEnvelope {
+function applyActiveRoomScopes(
+  base: MeetingCapabilityEnvelope,
+  activeRoomScopes?: readonly string[],
+): MeetingCapabilityEnvelope {
+  if (!activeRoomScopes || activeRoomScopes.length === 0) return base
+  const validSet = new Set<string>()
+  for (const raw of activeRoomScopes) {
+    const norm = normalizeRoomScope(raw)
+    if (norm !== null) validSet.add(norm)
+  }
+  const valid = Array.from(validSet).sort()
+  if (valid.length === 0) return base
+  return {
+    ...base,
+    allowedCapabilities: [
+      ...base.allowedCapabilities,
+      ...valid.map((scope) => `room_scope.read:${scope}`),
+    ],
+    activeRoomScopes: valid,
+  }
+}
+
+export function buildMeetingCapabilityEnvelope(
+  trustCeiling: TrustLevel,
+  activeRoomScopes?: readonly string[],
+): MeetingCapabilityEnvelope {
+  let base: MeetingCapabilityEnvelope
   switch (trustCeiling) {
     case "family":
-      return {
+      base = {
         trustCeiling: "family",
         toolTier: "internal_full",
         memoryScope: "owner_and_shared",
@@ -229,8 +276,9 @@ export function buildMeetingCapabilityEnvelope(trustCeiling: TrustLevel): Meetin
         allowInternalTools: true,
         internalContextPermitted: true,
       }
+      break
     case "friend":
-      return {
+      base = {
         trustCeiling: "friend",
         toolTier: "internal_team",
         memoryScope: "shared_team",
@@ -248,8 +296,9 @@ export function buildMeetingCapabilityEnvelope(trustCeiling: TrustLevel): Meetin
         allowInternalTools: true,
         internalContextPermitted: true,
       }
+      break
     case "acquaintance":
-      return {
+      base = {
         trustCeiling: "acquaintance",
         toolTier: "group_safe",
         memoryScope: "meeting_public_and_group",
@@ -269,8 +318,9 @@ export function buildMeetingCapabilityEnvelope(trustCeiling: TrustLevel): Meetin
         allowInternalTools: false,
         internalContextPermitted: false,
       }
+      break
     default:
-      return {
+      base = {
         trustCeiling: "stranger",
         toolTier: "guest_safe",
         memoryScope: "meeting_public_only",
@@ -288,7 +338,9 @@ export function buildMeetingCapabilityEnvelope(trustCeiling: TrustLevel): Meetin
         allowInternalTools: false,
         internalContextPermitted: false,
       }
+      break
   }
+  return applyActiveRoomScopes(base, activeRoomScopes)
 }
 
 function evaluateFriendStanding(friend: FriendRecord): {
@@ -715,9 +767,39 @@ export async function evaluateMeetingTransition(
   const hasExternalNow = currentParticipants.some((p) => p.externalOrUntrusted)
   const externalJoined = previousParticipants.length > 0 && !hadExternalBefore && hasExternalNow
 
+  let activeScopesBefore: string[] | undefined
+  let activeScopesAfter: string[] | undefined
+  let droppedScopes: string[] | undefined
+  let scopesDropped = false
+  let unapprovedExternalParticipants: UnapprovedRoomParticipant[] | undefined
+
+  if (input.roomGrants !== undefined && groupExternalId !== undefined) {
+    const beforeEval = await evaluateRoomScopes(store, input.roomGrants, {
+      roomId: groupExternalId,
+      roster: input.previousRoster,
+      homeTenantId,
+      rosterVerified: true,
+      now: input.now,
+    })
+    const afterEval = await evaluateRoomScopes(store, input.roomGrants, {
+      roomId: groupExternalId,
+      roster: input.currentRoster,
+      homeTenantId,
+      rosterVerified,
+      now: input.now,
+    })
+    activeScopesBefore = beforeEval.activeScopes
+    activeScopesAfter = afterEval.activeScopes
+    const afterSet = new Set(activeScopesAfter)
+    droppedScopes = activeScopesBefore.filter((scope) => !afterSet.has(scope))
+    scopesDropped = droppedScopes.length > 0
+    unapprovedExternalParticipants = afterEval.unapprovedExternalParticipants
+  }
+
   const resetReasons: VoiceSessionResetReason[] = []
   if (ceilingDropped) resetReasons.push("ceiling_dropped")
   if (externalJoined) resetReasons.push("external_participant_joined")
+  if (scopesDropped) resetReasons.push("room_scope_invalidated")
 
   const requiresVoiceSessionReset = resetReasons.length > 0
   const reElevationBlocked =
@@ -725,11 +807,12 @@ export async function evaluateMeetingTransition(
   const reElevationConfirmed =
     rosterVerified && TRUST_RANK[ceilingAfter] > TRUST_RANK[ceilingBefore]
 
-  const direction: MeetingTransitionDirection = ceilingDropped
-    ? "downgraded"
-    : TRUST_RANK[ceilingAfter] > TRUST_RANK[ceilingBefore]
-      ? "elevated"
-      : "unchanged"
+  const direction: MeetingTransitionDirection =
+    ceilingDropped || scopesDropped
+      ? "downgraded"
+      : TRUST_RANK[ceilingAfter] > TRUST_RANK[ceilingBefore]
+        ? "elevated"
+        : "unchanged"
 
   const previousKeys = new Set(previousParticipants.map(participantKey))
   const currentKeys = new Set(currentParticipants.map(participantKey))
@@ -752,8 +835,14 @@ export async function evaluateMeetingTransition(
     left,
     previous_participants: previousParticipants,
     current_participants: currentParticipants,
-    capability_envelope: buildMeetingCapabilityEnvelope(ceilingAfter),
-    previous_capability_envelope: buildMeetingCapabilityEnvelope(ceilingBefore),
+    capability_envelope: buildMeetingCapabilityEnvelope(ceilingAfter, activeScopesAfter),
+    previous_capability_envelope: buildMeetingCapabilityEnvelope(ceilingBefore, activeScopesBefore),
+    ...(activeScopesBefore !== undefined ? { active_scopes_before: activeScopesBefore } : {}),
+    ...(activeScopesAfter !== undefined ? { active_scopes_after: activeScopesAfter } : {}),
+    ...(droppedScopes !== undefined ? { scopes_dropped: scopesDropped, dropped_scopes: droppedScopes } : {}),
+    ...(unapprovedExternalParticipants !== undefined
+      ? { unapproved_external_participants: unapprovedExternalParticipants }
+      : {}),
   }
 
   emitNervesEvent({

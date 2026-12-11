@@ -88,6 +88,18 @@ extension EvaluateMeetingTransitionInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["homeTenantId": .string, "groupExternalId": .string, "channel": .string, "rosterVerified": .boolean], required: []) }
 }
 
+extension GrantRoomScopeInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["roomId": .string, "grantedBy": .string, "expiresAt": .string, "ttlSeconds": .number, "reason": .string], required: ["roomId", "grantedBy"]) }
+}
+
+extension RevokeRoomScopeInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["grantId": .string, "roomId": .string, "revokedBy": .string], required: []) }
+}
+
+extension EvaluateRoomScopesInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["roomId": .string, "homeTenantId": .string, "rosterVerified": .boolean, "includeInactive": .boolean], required: ["roomId"]) }
+}
+
 extension ShareProfileInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "toAgentId": .string, "scope": .oneOf(["name", "identity", "notes:safe", "notes:all", "outcomes"]), "proof": .string], required: ["friendId", "toAgentId", "scope"]) }
 }
@@ -252,6 +264,21 @@ extension ReinsAction {
     /// Evaluate meeting transition: Evaluate a live meeting roster change for trust ceiling drops and mandatory voice session resets.
     public static func evaluateMeetingTransition() -> ReinsAction {
         ReinsAction("evaluateMeetingTransition", "Evaluate meeting transition", input: EvaluateMeetingTransitionInput.self) { input in _ = try await EvaluateMeetingTransitionAction.run(input) }
+    }
+
+    /// Grant room scope: Grant an explicit, read-only project scope for a room or meeting, verified by the owner.
+    public static func grantRoomScope() -> ReinsAction {
+        ReinsAction("grantRoomScope", "Grant room scope", input: GrantRoomScopeInput.self) { input in _ = try await GrantRoomScopeAction.run(input) }
+    }
+
+    /// Revoke room scope: Revoke one scoped room grant or seal all active grants for a room.
+    public static func revokeRoomScope() -> ReinsAction {
+        ReinsAction("revokeRoomScope", "Revoke room scope", input: RevokeRoomScopeInput.self) { input in _ = try await RevokeRoomScopeAction.run(input) }
+    }
+
+    /// Evaluate room scopes: Inspect scoped room grants and evaluate which read-only project scopes are active for a live roster.
+    public static func evaluateRoomScopes() -> ReinsAction {
+        ReinsAction("evaluateRoomScopes", "Evaluate room scopes", input: EvaluateRoomScopesInput.self) { input in _ = try await EvaluateRoomScopesAction.run(input) }
     }
 
     /// Share profile: Prepare a profile to send to another agent, within your consent.

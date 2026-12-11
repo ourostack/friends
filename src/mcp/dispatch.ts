@@ -6,6 +6,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import type { GrantStore } from "../grant-store"
+import type { RoomGrantStore } from "../room-grant-store"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink, ControlPlaneAuditRecord } from "../audit"
 import { resolveAgentIdentity } from "../identity"
@@ -54,6 +55,12 @@ import type {
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
 import { grantShare, isIsoDate, revokeShare, listShares } from "../grants"
+import {
+  grantRoomScope,
+  revokeRoomScope,
+  evaluateRoomScopes,
+  type RoomParticipantRef,
+} from "../room-grants"
 import { recordMission } from "../missions"
 import type { RecordMissionInput } from "../missions"
 import { prepareMissionShare, importMissionShare } from "../mission-share"
@@ -221,6 +228,13 @@ const isMeetingRosterParticipant = (v: unknown): v is MeetingRosterParticipant =
   (v.participantType === undefined || isMeetingParticipantType(v.participantType)) &&
   (v.authenticated === undefined || typeof v.authenticated === "boolean") &&
   (v.identitySource === undefined || isSpeakerIdentitySource(v.identitySource))
+const isRoomParticipantRefInput = (v: unknown): v is RoomParticipantRef =>
+  isRecord(v) &&
+  isIdentityProvider(v.provider) &&
+  typeof v.externalId === "string" &&
+  v.externalId.trim() !== "" &&
+  (v.tenantId === undefined || typeof v.tenantId === "string")
+const isNonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== ""
 const isParticipant = (v: unknown): boolean =>
   isRecord(v) && (v.agentId === undefined || typeof v.agentId === "string") && (v.agentName === undefined || typeof v.agentName === "string") &&
   (!!v.agentId || !!v.agentName)
@@ -291,6 +305,9 @@ async function resolveSelfAgentId(
   return self.selfAgentId ?? self.selfFriendId ?? null
 }
 
+/** A room-grant-backed tool was called without a RoomGrantStore wired. */
+const NO_ROOM_GRANT_STORE = { ok: false, status: "unsupported", message: "no room grant store configured (scoped room grant tools require one)" } as const
+
 export async function dispatchTool(
   store: FriendStore,
   name: string,
@@ -299,6 +316,7 @@ export async function dispatchTool(
   missions?: MissionStore,
   audit?: AuditSink,
   controlContext?: ControlPlaneContext,
+  roomGrants?: RoomGrantStore,
 ): Promise<DispatchResult> {
   emitNervesEvent({
     component: "clients",
@@ -797,6 +815,131 @@ export async function dispatchTool(
         groupExternalId: coerceOptionalString(args.group_external_id),
         channel: channel as Parameters<typeof evaluateMeetingTransition>[1]["channel"],
         rosterVerified,
+        ...(roomGrants ? { roomGrants } : {}),
+      })
+      return { result, isError: false }
+    }
+
+    case "grant_room_scope": {
+      if (!roomGrants) return { result: NO_ROOM_GRANT_STORE, isError: true }
+      const senseType = controlContext?.senseType ?? "local"
+      if (senseType !== "local") {
+        return {
+          result: {
+            ok: false,
+            status: "downgraded",
+            message: "grant_room_scope commits inline only from a local owner session; ask the owner to grant this scope locally",
+          },
+          isError: true,
+        }
+      }
+      const scopes = listArg(args.scopes, isNonEmptyString)
+      const participants = listArg(args.participants, isRoomParticipantRefInput)
+      const ttlRaw = args.ttl_seconds
+      let ttlSeconds: number | undefined
+      if (ttlRaw !== undefined && ttlRaw !== null) {
+        const n = typeof ttlRaw === "number" ? ttlRaw : Number(ttlRaw)
+        if (!Number.isFinite(n)) {
+          return {
+            result: { ok: false, status: "invalid", message: "ttl_seconds must be a finite positive integer" },
+            isError: true,
+          }
+        }
+        ttlSeconds = n
+      }
+      if (scopes === undefined || scopes === INVALID_LIST || participants === INVALID_LIST) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message:
+              "grant_room_scope requires room_id, granted_by, scopes (non-empty list of scope names), and optional participants [{ provider, externalId, tenantId? }]",
+          },
+          isError: true,
+        }
+      }
+      const result = await grantRoomScope(
+        store,
+        roomGrants,
+        {
+          roomId: coerceString(args.room_id),
+          scopes: scopes as string[],
+          grantedBy: coerceString(args.granted_by),
+          participants: participants as RoomParticipantRef[] | undefined,
+          expiresAt: coerceOptionalString(args.expires_at),
+          ttlSeconds,
+          reason: coerceOptionalString(args.reason),
+        },
+        {
+          ...(audit ? { sink: audit } : {}),
+          actor: auditActor,
+          originSense: auditOriginSense,
+        },
+      )
+      return { result, isError: result.ok === false }
+    }
+
+    case "revoke_room_scope": {
+      if (!roomGrants) return { result: NO_ROOM_GRANT_STORE, isError: true }
+      const senseType = controlContext?.senseType ?? "local"
+      if (senseType !== "local") {
+        return {
+          result: {
+            ok: false,
+            status: "downgraded",
+            message: "revoke_room_scope commits inline only from a local owner session; ask the owner to revoke this scope locally",
+          },
+          isError: true,
+        }
+      }
+      const result = await revokeRoomScope(
+        store,
+        roomGrants,
+        {
+          grantId: coerceOptionalString(args.grant_id),
+          roomId: coerceOptionalString(args.room_id),
+          revokedBy: coerceOptionalString(args.revoked_by),
+        },
+        {
+          ...(audit ? { sink: audit } : {}),
+          actor: auditActor,
+          originSense: auditOriginSense,
+        },
+      )
+      return { result, isError: result.ok === false }
+    }
+
+    case "evaluate_room_scopes": {
+      if (!roomGrants) return { result: NO_ROOM_GRANT_STORE, isError: true }
+      const roomId = coerceString(args.room_id).trim()
+      const roster = listArg(args.roster, isMeetingRosterParticipant)
+      const requestedScopes = listArg(args.requested_scopes, isNonEmptyString)
+      const rosterVerified = parseOptionalBool(args.roster_verified)
+      const includeInactive = parseOptionalBool(args.include_inactive)
+      if (
+        roomId === "" ||
+        roster === INVALID_LIST ||
+        requestedScopes === INVALID_LIST ||
+        rosterVerified === "invalid" ||
+        includeInactive === "invalid"
+      ) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message:
+              "evaluate_room_scopes requires non-empty room_id, optional roster list, optional requested_scopes string list, and optional boolean roster_verified / include_inactive",
+          },
+          isError: true,
+        }
+      }
+      const result = await evaluateRoomScopes(store, roomGrants, {
+        roomId,
+        roster: roster as MeetingRosterParticipant[] | undefined,
+        homeTenantId: coerceOptionalString(args.home_tenant_id),
+        rosterVerified,
+        requestedScopes: requestedScopes as string[] | undefined,
+        includeInactive,
       })
       return { result, isError: false }
     }

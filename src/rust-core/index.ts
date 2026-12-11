@@ -9,6 +9,7 @@
 import { randomBytes as nodeRandomBytes } from "node:crypto"
 
 import type { FriendRecord } from "../types"
+import type { EvaluateRoomScopesPureInput, RoomScopeEvaluation } from "../room-grants"
 
 export type FriendsKind = "profile_share" | "mission_share" | "coordination" | "message"
 
@@ -76,6 +77,10 @@ export interface RawRustCore {
   isSafeRecordId(id: string): boolean
   isGrantEffective(grant: string, nowMs: number): boolean
   isTrustLevel(level: string): boolean
+  isGrantableRoomScope(scope: string): boolean
+  isSealedRoomScope(scope: string): boolean
+  isRoomGrantEffective(grant: string, nowMs: number): boolean
+  evaluateRoomScopes(input: string): string
 }
 
 export interface RustCore {
@@ -104,6 +109,10 @@ export interface RustCore {
   isSafeRecordId(id: string): boolean
   isGrantEffective(grant: unknown, now?: Date): boolean
   isTrustLevel(level: unknown): boolean
+  isGrantableRoomScope(scope: unknown): boolean
+  isSealedRoomScope(scope: unknown): boolean
+  isRoomGrantEffective(grant: unknown, now?: Date): boolean
+  evaluateRoomScopes(input: EvaluateRoomScopesPureInput): RoomScopeEvaluation
 }
 
 export interface LoadRustCoreOptions {
@@ -130,6 +139,10 @@ const REQUIRED_EXPORTS: readonly (keyof RawRustCore)[] = [
   "isSafeRecordId",
   "isGrantEffective",
   "isTrustLevel",
+  "isGrantableRoomScope",
+  "isSealedRoomScope",
+  "isRoomGrantEffective",
+  "evaluateRoomScopes",
 ]
 
 function toMillis(now: Date | number): number {
@@ -181,6 +194,10 @@ export function createRustCore(raw: RawRustCore, randomBytes: (size: number) => 
     isSafeRecordId: (id) => raw.isSafeRecordId(id),
     isGrantEffective: (grant, now = new Date()) => raw.isGrantEffective(JSON.stringify(grant), now.getTime()),
     isTrustLevel: (level) => typeof level === "string" && raw.isTrustLevel(level),
+    isGrantableRoomScope: (scope) => typeof scope === "string" && raw.isGrantableRoomScope(scope),
+    isSealedRoomScope: (scope) => typeof scope === "string" && raw.isSealedRoomScope(scope),
+    isRoomGrantEffective: (grant, now = new Date()) => raw.isRoomGrantEffective(JSON.stringify(grant), now.getTime()),
+    evaluateRoomScopes: (input) => JSON.parse(raw.evaluateRoomScopes(JSON.stringify(input))) as RoomScopeEvaluation,
   }
 }
 

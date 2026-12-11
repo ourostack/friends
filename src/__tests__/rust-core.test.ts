@@ -20,6 +20,21 @@ function fakeRaw(calls: Array<[string, unknown[]]> = []): RawRustCore {
     isSafeRecordId: record("isSafeRecordId", true),
     isGrantEffective: record("isGrantEffective", false),
     isTrustLevel: record("isTrustLevel", true),
+    isGrantableRoomScope: record("isGrantableRoomScope", true),
+    isSealedRoomScope: record("isSealedRoomScope", false),
+    isRoomGrantEffective: record("isRoomGrantEffective", true),
+    evaluateRoomScopes: record(
+      "evaluateRoomScopes",
+      JSON.stringify({
+        roomId: "r1",
+        activeScopes: ["q1-pilot"],
+        failClosed: false,
+        reason: "scopes_active",
+        unapprovedExternalParticipants: [],
+        scopeDecisions: {},
+        sealedInvariants: { privateMemorySealed: true, globalInternalSealed: true, mutatingToolsSealed: true },
+      }),
+    ),
   }
 }
 
@@ -114,9 +129,17 @@ describe("createRustCore", () => {
     expect(fourth![2]).toBe("[]")
   })
 
-  it("accepts only strings as trust levels", () => {
-    const core = createRustCore(fakeRaw(), bytes)
+  it("accepts only strings as trust levels and room scopes, and forwards room grant checks", () => {
+    const calls: Array<[string, unknown[]]> = []
+    const core = createRustCore(fakeRaw(calls), bytes)
     expect(core.isTrustLevel("family")).toBe(true)
     expect(core.isTrustLevel(3)).toBe(false)
+    expect(core.isGrantableRoomScope("q1-pilot")).toBe(true)
+    expect(core.isGrantableRoomScope(3)).toBe(false)
+    expect(core.isSealedRoomScope("private_1on1")).toBe(false)
+    expect(core.isSealedRoomScope(null)).toBe(false)
+    expect(core.isRoomGrantEffective({ id: "rg" }, new Date(10))).toBe(true)
+    expect(core.isRoomGrantEffective({ id: "rg" })).toBe(true)
+    expect(core.evaluateRoomScopes({ roomId: "r1", grants: [], nowMs: 10 }).activeScopes).toEqual(["q1-pilot"])
   })
 })

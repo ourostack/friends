@@ -109,6 +109,7 @@ export const FRIENDS_OPENCLAW_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "resolve_room",
   "resolve_speaker",
   "evaluate_meeting_transition",
+  "evaluate_room_scopes",
   "list_shares",
   "get_mission",
   "list_missions",
@@ -201,7 +202,7 @@ function createTool(
       const args = normalizeArgs(toolCallIdOrParams, maybeParams)
       const selfAgentId = nonEmptyString(env.FRIENDS_AGENT_ID)
       try {
-        const { store, grants, missions, audit } = openFileBundle(friendsDir)
+        const { store, grants, roomGrants, missions, audit } = openFileBundle(friendsDir)
         const dispatched = await dispatchTool(
           store,
           schema.name,
@@ -210,6 +211,7 @@ function createTool(
           missions,
           audit,
           selfAgentId !== undefined ? { selfAgentId } : undefined,
+          roomGrants,
         )
         return {
           content: [{ type: "text", text: JSON.stringify(dispatched.result) }],

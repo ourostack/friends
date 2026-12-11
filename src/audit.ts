@@ -19,9 +19,11 @@ import type { AdmissionState, InitiativePolicy, TrustLevel } from "./types"
  * (`ts`). The `action` discriminates the mutation kind: `"set_trust"` (a trust-level
  * change — the `setFriendTrust` mutation + the `onboard_agent` trust seat),
  * `"connect"` (an owner linking one of their own agents into the fleet via `connect_to`),
- * or `"set_access"` (an independent access mutation via `setFriendAccess`). */
+ * `"set_access"` (an independent access mutation via `setFriendAccess`),
+ * `"grant_room_scope"` (an owner-authorized scoped room grant), or
+ * `"revoke_room_scope"` (revoking a scoped room grant). */
 export interface ControlPlaneAuditRecord {
-  action: "set_trust" | "connect" | "set_access"
+  action: "set_trust" | "connect" | "set_access" | "grant_room_scope" | "revoke_room_scope"
   targetId: string
   targetDid?: string
   level: TrustLevel
@@ -29,6 +31,9 @@ export interface ControlPlaneAuditRecord {
   admissionState?: AdmissionState
   initiativePolicy?: InitiativePolicy
   capabilityProfileId?: string | null
+  roomId?: string
+  scopes?: string[]
+  grantId?: string
   actor: string
   originSense?: string
   ts: string

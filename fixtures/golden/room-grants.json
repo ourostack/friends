@@ -1,0 +1,378 @@
+{
+  "scopes": [
+    { "scope": "q1-pilot", "grantable": true, "sealed": false },
+    { "scope": "Q1-Pilot", "grantable": true, "sealed": false },
+    { "scope": "project:q1-pilot/v2", "grantable": true, "sealed": false },
+    { "scope": "internal-roadmap", "grantable": true, "sealed": false },
+    { "scope": "private_1on1", "grantable": false, "sealed": true },
+    { "scope": "PRIVATE_1ON1", "grantable": false, "sealed": true },
+    { "scope": "private:notes", "grantable": false, "sealed": true },
+    { "scope": "owner_notes", "grantable": false, "sealed": true },
+    { "scope": "global", "grantable": false, "sealed": true },
+    { "scope": "global_internal", "grantable": false, "sealed": true },
+    { "scope": "all", "grantable": false, "sealed": true },
+    { "scope": "*", "grantable": false, "sealed": true },
+    { "scope": "q1-*", "grantable": false, "sealed": true },
+    { "scope": "tools.internal_write", "grantable": false, "sealed": true },
+    { "scope": "memory.owner_read", "grantable": false, "sealed": true },
+    { "scope": "friends_set_trust", "grantable": false, "sealed": true },
+    { "scope": "set_trust", "grantable": false, "sealed": true },
+    { "scope": "file_write", "grantable": false, "sealed": true },
+    { "scope": "__proto__", "grantable": false, "sealed": true },
+    { "scope": "", "grantable": false, "sealed": false },
+    { "scope": "   ", "grantable": false, "sealed": false },
+    { "scope": "../escape", "grantable": false, "sealed": false },
+    { "scope": "q1 pilot", "grantable": false, "sealed": false },
+    { "scope": "-leading-dash", "grantable": false, "sealed": false }
+  ],
+  "effective": [
+    {
+      "description": "active grant with future expiry",
+      "nowMs": 1796803200000,
+      "effective": true,
+      "grant": {
+        "id": "rg-1",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot"],
+        "approvedParticipants": [
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+        ],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z",
+        "expiresAt": "2026-12-09T10:00:00.000Z"
+      }
+    },
+    {
+      "description": "revoked grant never consents",
+      "nowMs": 1796803200000,
+      "effective": false,
+      "grant": {
+        "id": "rg-2",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot"],
+        "approvedParticipants": [],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z",
+        "revokedAt": "2026-12-09T08:05:00.000Z"
+      }
+    },
+    {
+      "description": "expired grant at exact boundary fails closed",
+      "nowMs": 1796810400000,
+      "effective": false,
+      "grant": {
+        "id": "rg-3",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot"],
+        "approvedParticipants": [],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z",
+        "expiresAt": "2026-12-09T10:00:00.000Z"
+      }
+    },
+    {
+      "description": "malformed expiry fails closed",
+      "nowMs": 1796803200000,
+      "effective": false,
+      "grant": {
+        "id": "rg-4",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot"],
+        "approvedParticipants": [],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z",
+        "expiresAt": "not-a-date"
+      }
+    },
+    {
+      "description": "tampered grant containing sealed scope fails closed",
+      "nowMs": 1796803200000,
+      "effective": false,
+      "grant": {
+        "id": "rg-5",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot", "private_1on1"],
+        "approvedParticipants": [],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z"
+      }
+    },
+    {
+      "description": "tampered grant with a2a-agent participant fails closed",
+      "nowMs": 1796803200000,
+      "effective": false,
+      "grant": {
+        "id": "rg-6",
+        "roomId": "group:pilot;+;1",
+        "scopes": ["q1-pilot"],
+        "approvedParticipants": [
+          { "provider": "a2a-agent", "externalId": "peer-bot" }
+        ],
+        "grantedBy": "owner-ari",
+        "grantedAt": "2026-12-09T08:00:00.000Z"
+      }
+    }
+  ],
+  "evaluations": [
+    {
+      "description": "default fail-closed when external Jordan joins with zero grants",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-ari", "tenantId": "tenant-contoso", "participantType": "internal", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": true,
+        "requestedScopes": ["q1-pilot", "internal-roadmap", "private_1on1"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": [],
+        "failClosed": true,
+        "reason": "no_active_grants",
+        "unapprovedExternalParticipants": [
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "reason": "no_active_grants" }
+        ],
+        "scopeDecisions": {
+          "internal-roadmap": { "allowed": false, "reason": "scope_not_granted" },
+          "private_1on1": { "allowed": false, "reason": "scope_sealed" },
+          "q1-pilot": { "allowed": false, "reason": "scope_not_granted" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    },
+    {
+      "description": "owner grants q1-pilot for Jordan -> q1-pilot allowed, internal-roadmap & private_1on1 denied",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [
+          {
+            "id": "rg-1",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:00:00.000Z",
+            "expiresAt": "2026-12-09T10:00:00.000Z"
+          }
+        ],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-ari", "tenantId": "tenant-contoso", "participantType": "internal", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": true,
+        "requestedScopes": ["q1-pilot", "internal-roadmap", "private_1on1", "friends_set_trust"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": ["q1-pilot"],
+        "failClosed": false,
+        "reason": "scopes_active",
+        "unapprovedExternalParticipants": [],
+        "scopeDecisions": {
+          "friends_set_trust": { "allowed": false, "reason": "scope_sealed" },
+          "internal-roadmap": { "allowed": false, "reason": "scope_not_granted" },
+          "private_1on1": { "allowed": false, "reason": "scope_sealed" },
+          "q1-pilot": { "allowed": true, "reason": "granted" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    },
+    {
+      "description": "second unapproved external Alex joins mid-conversation -> immediately drops back to fail-closed",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [
+          {
+            "id": "rg-1",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:00:00.000Z",
+            "expiresAt": "2026-12-09T10:00:00.000Z"
+          }
+        ],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-ari", "tenantId": "tenant-contoso", "participantType": "internal", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-alex", "tenantId": "tenant-other", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": true,
+        "requestedScopes": ["q1-pilot", "private_1on1"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": [],
+        "failClosed": true,
+        "reason": "unapproved_external_present",
+        "unapprovedExternalParticipants": [
+          { "provider": "aad", "externalId": "entra-alex", "tenantId": "tenant-other", "participantType": "external_guest", "reason": "participant_not_approved" }
+        ],
+        "scopeDecisions": {
+          "private_1on1": { "allowed": false, "reason": "scope_sealed" },
+          "q1-pilot": { "allowed": false, "reason": "unapproved_external_present" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    },
+    {
+      "description": "two approved externals intersect to common scopes only",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [
+          {
+            "id": "rg-1",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot", "design-beta"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:00:00.000Z"
+          },
+          {
+            "id": "rg-2",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-priya", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:01:00.000Z"
+          }
+        ],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-ari", "tenantId": "tenant-contoso", "participantType": "internal", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" },
+          { "provider": "aad", "externalId": "entra-priya", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": true,
+        "requestedScopes": ["q1-pilot", "design-beta"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": ["q1-pilot"],
+        "failClosed": false,
+        "reason": "scopes_active",
+        "unapprovedExternalParticipants": [],
+        "scopeDecisions": {
+          "design-beta": { "allowed": false, "reason": "scope_not_granted" },
+          "q1-pilot": { "allowed": true, "reason": "granted" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    },
+    {
+      "description": "voiceprint-only Jordan impersonation fails closed",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [
+          {
+            "id": "rg-1",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:00:00.000Z"
+          }
+        ],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "voiceprint" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": true,
+        "requestedScopes": ["q1-pilot"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": [],
+        "failClosed": true,
+        "reason": "non_grantable_participant_present",
+        "unapprovedExternalParticipants": [
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "reason": "unverified_speaker_identity" }
+        ],
+        "scopeDecisions": {
+          "q1-pilot": { "allowed": false, "reason": "non_grantable_participant_present" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    },
+    {
+      "description": "unverified roster fails closed even with active grant",
+      "input": {
+        "roomId": "group:pilot;+;1",
+        "grants": [
+          {
+            "id": "rg-1",
+            "roomId": "group:pilot;+;1",
+            "scopes": ["q1-pilot"],
+            "approvedParticipants": [
+              { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner" }
+            ],
+            "grantedBy": "owner-ari",
+            "grantedAt": "2026-12-09T08:00:00.000Z"
+          }
+        ],
+        "roster": [
+          { "provider": "aad", "externalId": "entra-jordan", "tenantId": "tenant-partner", "participantType": "external_guest", "authenticated": true, "identitySource": "platform_verified" }
+        ],
+        "homeTenantId": "tenant-contoso",
+        "rosterVerified": false,
+        "requestedScopes": ["q1-pilot"],
+        "nowMs": 1796803200000
+      },
+      "expected": {
+        "roomId": "group:pilot;+;1",
+        "activeScopes": [],
+        "failClosed": true,
+        "reason": "unverified_roster",
+        "unapprovedExternalParticipants": [],
+        "scopeDecisions": {
+          "q1-pilot": { "allowed": false, "reason": "unverified_roster" }
+        },
+        "sealedInvariants": {
+          "privateMemorySealed": true,
+          "globalInternalSealed": true,
+          "mutatingToolsSealed": true
+        }
+      }
+    }
+  ]
+}

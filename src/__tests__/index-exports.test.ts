@@ -32,6 +32,14 @@ import type {
   EvaluateMeetingTransitionInput,
   EvaluateMeetingTransitionResult,
   MeetingCapabilityEnvelope,
+  // scoped room grants surface
+  RoomGrantStore,
+  RoomParticipantRef,
+  ScopedRoomGrant,
+  RoomScopeEvaluation,
+  GrantRoomScopeInput,
+  RevokeRoomScopeInput,
+  EvaluateRoomScopesInput,
 } from "../index"
 
 describe("public API barrel — p11 inc2 surface", () => {
@@ -51,6 +59,20 @@ describe("public API barrel — p11 inc2 surface", () => {
     expect(typeof friends.buildMeetingCapabilityEnvelope).toBe("function")
     expect(typeof friends.isMeetingParticipantType).toBe("function")
     expect(typeof friends.isSpeakerIdentitySource).toBe("function")
+  })
+
+  it("exports the scoped room grants primitives and file store", () => {
+    expect(typeof friends.FileRoomGrantStore).toBe("function")
+    expect(typeof friends.roomGrantsDirFor).toBe("function")
+    expect(typeof friends.isSealedRoomScope).toBe("function")
+    expect(typeof friends.normalizeRoomScope).toBe("function")
+    expect(typeof friends.isGrantableRoomScope).toBe("function")
+    expect(typeof friends.isVerifiedRoomGrantOwner).toBe("function")
+    expect(typeof friends.isRoomGrantEffective).toBe("function")
+    expect(typeof friends.evaluateRoomScopesPure).toBe("function")
+    expect(typeof friends.grantRoomScope).toBe("function")
+    expect(typeof friends.revokeRoomScope).toBe("function")
+    expect(typeof friends.evaluateRoomScopes).toBe("function")
   })
 
   it("the new types are reachable from the barrel (compile-time)", () => {
@@ -113,6 +135,20 @@ describe("public API barrel — p11 inc2 surface", () => {
       capability_envelope: envelope,
       previous_capability_envelope: envelope,
     }
-    expect([peer, connectIn, connectDeps, connectRes, connectStatus, authIn, auth, task, result, env, prepIn, prepRes, prepStatus, impIn, impOpts, impRes, impStatus, source, speakerIn, speakerRes, transIn, transRes].length).toBe(22)
+    const roomRef: RoomParticipantRef = { provider: "aad", externalId: "entra-jordan" }
+    const roomGrant: ScopedRoomGrant = {
+      id: "rg-1",
+      roomId: "group:pilot",
+      scopes: ["q1-pilot"],
+      approvedParticipants: [roomRef],
+      grantedBy: "owner-1",
+      grantedAt: "now",
+    }
+    const grantIn: GrantRoomScopeInput = { roomId: "group:pilot", scopes: ["q1-pilot"], grantedBy: "owner-1" }
+    const revokeIn: RevokeRoomScopeInput = { grantId: "rg-1" }
+    const evalIn: EvaluateRoomScopesInput = { roomId: "group:pilot" }
+    const evalOut: RoomScopeEvaluation = friends.evaluateRoomScopesPure({ roomId: "group:pilot", grants: [roomGrant], nowMs: 0 })
+    const roomStoreCheck: RoomGrantStore | null = null
+    expect([peer, connectIn, connectDeps, connectRes, connectStatus, authIn, auth, task, result, env, prepIn, prepRes, prepStatus, impIn, impOpts, impRes, impStatus, source, speakerIn, speakerRes, transIn, transRes, roomRef, roomGrant, grantIn, revokeIn, evalIn, evalOut, roomStoreCheck].length).toBe(29)
   })
 })

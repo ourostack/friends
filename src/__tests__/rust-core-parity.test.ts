@@ -21,6 +21,7 @@ describe.skipIf(core === null && !required)("rust core (wasm) parity with the go
   const a2a = load("a2a.json")
   const friends = load("friends.json")
   const grants = load("grants.json")
+  const roomGrants = load("room-grants.json")
   const { alice, bob } = a2a.parties
 
   it("is built when required", () => {
@@ -94,6 +95,28 @@ describe.skipIf(core === null && !required)("rust core (wasm) parity with the go
     for (const level of ["root", "", "Family", 1, null]) expect(rust.isTrustLevel(level)).toBe(false)
     for (const { description, grant, nowMs, effective } of grants.effective) {
       expect({ description, effective: rust.isGrantEffective(grant, new Date(nowMs)) }).toEqual({ description, effective })
+    }
+  })
+
+  it("evaluates scoped room grants identically via WASM", () => {
+    for (const { scope, grantable, sealed } of roomGrants.scopes) {
+      expect({ scope, grantable: rust.isGrantableRoomScope(scope), sealed: rust.isSealedRoomScope(scope) }).toEqual({
+        scope,
+        grantable,
+        sealed,
+      })
+    }
+    for (const { description, grant, nowMs, effective } of roomGrants.effective) {
+      expect({ description, effective: rust.isRoomGrantEffective(grant, new Date(nowMs)) }).toEqual({
+        description,
+        effective,
+      })
+    }
+    for (const { description, input, expected } of roomGrants.evaluations) {
+      expect({ description, result: rust.evaluateRoomScopes(input) }).toEqual({
+        description,
+        result: expected,
+      })
     }
   })
 })

@@ -10,7 +10,7 @@ import { didKeyIdentityFromEd25519 } from "../a2a-client/did-key"
 import { serializeProof, signEnvelope } from "../a2a-client/sign"
 import { coerceBool, coerceInt, coerceString, coerceOptionalString } from "../mcp/dispatch"
 import { FileFriendStore, FileGrantStore, FileMissionStore, grantsDirFor, MemoryAuditSink } from "../index"
-import type { FriendStore, FriendRecord, IdentityProvider, GrantStore, ShareGrant, MissionStore, MissionRecord, ControlPlaneAuditRecord } from "../index"
+import type { FriendStore, FriendRecord, IdentityProvider, GrantStore, ShareGrant, MissionStore, MissionRecord, ControlPlaneAuditRecord, RoomGrantStore, ScopedRoomGrant } from "../index"
 
 const sodium = await ready()
 let lastStore: FriendStore | undefined
@@ -206,7 +206,7 @@ function seedOwner(store: FriendStore): FriendRecord {
 }
 
 describe("getToolSchemas", () => {
-  it("returns exactly the 36 tools with object input schemas", () => {
+  it("returns exactly the 39 tools with object input schemas", () => {
     const schemas = getToolSchemas()
     const names = schemas.map((s) => s.name).sort()
     expect(names).toEqual(
@@ -217,10 +217,12 @@ describe("getToolSchemas", () => {
         "coordinate",
         "describe_trust",
         "evaluate_meeting_transition",
+        "evaluate_room_scopes",
         "explain_standing",
         "get_coordination",
         "get_friend",
         "get_mission",
+        "grant_room_scope",
         "grant_share",
         "import_coordination",
         "import_mission",
@@ -236,6 +238,7 @@ describe("getToolSchemas", () => {
         "resolve_party",
         "resolve_room",
         "resolve_speaker",
+        "revoke_room_scope",
         "revoke_share",
         "save_note",
         "send_result",
@@ -249,7 +252,7 @@ describe("getToolSchemas", () => {
         "whoami",
       ].sort(),
     )
-    expect(schemas).toHaveLength(36)
+    expect(schemas).toHaveLength(39)
     for (const s of schemas) {
       expect(s.inputSchema.type).toBe("object")
       expect(typeof s.description).toBe("string")
@@ -293,7 +296,7 @@ describe("protocol layer", () => {
     const server = createFriendsMcpServer({ store: makeStore(), stdin: h.stdin, stdout: h.stdout })
     server.start()
     const res = await h.call({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    expect((res.result as { tools: unknown[] }).tools).toHaveLength(36)
+    expect((res.result as { tools: unknown[] }).tools).toHaveLength(39)
     server.stop()
   })
 
@@ -3039,5 +3042,216 @@ describe("set_preference, set_access, github provider, and mixed-room upsert_gro
     })
 
     server.stop()
+  })
+
+  it("grant_room_scope, revoke_room_scope, evaluate_room_scopes, and transition invalidation over MCP", async () => {
+    const makeRoomGrantStore = (): RoomGrantStore => {
+      const map = new Map<string, ScopedRoomGrant>()
+      return {
+        get: async (id) => map.get(id) ?? null,
+        put: async (id, grant) => { map.set(id, grant) },
+        delete: async (id) => { map.delete(id) },
+        listAll: async () => Array.from(map.values()),
+      }
+    }
+
+    const ari: FriendRecord = {
+      ...ownerRecord(),
+      id: "owner-ari",
+      name: "Ari",
+      trustLevel: "family",
+      admissionState: "active",
+      externalIds: [{ provider: "aad", externalId: "entra-ari", tenantId: "t-1", linkedAt: NOW }],
+    }
+    const sam: FriendRecord = {
+      ...ownerRecord(),
+      id: "friend-sam",
+      name: "Sam",
+      role: "friend",
+      trustLevel: "friend",
+      admissionState: "active",
+      externalIds: [{ provider: "aad", externalId: "entra-sam", tenantId: "t-1", linkedAt: NOW }],
+    }
+    const store = makeStore([ari, sam])
+
+    // Without roomGrants store wired, all three tools report unsupported cleanly.
+    const noStoreServer = createFriendsMcpServer({ store, stdin: h.stdin, stdout: h.stdout })
+    noStoreServer.start()
+    for (const tool of ["grant_room_scope", "revoke_room_scope", "evaluate_room_scopes"]) {
+      const r = await h.tool(tool, {})
+      expect(r.isError, tool).toBe(true)
+      expect((r.payload as { status: string }).status, tool).toBe("unsupported")
+    }
+    noStoreServer.stop()
+
+    // With roomGrants + audit wired on local stdio boundary:
+    const roomGrants = makeRoomGrantStore()
+    const audit = new MemoryAuditSink()
+    const hLocal = new Harness()
+    const localServer = createFriendsMcpServer({
+      store,
+      roomGrants,
+      audit,
+      stdin: hLocal.stdin,
+      stdout: hLocal.stdout,
+    })
+    localServer.start()
+
+    // Invalid inputs on grant_room_scope and evaluate_room_scopes
+    for (const bad of [
+      {},
+      { room_id: "r1", granted_by: ari.id, scopes: "not-json" },
+      { room_id: "r1", granted_by: ari.id, scopes: ["q1-pilot"], participants: [{ provider: "bogus", externalId: "x" }] },
+      { room_id: "r1", granted_by: ari.id, scopes: ["q1-pilot"], participants: [{ provider: "aad", externalId: "x", tenantId: 7 }] },
+      { room_id: "r1", granted_by: ari.id, scopes: ["q1-pilot"], ttl_seconds: "not-a-number" },
+    ]) {
+      const r = await hLocal.tool("grant_room_scope", bad)
+      expect(r.isError, JSON.stringify(bad)).toBe(true)
+      expect((r.payload as { status: string }).status).toBe("invalid")
+    }
+    for (const bad of [
+      {},
+      { room_id: "   " },
+      { room_id: "r1", roster: "not-json" },
+      { room_id: "r1", requested_scopes: [123] },
+      { room_id: "r1", roster_verified: "maybe" },
+      { room_id: "r1", include_inactive: "maybe" },
+    ]) {
+      const r = await hLocal.tool("evaluate_room_scopes", bad)
+      expect(r.isError, JSON.stringify(bad)).toBe(true)
+      expect((r.payload as { status: string }).status).toBe("invalid")
+    }
+
+    // Non-owner Sam cannot grant; sealed scope rejected even for Ari
+    const samDenied = await hLocal.tool("grant_room_scope", {
+      room_id: "group:pilot;+;1",
+      scopes: ["q1-pilot"],
+      granted_by: sam.id,
+      participants: [{ provider: "aad", externalId: "entra-jordan", tenantId: "t-partner" }],
+    })
+    expect(samDenied.isError).toBe(true)
+    expect((samDenied.payload as { status: string }).status).toBe("unauthorized")
+
+    const sealedDenied = await hLocal.tool("grant_room_scope", {
+      room_id: "group:pilot;+;1",
+      scopes: ["private_1on1"],
+      granted_by: ari.id,
+    })
+    expect(sealedDenied.isError).toBe(true)
+    expect((sealedDenied.payload as { status: string }).status).toBe("forbidden_scope")
+
+    // Owner Ari grants "q1-pilot" for Jordan with string ttl_seconds
+    const granted = await hLocal.tool("grant_room_scope", {
+      room_id: "group:pilot;+;1",
+      scopes: ["q1-pilot"],
+      granted_by: ari.id,
+      participants: [{ provider: "aad", externalId: "entra-jordan", tenantId: "t-partner" }],
+      ttl_seconds: "3600",
+      reason: "Jordan under NDA",
+    })
+    expect(granted.isError).toBe(false)
+    const grantId = (granted.payload as { grant: ScopedRoomGrant }).grant.id
+    expect(audit.list()).toHaveLength(1)
+
+    // Evaluate with [Ari, Jordan] -> q1-pilot allowed, internal-roadmap & private_1on1 denied
+    const evaluated = await hLocal.tool("evaluate_room_scopes", {
+      room_id: "group:pilot;+;1",
+      roster: [
+        { provider: "aad", externalId: "entra-ari", tenantId: "t-1", participantType: "internal", authenticated: true },
+        { provider: "aad", externalId: "entra-jordan", tenantId: "t-partner", participantType: "external_guest", authenticated: true },
+      ],
+      home_tenant_id: "t-1",
+      requested_scopes: ["q1-pilot", "internal-roadmap", "private_1on1"],
+    })
+    expect(evaluated.isError).toBe(false)
+    expect(evaluated.payload).toMatchObject({
+      activeScopes: ["q1-pilot"],
+      failClosed: false,
+      scopeDecisions: {
+        "q1-pilot": { allowed: true, reason: "granted" },
+        "internal-roadmap": { allowed: false, reason: "scope_not_granted" },
+        private_1on1: { allowed: false, reason: "scope_sealed" },
+      },
+    })
+
+    // evaluate_meeting_transition detects 2nd unapproved external Alex dropping active q1-pilot scope!
+    const invalidated = await hLocal.tool("evaluate_meeting_transition", {
+      previous_roster: [
+        { provider: "aad", externalId: "entra-ari", tenantId: "t-1", participantType: "internal", authenticated: true },
+        { provider: "aad", externalId: "entra-jordan", tenantId: "t-partner", participantType: "external_guest", authenticated: true },
+      ],
+      current_roster: [
+        { provider: "aad", externalId: "entra-ari", tenantId: "t-1", participantType: "internal", authenticated: true },
+        { provider: "aad", externalId: "entra-jordan", tenantId: "t-partner", participantType: "external_guest", authenticated: true },
+        { provider: "aad", externalId: "entra-alex", tenantId: "t-other", participantType: "external_guest", authenticated: true },
+      ],
+      home_tenant_id: "t-1",
+      group_external_id: "group:pilot;+;1",
+    })
+    expect(invalidated.isError).toBe(false)
+    expect(invalidated.payload).toMatchObject({
+      active_scopes_before: ["q1-pilot"],
+      active_scopes_after: [],
+      scopes_dropped: true,
+      dropped_scopes: ["q1-pilot"],
+      requires_voice_session_reset: true,
+      reset_reasons: ["room_scope_invalidated"],
+    })
+
+    // Revoke by grant_id succeeds and audits; numeric ttl_seconds without audit sink works too
+    const revoked = await hLocal.tool("revoke_room_scope", { grant_id: grantId, revoked_by: ari.id })
+    expect(revoked.isError).toBe(false)
+    expect(revoked.payload).toMatchObject({ ok: true, status: "revoked", revokedCount: 1 })
+    expect(audit.list()).toHaveLength(2)
+    localServer.stop()
+    hLocal.stdin.destroy()
+    hLocal.stdout.destroy()
+
+    // Non-local transport downgrades grant_room_scope and revoke_room_scope
+    const hRemote = new Harness()
+    const remoteServer = createFriendsMcpServer({
+      store,
+      roomGrants,
+      controlContext: { actor: "remote:user", originSense: "open-sense", senseType: "open" },
+      stdin: hRemote.stdin,
+      stdout: hRemote.stdout,
+    })
+    remoteServer.start()
+    const dgGrant = await hRemote.tool("grant_room_scope", {
+      room_id: "group:pilot;+;1",
+      scopes: ["q1-pilot"],
+      granted_by: ari.id,
+    })
+    expect(dgGrant.isError).toBe(true)
+    expect((dgGrant.payload as { status: string }).status).toBe("downgraded")
+
+    const dgRevoke = await hRemote.tool("revoke_room_scope", { room_id: "group:pilot;+;1" })
+    expect(dgRevoke.isError).toBe(true)
+    expect((dgRevoke.payload as { status: string }).status).toBe("downgraded")
+    remoteServer.stop()
+    hRemote.stdin.destroy()
+    hRemote.stdout.destroy()
+
+    // Without audit sink, grant_room_scope (numeric ttl_seconds) and revoke_room_scope still succeed
+    const hNoAudit = new Harness()
+    const noAuditServer = createFriendsMcpServer({
+      store,
+      roomGrants,
+      stdin: hNoAudit.stdin,
+      stdout: hNoAudit.stdout,
+    })
+    noAuditServer.start()
+    const gNum = await hNoAudit.tool("grant_room_scope", {
+      room_id: "group:pilot;+;2",
+      scopes: ["q1-pilot"],
+      granted_by: ari.id,
+      ttl_seconds: 120,
+    })
+    expect(gNum.isError).toBe(false)
+    const revRoom = await hNoAudit.tool("revoke_room_scope", { room_id: "group:pilot;+;2" })
+    expect(revRoom.isError).toBe(false)
+    noAuditServer.stop()
+    hNoAudit.stdin.destroy()
+    hNoAudit.stdout.destroy()
   })
 })

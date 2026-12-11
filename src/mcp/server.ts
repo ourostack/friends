@@ -9,6 +9,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import type { GrantStore } from "../grant-store"
+import type { RoomGrantStore } from "../room-grant-store"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink } from "../audit"
 import { getToolSchemas } from "./schemas"
@@ -35,6 +36,9 @@ export interface FriendsMcpServerOptions {
    * (grant_share / revoke_share / list_shares / share_profile) report
    * `unsupported`; everything else works store-only. */
   grants?: GrantStore
+  /** Optional scoped room grant store. When omitted, `grant_room_scope` /
+   * `revoke_room_scope` / `evaluate_room_scopes` report `unsupported`. */
+  roomGrants?: RoomGrantStore
   /** Optional mission store. When omitted, the mission ledger tools
    * (record_mission / get_mission / list_missions / share_mission /
    * import_mission) report `unsupported`; everything else works without it. */
@@ -56,7 +60,7 @@ export interface FriendsMcpServer {
 }
 
 export function createFriendsMcpServer(options: FriendsMcpServerOptions): FriendsMcpServer {
-  const { store, grants, missions, audit, controlContext, stdin, stdout } = options
+  const { store, grants, roomGrants, missions, audit, controlContext, stdin, stdout } = options
   let buffer = ""
   let running = false
   let useContentLengthFraming = true
@@ -197,7 +201,7 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
     const toolName = params.name ?? ""
     const toolArgs = params.arguments ?? {}
     try {
-      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext)
+      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext, roomGrants)
       writeResponse({
         jsonrpc: "2.0",
         id: request.id!,
