@@ -107,6 +107,8 @@ export const FRIENDS_OPENCLAW_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "whoami",
   "channel_caps",
   "resolve_room",
+  "resolve_speaker",
+  "evaluate_meeting_transition",
   "list_shares",
   "get_mission",
   "list_missions",

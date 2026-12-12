@@ -206,7 +206,7 @@ function seedOwner(store: FriendStore): FriendRecord {
 }
 
 describe("getToolSchemas", () => {
-  it("returns exactly the 34 tools with object input schemas", () => {
+  it("returns exactly the 36 tools with object input schemas", () => {
     const schemas = getToolSchemas()
     const names = schemas.map((s) => s.name).sort()
     expect(names).toEqual(
@@ -216,6 +216,7 @@ describe("getToolSchemas", () => {
         "connect_to",
         "coordinate",
         "describe_trust",
+        "evaluate_meeting_transition",
         "explain_standing",
         "get_coordination",
         "get_friend",
@@ -234,6 +235,7 @@ describe("getToolSchemas", () => {
         "record_mission",
         "resolve_party",
         "resolve_room",
+        "resolve_speaker",
         "revoke_share",
         "save_note",
         "send_result",
@@ -247,7 +249,7 @@ describe("getToolSchemas", () => {
         "whoami",
       ].sort(),
     )
-    expect(schemas).toHaveLength(34)
+    expect(schemas).toHaveLength(36)
     for (const s of schemas) {
       expect(s.inputSchema.type).toBe("object")
       expect(typeof s.description).toBe("string")
@@ -291,7 +293,7 @@ describe("protocol layer", () => {
     const server = createFriendsMcpServer({ store: makeStore(), stdin: h.stdin, stdout: h.stdout })
     server.start()
     const res = await h.call({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    expect((res.result as { tools: unknown[] }).tools).toHaveLength(34)
+    expect((res.result as { tools: unknown[] }).tools).toHaveLength(36)
     server.stop()
   })
 
@@ -2922,6 +2924,119 @@ describe("set_preference, set_access, github provider, and mixed-room upsert_gro
       ["Alice", "acquaintance"],
       ["Peer One", "stranger"],
     ])
+
+    server.stop()
+  })
+
+  it("resolve_speaker and evaluate_meeting_transition: validate inputs and evaluate live meeting transitions", async () => {
+    const store = makeStore([
+      {
+        ...ownerRecord(),
+        id: "ari-1",
+        name: "Ari",
+        trustLevel: "family",
+        admissionState: "active",
+        externalIds: [
+          { provider: "aad", externalId: "entra-ari", tenantId: "t-1", linkedAt: NOW },
+          { provider: "aad", externalId: "group:standup", linkedAt: NOW },
+        ],
+      },
+      {
+        ...ownerRecord(),
+        id: "sam-1",
+        name: "Sam",
+        trustLevel: "friend",
+        admissionState: "active",
+        externalIds: [
+          { provider: "aad", externalId: "entra-sam", tenantId: "t-1", linkedAt: NOW },
+          { provider: "aad", externalId: "group:standup", linkedAt: NOW },
+        ],
+        relationshipPolicy: {
+          schemaVersion: 1,
+          version: 1,
+          preferences: { tone: { value: "direct", provenance: "stated", version: 1, source: "teams" } },
+        },
+      },
+    ])
+    const server = createFriendsMcpServer({ store, stdin: h.stdin, stdout: h.stdout })
+    server.start()
+
+    // Invalid optional args rejected on resolve_speaker
+    for (const bad of [
+      { provider: "aad", externalId: "entra-sam", authenticated: "maybe" },
+      { provider: "aad", externalId: "entra-sam", roomCeiling: "boss" },
+      { provider: "aad", externalId: "entra-sam", channel: "not-a-channel" },
+      { provider: "aad", externalId: "entra-sam", identitySource: "biometric" },
+      { provider: "aad", externalId: "entra-sam", participantType: "vip" },
+    ]) {
+      const r = await h.tool("resolve_speaker", bad)
+      expect(r.isError, JSON.stringify(bad)).toBe(true)
+      expect((r.payload as { status: string }).status).toBe("invalid")
+    }
+
+    // Valid resolve_speaker returns style + effective trust
+    const resolved = await h.tool("resolve_speaker", {
+      provider: "aad",
+      externalId: "entra-sam",
+      tenantId: "t-1",
+      homeTenantId: "t-1",
+      groupExternalId: "group:standup",
+      roomCeiling: "family",
+      channel: "voice",
+      authenticated: true,
+      identitySource: "platform_verified",
+      participantType: "internal",
+    })
+    expect(resolved.isError).toBe(false)
+    expect(resolved.payload).toMatchObject({
+      resolved: true,
+      effectiveTrustLevel: "friend",
+      roomTrustCeiling: "friend",
+      style: { preferences: { tone: "direct" } },
+    })
+
+    // Invalid args rejected on evaluate_meeting_transition
+    for (const bad of [
+      {},
+      { previous_roster: "not-json", current_roster: [] },
+      { previous_roster: [], current_roster: [{ provider: 123, externalId: "x" }] },
+      { previous_roster: [], current_roster: [{ provider: "aad", externalId: "x", participantType: "bogus" }] },
+      { previous_roster: [], current_roster: [{ provider: "aad", externalId: "x", authenticated: "yes" }] },
+      { previous_roster: [], current_roster: [{ provider: "aad", externalId: "x", identitySource: "guess" }] },
+      { previous_roster: [], current_roster: [{ provider: "aad", externalId: "x", displayName: 7 }] },
+      { previous_roster: [], current_roster: [{ provider: "aad", externalId: "x", tenantId: 7 }] },
+      { previous_roster: [], current_roster: [], roster_verified: "maybe" },
+      { previous_roster: [], current_roster: [], channel: "bogus" },
+    ]) {
+      const r = await h.tool("evaluate_meeting_transition", bad)
+      expect(r.isError, JSON.stringify(bad)).toBe(true)
+      expect((r.payload as { status: string }).status).toBe("invalid")
+    }
+
+    // Valid evaluate_meeting_transition emits ceiling_dropped + requires_voice_session_reset
+    const drop = await h.tool("evaluate_meeting_transition", {
+      previous_roster: JSON.stringify([
+        { provider: "aad", externalId: "entra-ari", tenantId: "t-1", participantType: "internal", authenticated: true, identitySource: "platform_verified" },
+        { provider: "aad", externalId: "entra-sam", tenantId: "t-1", participantType: "internal", authenticated: true },
+      ]),
+      current_roster: [
+        { provider: "aad", externalId: "entra-ari", tenantId: "t-1", participantType: "internal", authenticated: true },
+        { provider: "aad", externalId: "entra-sam", tenantId: "t-1", participantType: "internal", authenticated: true },
+        { provider: "aad", externalId: "entra-guest", displayName: "Guest", tenantId: "t-ext", participantType: "external_guest", authenticated: true },
+      ],
+      home_tenant_id: "t-1",
+      group_external_id: "group:standup",
+      channel: "voice",
+      roster_verified: true,
+    })
+    expect(drop.isError).toBe(false)
+    expect(drop.payload).toMatchObject({
+      ceiling_before: "friend",
+      ceiling_after: "stranger",
+      ceiling_dropped: true,
+      requires_voice_session_reset: true,
+      capability_envelope: { toolTier: "guest_safe", allowInternalTools: false },
+    })
 
     server.stop()
   })

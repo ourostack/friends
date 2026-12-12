@@ -50,6 +50,8 @@ public enum OuroActions {
         "whoami": .read,
         "channel_caps": .read,
         "resolve_room": .read,
+        "resolve_speaker": .read,
+        "evaluate_meeting_transition": .read,
         "share_profile": .consequential,
         "import_profile": .write,
         "grant_share": .consequential,
@@ -1984,6 +1986,281 @@ public struct ResolveRoomButton<Label: View>: View {
 extension ResolveRoomButton where Label == Text {
     public init(_ input: ResolveRoomInput) {
         self.init(input) { Text(verbatim: "Resolve room") }
+    }
+}
+
+// MARK: resolve_speaker (read)
+
+public enum ResolveSpeakerRoomCeilingValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case family = "family"
+    case friend = "friend"
+    case acquaintance = "acquaintance"
+    case stranger = "stranger"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Room ceiling"
+    public static let caseDisplayRepresentations: [ResolveSpeakerRoomCeilingValue: DisplayRepresentation] = [
+        .family: "family",
+        .friend: "friend",
+        .acquaintance: "acquaintance",
+        .stranger: "stranger",
+    ]
+}
+
+public enum ResolveSpeakerIdentitySourceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case platformVerified = "platform_verified"
+    case voiceprint = "voiceprint"
+    case unverified = "unverified"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Identity source"
+    public static let caseDisplayRepresentations: [ResolveSpeakerIdentitySourceValue: DisplayRepresentation] = [
+        .platformVerified: "platform_verified",
+        .voiceprint: "voiceprint",
+        .unverified: "unverified",
+    ]
+}
+
+public enum ResolveSpeakerParticipantTypeValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case `internal` = "internal"
+    case externalGuest = "external_guest"
+    case federated = "federated"
+    case anonymous = "anonymous"
+    case agentPeer = "agent_peer"
+    case unknown = "unknown"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Participant type"
+    public static let caseDisplayRepresentations: [ResolveSpeakerParticipantTypeValue: DisplayRepresentation] = [
+        .`internal`: "internal",
+        .externalGuest: "external_guest",
+        .federated: "federated",
+        .anonymous: "anonymous",
+        .agentPeer: "agent_peer",
+        .unknown: "unknown",
+    ]
+}
+
+public struct ResolveSpeakerInput: Codable, Sendable, Hashable {
+    public var provider: String
+    public var externalId: String
+    public var tenantId: String?
+    public var homeTenantId: String?
+    public var displayName: String?
+    public var groupExternalId: String?
+    public var roomCeiling: ResolveSpeakerRoomCeilingValue?
+    public var channel: String?
+    public var authenticated: Bool?
+    public var identitySource: ResolveSpeakerIdentitySourceValue?
+    public var participantType: ResolveSpeakerParticipantTypeValue?
+    public init(provider: String, externalId: String, tenantId: String? = nil, homeTenantId: String? = nil, displayName: String? = nil, groupExternalId: String? = nil, roomCeiling: ResolveSpeakerRoomCeilingValue? = nil, channel: String? = nil, authenticated: Bool? = nil, identitySource: ResolveSpeakerIdentitySourceValue? = nil, participantType: ResolveSpeakerParticipantTypeValue? = nil) {
+        self.provider = provider
+        self.externalId = externalId
+        self.tenantId = tenantId
+        self.homeTenantId = homeTenantId
+        self.displayName = displayName
+        self.groupExternalId = groupExternalId
+        self.roomCeiling = roomCeiling
+        self.channel = channel
+        self.authenticated = authenticated
+        self.identitySource = identitySource
+        self.participantType = participantType
+    }
+}
+
+public struct ResolveSpeakerOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Resolve speaker: Resolve an authenticated live meeting speaker into effective trust, style summary, and capability envelope.
+@MainActor
+public enum ResolveSpeakerAction {
+    public static let id = "resolve_speaker"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (ResolveSpeakerInput) async throws -> ResolveSpeakerOutput)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (ResolveSpeakerInput, Result<ResolveSpeakerOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: ResolveSpeakerInput) async throws -> ResolveSpeakerOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct ResolveSpeakerIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Resolve speaker"
+    public static let description = IntentDescription("Resolve an authenticated live meeting speaker into effective trust, style summary, and capability envelope.")
+
+    @Parameter(title: "Provider", description: "authenticated identity provider, e.g. aad, teams-conversation, local, github")
+    public var provider: String
+    @Parameter(title: "External id", description: "authenticated meeting speaker external id (e.g. Entra object id)")
+    public var externalId: String
+    @Parameter(title: "Tenant", description: "verified participant tenant id")
+    public var tenantId: String?
+    @Parameter(title: "Home tenant", description: "host organization tenant id; mismatches fail closed to stranger")
+    public var homeTenantId: String?
+    @Parameter(title: "Display name", description: "fallback display label when speaker is unknown")
+    public var displayName: String?
+    @Parameter(title: "Group", description: "optional room/meeting external id used to clamp trust to room ceiling")
+    public var groupExternalId: String?
+    @Parameter(title: "Room ceiling", description: "optional explicit current room trust ceiling to clamp against")
+    public var roomCeiling: ResolveSpeakerRoomCeilingValue?
+    @Parameter(title: "Channel", description: "channel lens for room resolution (default voice)")
+    public var channel: String?
+    @Parameter(title: "Authenticated", description: "whether the meeting platform authenticated the speaker id (false fails closed to stranger)")
+    public var authenticated: Bool?
+    @Parameter(title: "Identity source", description: "identity provenance; only platform_verified can elevate (voiceprint and unverified fail closed to stranger)")
+    public var identitySource: ResolveSpeakerIdentitySourceValue?
+    @Parameter(title: "Participant type", description: "meeting participant classification; anything other than internal fails closed to stranger")
+    public var participantType: ResolveSpeakerParticipantTypeValue?
+
+    public init() {}
+
+    public init(_ input: ResolveSpeakerInput) {
+        self.init()
+        self.provider = input.provider
+        self.externalId = input.externalId
+        self.tenantId = input.tenantId
+        self.homeTenantId = input.homeTenantId
+        self.displayName = input.displayName
+        self.groupExternalId = input.groupExternalId
+        self.roomCeiling = input.roomCeiling
+        self.channel = input.channel
+        self.authenticated = input.authenticated
+        self.identitySource = input.identitySource
+        self.participantType = input.participantType
+    }
+
+    public var input: ResolveSpeakerInput {
+        ResolveSpeakerInput(provider: provider, externalId: externalId, tenantId: tenantId, homeTenantId: homeTenantId, displayName: displayName, groupExternalId: groupExternalId, roomCeiling: roomCeiling, channel: channel, authenticated: authenticated, identitySource: identitySource, participantType: participantType)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<ResolveSpeakerOutput, any Error>
+        do { result = .success(try await ResolveSpeakerAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = ResolveSpeakerAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for resolve_speaker: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct ResolveSpeakerButton<Label: View>: View {
+    public let input: ResolveSpeakerInput
+    let label: Label
+
+    public init(_ input: ResolveSpeakerInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: ResolveSpeakerIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Resolve an authenticated live meeting speaker into effective trust, style summary, and capability envelope."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension ResolveSpeakerButton where Label == Text {
+    public init(_ input: ResolveSpeakerInput) {
+        self.init(input) { Text(verbatim: "Resolve speaker") }
+    }
+}
+
+// MARK: evaluate_meeting_transition (read)
+
+public struct EvaluateMeetingTransitionInput: Codable, Sendable, Hashable {
+    public var homeTenantId: String?
+    public var groupExternalId: String?
+    public var channel: String?
+    public var rosterVerified: Bool?
+    public init(homeTenantId: String? = nil, groupExternalId: String? = nil, channel: String? = nil, rosterVerified: Bool? = nil) {
+        self.homeTenantId = homeTenantId
+        self.groupExternalId = groupExternalId
+        self.channel = channel
+        self.rosterVerified = rosterVerified
+    }
+}
+
+public struct EvaluateMeetingTransitionOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Evaluate meeting transition: Evaluate a live meeting roster change for trust ceiling drops and mandatory voice session resets.
+@MainActor
+public enum EvaluateMeetingTransitionAction {
+    public static let id = "evaluate_meeting_transition"
+    /// The app's handler; every door calls it.
+    public static var perform: (@MainActor @Sendable (EvaluateMeetingTransitionInput) async throws -> EvaluateMeetingTransitionOutput)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (EvaluateMeetingTransitionInput, Result<EvaluateMeetingTransitionOutput, any Error>) async throws -> IntentDialog)?
+
+    public static func run(_ input: EvaluateMeetingTransitionInput) async throws -> EvaluateMeetingTransitionOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct EvaluateMeetingTransitionIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Evaluate meeting transition"
+    public static let description = IntentDescription("Evaluate a live meeting roster change for trust ceiling drops and mandatory voice session resets.")
+
+    @Parameter(title: "Home tenant", description: "host organization tenant id; missing or mismatched tenantId fails closed to stranger")
+    public var homeTenantId: String?
+    @Parameter(title: "Group", description: "optional room/meeting external id echoed on the transition result")
+    public var groupExternalId: String?
+    @Parameter(title: "Channel", description: "channel lens (default voice)")
+    public var channel: String?
+    @Parameter(title: "Roster verified", description: "whether current_roster is platform-confirmed and fresh (false fails closed and blocks re-elevation)")
+    public var rosterVerified: Bool?
+
+    public init() {}
+
+    public init(_ input: EvaluateMeetingTransitionInput) {
+        self.init()
+        self.homeTenantId = input.homeTenantId
+        self.groupExternalId = input.groupExternalId
+        self.channel = input.channel
+        self.rosterVerified = input.rosterVerified
+    }
+
+    public var input: EvaluateMeetingTransitionInput {
+        EvaluateMeetingTransitionInput(homeTenantId: homeTenantId, groupExternalId: groupExternalId, channel: channel, rosterVerified: rosterVerified)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<EvaluateMeetingTransitionOutput, any Error>
+        do { result = .success(try await EvaluateMeetingTransitionAction.run(input)) } catch { result = .failure(error) }
+        if let dialog = EvaluateMeetingTransitionAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for evaluate_meeting_transition: Button(_:intent:), the same intent Siri and Shortcuts run.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct EvaluateMeetingTransitionButton<Label: View>: View {
+    public let input: EvaluateMeetingTransitionInput
+    let label: Label
+
+    public init(_ input: EvaluateMeetingTransitionInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button(intent: EvaluateMeetingTransitionIntent(input)) { label }
+            .accessibilityHint(Text(verbatim: "Evaluate a live meeting roster change for trust ceiling drops and mandatory voice session resets."))
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension EvaluateMeetingTransitionButton where Label == Text {
+    public init(_ input: EvaluateMeetingTransitionInput) {
+        self.init(input) { Text(verbatim: "Evaluate meeting transition") }
     }
 }
 

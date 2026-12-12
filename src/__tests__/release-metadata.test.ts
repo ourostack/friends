@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.36"
+const expectedVersion = "0.1.0-alpha.37"
 const expectedChanges = [
-  "Harden bad-input, unreadable-store, and mission-coordination handling (#215, #224): list_friends and list_missions validate trust, kind, and non-negative integer limit; resolve_room returns invalid for blank groupExternalId and not_found when no room members exist; upsertGroupContextParticipants rejects missing string externalId; FileFriendStore (and Rust FileFriendStore) propagate non-ENOENT directory read failures and readJson I/O errors; FileMissionStore writes atomically and surfaces corrupt or mismatched mission files instead of swallowing them or forking duplicates; prepareCoordination and importCoordination require and log proposedAssignee on handoffs, bound coordination issuedAt against malformed and far-future timestamps (and thread clock/skew options through the A2A adapter), and heal poisoned assignedAt values; send_result validates requestId and result; share_mission, coordinate, and send_result report missing grant stores accurately; outbound envelopes resolve canonical selfAgentId (via FRIENDS_AGENT_ID, controlContext.selfAgentId, or whoami DID/a2a-agent id) and refuse with no_self instead of emitting empty fromAgentId; OpenClaw wraps store throws as structured tool_failed results.",
+  "Add live voice and Teams meeting readiness primitives (resolveSpeaker / resolve_speaker and evaluateMeetingTransition / evaluate_meeting_transition with buildMeetingCapabilityEnvelope), failing closed to stranger for unknown, unverified, voiceprint-only, cross-tenant, revoked, or peer-agent speakers, emitting ceiling_dropped and requires_voice_session_reset on lower-trust or external joins, gating re-elevation on roster_verified, updating openclaw.plugin.json and Ouro AX cards to 36 tools, and adding a runnable real MCP + WebSocket end-to-end validation harness (npm run example:live-meeting-voice).",
 ]
 
 describe("release metadata", () => {

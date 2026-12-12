@@ -321,7 +321,7 @@ You can also `npm pack` then
 Content-Length and newline-delimited JSON — auto-detected from the first message, so it works with
 harnesses on either convention.
 
-#### The tool surface — 34 tools
+#### The tool surface — 36 tools
 
 A thin 1:1 mapping over the library (no domain logic in the server):
 
@@ -332,9 +332,11 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `get_friend` | Fetch one friend record by uuid or name. |
 | `list_friends` | List friends, optionally filtered by trust / kind and limited. |
 | `save_note` | Save a friend's name, a tool preference, or a general note (with `override`). |
+| `set_preference` | Set or remove a typed `relationshipPolicy` preference with provenance (`stated` > `observed` > `default`), version, and optional expiry. |
 | `record_interaction` | Accumulate token usage and/or append a shared-mission outcome. |
 | `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances. |
 | `set_trust` | Set a friend's trust level (mirrored onto `role`). |
+| `set_access` | Update independent access fields (`admissionState`, `initiativePolicy`, `capabilityProfileId`) locally with control-plane audit. |
 | `link_identity` | Link an external identity, merging any orphan record that holds it. |
 | `unlink_identity` | Remove an external identity from a friend. |
 | `onboard_agent` | Upsert an agent-peer record from resolved coordinates (no HTTP fetch). |
@@ -342,6 +344,8 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `resolve_room` | Resolve a room (a group's external id) into its members, each with trust context and `knownVia`. |
+| `resolve_speaker` | Resolve an authenticated live meeting speaker ID (never voiceprints) within an optional room context into effective trust, low-latency style summary, and capability envelope; fails closed to `stranger`. |
+| `evaluate_meeting_transition` | Compare `previous_roster` and `current_roster` to compute room trust ceiling before and after, emitting `ceiling_dropped`, `requires_voice_session_reset` (for realtime WebSocket KV-cache flush), and updated capability/memory envelope; blocks re-elevation unless `roster_verified` is confirmed. |
 | `share_profile` | **Producer** — prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent. |
 | `import_profile` | **Consumer** — import a profile-share envelope (non-clobbering merge into the imported namespace; never touches first-party notes or trust). |
 | `grant_share` | Mint an explicit, revocable consent grant (an agent may receive a scope of a subject — a friend's profile or a mission). |
