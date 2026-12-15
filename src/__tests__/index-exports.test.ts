@@ -26,6 +26,12 @@ import type {
   ImportMissionResultResult,
   ImportMissionResultStatus,
   NoteSourceReference,
+  // live meeting & voice readiness surface
+  ResolveSpeakerInput,
+  ResolveSpeakerResult,
+  EvaluateMeetingTransitionInput,
+  EvaluateMeetingTransitionResult,
+  MeetingCapabilityEnvelope,
 } from "../index"
 
 describe("public API barrel — p11 inc2 surface", () => {
@@ -37,6 +43,14 @@ describe("public API barrel — p11 inc2 surface", () => {
   it("exports the result-return producer + consumer", () => {
     expect(typeof friends.prepareMissionResult).toBe("function")
     expect(typeof friends.importMissionResult).toBe("function")
+  })
+
+  it("exports the live meeting & voice readiness primitives", () => {
+    expect(typeof friends.resolveSpeaker).toBe("function")
+    expect(typeof friends.evaluateMeetingTransition).toBe("function")
+    expect(typeof friends.buildMeetingCapabilityEnvelope).toBe("function")
+    expect(typeof friends.isMeetingParticipantType).toBe("function")
+    expect(typeof friends.isSpeakerIdentitySource).toBe("function")
   })
 
   it("the new types are reachable from the barrel (compile-time)", () => {
@@ -65,6 +79,40 @@ describe("public API barrel — p11 inc2 surface", () => {
       observedAt: "2026-09-23T05:00:00.000Z",
       assertingFriendId: "friend-alex",
     }
-    expect([peer, connectIn, connectDeps, connectRes, connectStatus, authIn, auth, task, result, env, prepIn, prepRes, prepStatus, impIn, impOpts, impRes, impStatus, source].length).toBe(18)
+    const speakerIn: ResolveSpeakerInput = { provider: "aad", externalId: "entra-1" }
+    const envelope: MeetingCapabilityEnvelope = friends.buildMeetingCapabilityEnvelope("stranger")
+    const speakerRes: ResolveSpeakerResult = {
+      resolved: false,
+      authenticated: false,
+      fallbackToStranger: true,
+      reason: "unknown_speaker",
+      speakerTrustLevel: "stranger",
+      effectiveTrustLevel: "stranger",
+      displayName: "Unknown",
+      kind: "unknown",
+      knownVia: "unknown",
+      capabilityEnvelope: envelope,
+      style: { summary: "neutral", preferences: {}, notes: {} },
+    }
+    const transIn: EvaluateMeetingTransitionInput = { previousRoster: [], currentRoster: [] }
+    const transRes: EvaluateMeetingTransitionResult = {
+      channel: "voice",
+      ceiling_before: "stranger",
+      ceiling_after: "stranger",
+      ceiling_dropped: false,
+      requires_voice_session_reset: false,
+      reset_reasons: [],
+      direction: "unchanged",
+      roster_verified: true,
+      re_elevation_confirmed: false,
+      re_elevation_blocked: false,
+      joined: [],
+      left: [],
+      previous_participants: [],
+      current_participants: [],
+      capability_envelope: envelope,
+      previous_capability_envelope: envelope,
+    }
+    expect([peer, connectIn, connectDeps, connectRes, connectStatus, authIn, auth, task, result, env, prepIn, prepRes, prepStatus, impIn, impOpts, impRes, impStatus, source, speakerIn, speakerRes, transIn, transRes].length).toBe(22)
   })
 })

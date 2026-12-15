@@ -219,6 +219,32 @@ export type { WhoamiResult } from "./whoami"
 
 export { resolveRoom } from "./room"
 
+// -- Live voice & Teams meeting readiness (pure, fail-closed) --
+export {
+  resolveSpeaker,
+  evaluateMeetingTransition,
+  buildMeetingCapabilityEnvelope,
+  isMeetingParticipantType,
+  isSpeakerIdentitySource,
+} from "./meeting"
+export type {
+  SpeakerIdentitySource,
+  MeetingParticipantType,
+  SpeakerResolutionReason,
+  MeetingToolTier,
+  MeetingMemoryScope,
+  MeetingCapabilityEnvelope,
+  SpeakerStyleSummary,
+  ResolveSpeakerInput,
+  ResolveSpeakerResult,
+  MeetingRosterParticipant,
+  EvaluateMeetingTransitionInput,
+  EvaluatedMeetingParticipant,
+  MeetingTransitionDirection,
+  VoiceSessionResetReason,
+  EvaluateMeetingTransitionResult,
+} from "./meeting"
+
 // -- OpenClaw Multiplayer role projection (pure, fail-closed) --
 export {
   OPENCLAW_ROLE_DEFINITIONS,

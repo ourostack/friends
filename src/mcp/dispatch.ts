@@ -40,6 +40,17 @@ import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
 import { resolveRoom } from "../room"
+import {
+  resolveSpeaker,
+  evaluateMeetingTransition,
+  isMeetingParticipantType,
+  isSpeakerIdentitySource,
+} from "../meeting"
+import type {
+  MeetingParticipantType,
+  MeetingRosterParticipant,
+  SpeakerIdentitySource,
+} from "../meeting"
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
 import { grantShare, isIsoDate, revokeShare, listShares } from "../grants"
@@ -201,6 +212,15 @@ const isGroupParticipant = (v: unknown): v is GroupContextParticipant =>
   v.externalId.trim() !== "" &&
   (v.displayName === undefined || typeof v.displayName === "string") &&
   (v.kind === undefined || v.kind === "human" || v.kind === "agent")
+const isMeetingRosterParticipant = (v: unknown): v is MeetingRosterParticipant =>
+  isRecord(v) &&
+  typeof v.provider === "string" &&
+  typeof v.externalId === "string" &&
+  (v.displayName === undefined || typeof v.displayName === "string") &&
+  (v.tenantId === undefined || typeof v.tenantId === "string") &&
+  (v.participantType === undefined || isMeetingParticipantType(v.participantType)) &&
+  (v.authenticated === undefined || typeof v.authenticated === "boolean") &&
+  (v.identitySource === undefined || isSpeakerIdentitySource(v.identitySource))
 const isParticipant = (v: unknown): boolean =>
   isRecord(v) && (v.agentId === undefined || typeof v.agentId === "string") && (v.agentName === undefined || typeof v.agentName === "string") &&
   (!!v.agentId || !!v.agentName)
@@ -706,6 +726,79 @@ export async function dispatchTool(
         }
       }
       return { result: view, isError: false }
+    }
+
+    case "resolve_speaker": {
+      const authenticated = parseOptionalBool(args.authenticated)
+      const roomCeiling = args.roomCeiling === undefined ? undefined : coerceString(args.roomCeiling)
+      const channel = args.channel === undefined ? undefined : coerceString(args.channel)
+      const identitySource = args.identitySource
+      const participantType = args.participantType
+      if (
+        authenticated === "invalid" ||
+        (roomCeiling !== undefined && !TRUST_LEVELS.has(roomCeiling)) ||
+        (channel !== undefined && !isKnownChannel(channel)) ||
+        (identitySource !== undefined && !isSpeakerIdentitySource(identitySource)) ||
+        (participantType !== undefined && !isMeetingParticipantType(participantType))
+      ) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message:
+              "resolve_speaker expects authenticated boolean, optional known channel, optional roomCeiling (family/friend/acquaintance/stranger), optional identitySource (platform_verified/voiceprint/unverified), and optional participantType (internal/external_guest/federated/anonymous/agent_peer/unknown)",
+          },
+          isError: true,
+        }
+      }
+      const result = await resolveSpeaker(store, {
+        provider: coerceString(args.provider),
+        externalId: coerceString(args.externalId),
+        tenantId: coerceOptionalString(args.tenantId),
+        homeTenantId: coerceOptionalString(args.homeTenantId),
+        displayName: coerceOptionalString(args.displayName),
+        groupExternalId: coerceOptionalString(args.groupExternalId),
+        roomCeiling: roomCeiling as TrustLevel | undefined,
+        channel: channel as Parameters<typeof resolveSpeaker>[1]["channel"],
+        authenticated,
+        identitySource: identitySource as SpeakerIdentitySource | undefined,
+        participantType: participantType as MeetingParticipantType | undefined,
+      })
+      return { result, isError: false }
+    }
+
+    case "evaluate_meeting_transition": {
+      const previousRoster = listArg(args.previous_roster, isMeetingRosterParticipant)
+      const currentRoster = listArg(args.current_roster, isMeetingRosterParticipant)
+      const rosterVerified = parseOptionalBool(args.roster_verified)
+      const channel = args.channel === undefined ? undefined : coerceString(args.channel)
+      if (
+        previousRoster === undefined ||
+        previousRoster === INVALID_LIST ||
+        currentRoster === undefined ||
+        currentRoster === INVALID_LIST ||
+        rosterVerified === "invalid" ||
+        (channel !== undefined && !isKnownChannel(channel))
+      ) {
+        return {
+          result: {
+            ok: false,
+            status: "invalid",
+            message:
+              "evaluate_meeting_transition requires previous_roster and current_roster lists of { provider, externalId, displayName?, tenantId?, participantType?, authenticated?, identitySource? }, optional boolean roster_verified, and optional known channel",
+          },
+          isError: true,
+        }
+      }
+      const result = await evaluateMeetingTransition(store, {
+        previousRoster: previousRoster as MeetingRosterParticipant[],
+        currentRoster: currentRoster as MeetingRosterParticipant[],
+        homeTenantId: coerceOptionalString(args.home_tenant_id),
+        groupExternalId: coerceOptionalString(args.group_external_id),
+        channel: channel as Parameters<typeof evaluateMeetingTransition>[1]["channel"],
+        rosterVerified,
+      })
+      return { result, isError: false }
     }
 
     case "share_profile": {
