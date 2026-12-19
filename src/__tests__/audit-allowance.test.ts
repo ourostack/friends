@@ -48,28 +48,27 @@ describe("npm audit with time-boxed allowances", () => {
   })
 
   it("reads npm audit's JSON from a failing run, and fails when there is none", () => {
-    const failing = () => { throw Object.assign(new Error("exit 1"), { stdout: Buffer.from(JSON.stringify(audit())) }) }
-    expect(runAudit({ root: ROOT, execSyncImpl: failing, today: "2026-11-17" }).ok).toBe(true)
+    const failing = (body: unknown) => () => { throw Object.assign(new Error("exit 1"), { stdout: Buffer.from(JSON.stringify(body)) }) }
+    expect(runAudit({ root: ROOT, execSyncImpl: failing({ vulnerabilities: {} }), today: "2026-11-17" }).ok).toBe(true)
+    expect(runAudit({ root: ROOT, execSyncImpl: failing(audit()), today: "2026-11-17" }).ok).toBe(false)
     expect(runAudit({ root: ROOT, execSyncImpl: () => "not json", today: "2026-11-17" }).ok).toBe(false)
     expect(runAudit({ root: ROOT, execSyncImpl: () => JSON.stringify({ error: { summary: "offline" } }), today: "2026-11-17" }).errors)
       .toEqual(["npm audit failed: offline"])
   })
 
-  it("allows only picomatch's unfixed ReDoS, with a date and the advisory's link", () => {
+  it("allows no advisories now that every one has a fix", () => {
     const file = JSON.parse(readFileSync(join(ROOT, "audit-allowance.json"), "utf-8"))
-    expect(file.allowed.map((e: { id: string; packageName: string; url: string }) => `${e.id} ${e.packageName} ${e.url}`)).toEqual([
-      `GHSA-fc5q-39xc-vjpf picomatch ${URL}`,
-    ])
+    expect(file.allowed).toEqual([])
   })
 })
 
 describe("release preflight's audit", () => {
   const { runRootDependencyAudit } = require(join(ROOT, "scripts/release-preflight.cjs"))
-  it("passes with the allowance and names it, and fails an advisory it does not allow", () => {
+  it("passes a clean audit, and fails an advisory it does not allow", () => {
     const run = (body: unknown) => () => { throw Object.assign(new Error("exit 1"), { stdout: Buffer.from(JSON.stringify(body)) }) }
-    const pass = runRootDependencyAudit(ROOT, run(audit()))
+    const pass = runRootDependencyAudit(ROOT, run({ vulnerabilities: {} }))
     expect(pass.ok).toBe(true)
-    expect(pass.message).toContain("GHSA-fc5q-39xc-vjpf (high) allowed until 2026-12-17")
+    expect(pass.message).toContain("root npm audit: pass")
     const fail = runRootDependencyAudit(ROOT, run(audit("high", "micromatch")))
     expect(fail.ok).toBe(false)
     expect(fail.message).toContain(`micromatch@?: GHSA-fc5q-39xc-vjpf (high) ${URL}`)
