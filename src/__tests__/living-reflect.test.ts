@@ -113,6 +113,20 @@ describe("quick pass", () => {
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toEqual({ ok: true, status: "nothing_new", depth: "quick", room: ROOM })
   })
 
+  it("with no room, reads every room that has new observations, on the cheap lane", async () => {
+    const OTHER = "dm:ephy"
+    await observe(friends, living, { room: { id: OTHER, kind: "direct" }, events: [{ type: "message", from: "ephy", text: "back from Lisbon!", at: at(5) }], now: T0 })
+    const { think, asked } = lane([{ op: "add", about: { person: "ephy" }, kind: "follow_up", text: "ask about Lisbon", evidence: [{ room: OTHER, observationId: "o1" }] }])
+    const r = await reflect(friends, living, { depth: "quick", now: T0 }, think)
+    expect(r).toMatchObject({ ok: true, status: "reflected", depth: "quick", applied: { added: 1 } })
+    expect(r).not.toHaveProperty("room")
+    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 1500 })
+    expect(asked[0].prompt).toContain(`## Room ${JSON.stringify(ROOM)}`)
+    expect(asked[0].prompt).toContain(`## Room ${JSON.stringify(OTHER)}`)
+    expect((await living.getRoom(OTHER))!.lastReflectedAt).toBe(at(5))
+    expect(await reflect(friends, living, { depth: "quick", now: T0 }, think)).toEqual({ ok: true, status: "nothing_new", depth: "quick" })
+  })
+
   it("strengthens what it already thought, and fades what new observations contradict", async () => {
     const old = newImpression({ about: { person: "ari" }, kind: "trait", text: "Overprepares", basis: "inferred", evidence: [], now: T0 })
     const wrong = newImpression({ about: { person: "ari" }, kind: "preference", text: "loves emojis", basis: "inferred", evidence: [], now: T0 })
@@ -241,7 +255,6 @@ describe("thinking it through yourself", () => {
     expect(await reflect(friends, living, { room: ROOM, proposals: "I think Ari is nice" })).toMatchObject({ status: "invalid" })
     expect(await reflect(friends, living, { room: ROOM, proposals: "[not json]" })).toMatchObject({ status: "invalid" })
     expect(await reflect(friends, living, { room: ROOM, depth: "medium" as never })).toMatchObject({ status: "invalid", message: "depth must be quick or deep" })
-    expect(await reflect(friends, living, { depth: "quick" })).toMatchObject({ status: "invalid" })
     expect(await reflect(friends, living, { room: " ", depth: "quick" })).toMatchObject({ status: "invalid" })
     expect(await reflect(friends, living, { room: "group:none" })).toMatchObject({ status: "not_found" })
     expect(parseProposals([1])).toEqual([1])

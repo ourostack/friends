@@ -3439,7 +3439,7 @@ public struct ReflectIntent: AppIntent {
     public static let title: LocalizedStringResource = "Reflect"
     public static let description = IntentDescription("Turn what happened into impressions: a quick pass on a room that just went quiet, or a deep pass (dreaming) over everything.")
 
-    @Parameter(title: "Room", description: "the room that just went quiet, for a quick pass; omit for a deep pass")
+    @Parameter(title: "Room", description: "the room that just went quiet; omit for every room with new observations")
     public var room: String?
     @Parameter(title: "Depth", description: "quick (one room, cheap model) or deep (everything, stronger model); default quick with a room, else deep")
     public var depth: ReflectDepthValue?
