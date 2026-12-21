@@ -114,9 +114,9 @@ export async function perceive(
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
 
   const text: string[] = []
-  text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${members.length} people`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
+  text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
   text.push(
-    `Pace: ${pace.messagesLastHour} messages in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}.` +
+    `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}.` +
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages went unanswered.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
@@ -154,6 +154,9 @@ export async function perceive(
     text: text.join("\n"),
   }
 }
+
+/** "1 message", "2 messages", "1 person", "3 people". */
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
 /** The room's clock: its stated zone, else the zone most of its members share, else one guessed from its messages. */
 function clockForRoom(stated: string | undefined, members: readonly PerceivedMember[], observations: readonly { type: string; at: string }[], now: Date): Clock | undefined {
