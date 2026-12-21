@@ -699,7 +699,7 @@
     {
       "name": "perceive",
       "title": "Perceive room",
-      "description": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and to whom, whether anything is waiting on you (yourTurn), tempo and your share of it, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
+      "description": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and whether it picked you, someone else or the room (addressing), what is owed by you and for how long (owed, yourTurn), whether to speak and why (speak: answer, wait, hold_back or may), tempo and your share of it against what is usual for you there, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
       "inputSchema": {
         "type": "object",
         "properties": {

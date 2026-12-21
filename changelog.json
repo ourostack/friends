@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.40",
+      "changes": [
+        "The room picture says whether to speak, following conversation analysis: what is owed by you and for how long, a message to someone else, two people mid-exchange, saying more than usual for you there, or a question to the room. perceive returns addressing, owed and speak in place of toYou and waitingOnYou."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.39",
       "changes": [
         "The room picture counts in the singular: \"1 person\", \"1 message\"."

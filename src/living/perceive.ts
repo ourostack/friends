@@ -7,7 +7,7 @@ import type { FriendRecord, TrustLevel } from "../types"
 import { liveImpressions } from "./impressions"
 import type { ImpressionView } from "./impressions"
 import { agentLanding, tempo, turn } from "./room-read"
-import type { AgentLanding, Tempo } from "./room-read"
+import type { Addressing, AgentLanding, Tempo, Turn, Verdict } from "./room-read"
 import { dreamDue } from "./rhythm"
 import type { LivingStore } from "./store"
 import type { PartyRef, RoomKind } from "./types"
@@ -42,7 +42,17 @@ export interface Perception {
   ok: true
   room: { id: string; name?: string; kind: RoomKind; clock?: Clock }
   members: PerceivedMember[]
-  now: { lastSpeaker?: string; addressedTo: string[]; toYou: boolean; yourTurn: boolean; waitingOnYou: { observationId: string; from: string; quote?: string }[] }
+  now: {
+    lastSpeaker?: string
+    /** Who the latest message picked to speak next: you, someone else, or nobody (the room). */
+    addressing?: Addressing
+    addressedTo: string[]
+    yourTurn: boolean
+    /** What was asked of you and not yet answered, oldest first. */
+    owed: { observationId: string; from: string; quote?: string; ageSeconds: number }[]
+    /** Whether to speak, ready-made, and why. */
+    speak?: Verdict
+  }
   tempo: Tempo
   landing: AgentLanding
   norms: PerceivedImpression[]
@@ -107,7 +117,7 @@ export async function perceive(
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
   const roomImpressions = roomViews.filter((v) => v.kind !== "norm").slice(0, SHOWN).map(brief)
-  const current = turn(observations, input.self)
+  const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
   const landing = agentLanding(observations)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
@@ -116,24 +126,21 @@ export async function perceive(
   const text: string[] = []
   text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
   text.push(
-    `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}.` +
+    `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}` +
+      (pace.share && pace.share !== "usual" ? ` (${pace.share === "more" ? "more" : "quieter"} than usual for you here).` : ".") +
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages went unanswered.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
   for (const norm of norms) text.push(`Norm (${line(norm)})`)
   for (const item of roomImpressions) text.push(`About the room (${line(item)})`)
-  if (current.yourTurn) {
-    text.push(`Now: waiting on you: ${current.waitingOnYou.map((o) => `${nameOf(o.from)}${o.text ? ` ("${o.text}")` : ""}`).join("; ")}.`)
-  } else if (current.lastSpeaker) {
-    const to = current.addressedTo.map(nameOf)
-    text.push(`Now: ${nameOf(current.lastSpeaker)} spoke last${to.length > 0 ? `, to ${to.join(" and ")}` : ""}. Nothing is waiting on you.`)
-  }
+  const nowLine = describeNow(current, nameOf, now)
+  if (nowLine) text.push(nowLine)
   for (const member of members) {
     const about = member.impressions.map(line).join("; ")
     text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
 
-  emitNervesEvent({ component: "friends", event: "friends.perceived", message: "perceived a room", meta: { members: members.length, yourTurn: current.yourTurn } })
+  emitNervesEvent({ component: "friends", event: "friends.perceived", message: "perceived a room", meta: { members: members.length, speak: current.speak?.verdict ?? "none" } })
 
   return {
     ok: true,
@@ -141,10 +148,11 @@ export async function perceive(
     members,
     now: {
       ...(current.lastSpeaker ? { lastSpeaker: current.lastSpeaker } : {}),
+      ...(current.addressing ? { addressing: current.addressing } : {}),
       addressedTo: current.addressedTo,
-      toYou: current.toYou,
-      yourTurn: current.yourTurn,
-      waitingOnYou: current.waitingOnYou.map((o) => ({ observationId: o.id, from: o.from, ...(o.text ? { quote: o.text } : {}) })),
+      yourTurn: current.owed.length > 0,
+      owed: current.owed.map((o) => ({ observationId: o.id, from: o.from, ...(o.text?.trim() ? { quote: o.text } : {}), ageSeconds: secondsSince(o.at, now) })),
+      ...(current.speak ? { speak: current.speak } : {}),
     },
     tempo: pace,
     landing,
@@ -152,6 +160,40 @@ export async function perceive(
     roomImpressions: roomImpressions,
     dreamDue: dreamDue(await living.getState(), now),
     text: text.join("\n"),
+  }
+}
+
+const secondsSince = (at: string, now: Date) => Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 1000))
+
+/** "just now", "4m ago", "2h ago", "3d ago". */
+function ago(seconds: number): string {
+  if (seconds < 60) return "just now"
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
+  return `${Math.floor(seconds / 86400)}d ago`
+}
+
+/** The "Now:" line: what just happened and what to do about it. Every case ends in an action. */
+function describeNow(current: Turn, nameOf: (party: string) => string, now: Date): string | undefined {
+  const speak = current.speak
+  if (!speak) return undefined
+  const speaker = nameOf(current.lastSpeaker!)
+  const to = current.addressedTo.filter((party) => party !== AGENT).map(nameOf)
+  switch (speak.verdict) {
+    case "answer": {
+      const owed = current.owed.map((o) => `${nameOf(o.from)} ${o.text?.includes("?") ? "asked" : "wrote to"} you ${ago(secondsSince(o.at, now))}${o.text?.trim() ? ` ("${o.text}")` : ""}`)
+      return `Now: owed by you: ${owed.join("; ")}. Answer, or rest with a reason.`
+    }
+    case "wait":
+      if (speak.why === "you_spoke_last") return `Now: you spoke last${to.length > 0 ? `, to ${to.join(" and ")}` : ""}. Wait for a reply.`
+      if (speak.why === "you_rested") return `Now: you chose to stay quiet after ${speaker}. Wait until someone brings you in.`
+      return `Now: ${speaker} spoke to ${to.join(" and ")}, not you. Let them answer.`
+    case "hold_back":
+      if (speak.why === "mid_exchange") return `Now: ${speak.between!.map(nameOf).join(" and ")} are mid-exchange. Hold back unless you'd add something no one else will.`
+      if (speak.why === "saying_more_than_usual") return `Now: ${speaker} spoke to the room, and you've said more than usual here. Hold back.`
+      return `Now: ${speaker} spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.`
+    case "may":
+      return `Now: ${speaker} spoke to the room. Speak only if you'd add something no one else will.`
   }
 }
 

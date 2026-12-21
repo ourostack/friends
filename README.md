@@ -380,7 +380,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done), with no model. Learns each sender's time zone and daily rhythm. |
-| `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is, how the agent's messages landed, norms, and impressions (strong prominent, faint faint). |
+| `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, and impressions (strong prominent, faint faint). |
 | `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves. |
 | `correct` | Take someone's word: their words become a stated impression, and `time_zone` / `quiet_hours` set their clock. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
