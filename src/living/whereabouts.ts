@@ -98,7 +98,10 @@ export async function whereaboutsAround(
     if (!friend || isAgent(friend)) continue
     const known = (await liveImpressions(friends, living, { person: id }, now)).filter((item) => isWhereKind(item.kind))
     const shown = known.filter((item) => visible(item, id, members, input.direct))
-    const places = shown.filter((item) => item.kind === "whereabouts").sort((a, b) => sinceOf(b).localeCompare(sinceOf(a)))
+    // A trip in its span outranks the home base, whichever was said last; otherwise the latest wins.
+    const places = shown
+      .filter((item) => item.kind === "whereabouts")
+      .sort((a, b) => Number(Boolean(b.validUntil)) - Number(Boolean(a.validUntil)) || sinceOf(b).localeCompare(sinceOf(a)))
     const later = (await living.getImpressions({ person: id }))
       .filter((item) => item.kind === "whereabouts" && upcoming(item, now) && visible(item, id, members, input.direct))
       .sort((a, b) => a.validFrom!.localeCompare(b.validFrom!))
