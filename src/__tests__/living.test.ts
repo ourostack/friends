@@ -37,6 +37,7 @@ import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../ind
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
 import { agentLanding, tempo, turn } from "../living/room-read"
+import type { Observation } from "../living/types"
 import { emptyActivity, offsetHours, inHours } from "../living/clock"
 import { FileGrantStore } from "../grant-store-file"
 import { grantShare } from "../grants"
@@ -274,16 +275,65 @@ describe("room reading", () => {
       { type: "message", from: "ari", replyTo: "o1", text: "yep", at: at(1) },
     ])
     let log = (await living.getRoom(ROOM))!.observations
-    expect(turn(log)).toMatchObject({ lastSpeaker: "ari", addressedTo: ["ephy"], toYou: false, yourTurn: false })
+    expect(turn(log)).toMatchObject({ lastSpeaker: "ari", addressing: "someone", addressedTo: ["ephy"], owed: [], speak: { verdict: "wait", why: "someone_else" } })
     await say([{ type: "message", from: "ephy", text: "Slugger, what do you think?", at: at(2) }])
     log = (await living.getRoom(ROOM))!.observations
-    expect(turn(log, "Slugger")).toMatchObject({ toYou: true, yourTurn: true, addressedTo: ["agent"] })
-    expect(turn(log, "Slug")).toMatchObject({ toYou: false })
-    expect(turn(log)).toMatchObject({ toYou: false, addressedTo: [] })
+    expect(turn(log, "Slugger")).toMatchObject({ addressing: "you", addressedTo: ["agent"], speak: { verdict: "answer" } })
+    expect(turn(log, "Slugger").owed.map((o) => o.id)).toEqual(["o3"])
+    expect(turn(log, "Slug")).toMatchObject({ addressing: "room" })
+    expect(turn(log)).toMatchObject({ addressing: "room", addressedTo: [] })
     await say([{ type: "rest", from: "agent", at: at(3) }])
     log = (await living.getRoom(ROOM))!.observations
-    expect(turn(log, "Slugger").yourTurn).toBe(false)
-    expect(turn([])).toEqual({ addressedTo: [], toYou: false, waitingOnYou: [], yourTurn: false })
+    expect(turn(log, "Slugger")).toMatchObject({ owed: [], speak: { verdict: "wait", why: "you_rested" } })
+    expect(turn([])).toEqual({ addressedTo: [], owed: [] })
+  })
+
+  it("hears tacit addressing: a 1:1, and a question straight after the agent spoke", async () => {
+    const log = (events: Partial<Observation>[]): Observation[] => events.map((e, i) => ({ type: "message", id: `o${i + 1}`, at: at(i), ...e }) as Observation)
+    const dm = log([{ from: "pat", text: "hi" }])
+    expect(turn(dm, undefined, "direct")).toMatchObject({ addressing: "you", speak: { verdict: "answer" } })
+    const followUp = log([
+      { from: "agent", text: "it ships friday" },
+      { from: "ari", text: "wait, which friday?" },
+    ])
+    expect(turn(followUp)).toMatchObject({ addressing: "you", speak: { verdict: "answer" } })
+    const notAQuestion = log([
+      { from: "agent", text: "it ships friday" },
+      { from: "ari", text: "nice" },
+    ])
+    expect(turn(notAQuestion)).toMatchObject({ addressing: "room", speak: { verdict: "may" } })
+    const later = log([
+      { from: "agent", text: "it ships friday" },
+      { from: "ephy", text: "lunch?" },
+      { from: "ari", text: "who's in?" },
+    ])
+    expect(turn(later)).toMatchObject({ addressing: "room" })
+  })
+
+  it("says when to hold back: two people mid-exchange, saying more than usual, going unanswered", async () => {
+    const log = (events: Partial<Observation>[]): Observation[] =>
+      events.map((e, i) => ({ type: "message", id: `o${i + 1}`, at: at(i), ...e }) as Observation)
+    const exchange = log([{ from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "ari", text: "c" }])
+    expect(turn(exchange).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["ephy", "ari"] })
+    const slow = log([{ from: "ari", text: "a" }, { from: "ephy", text: "b", at: at(30) }, { from: "ari", text: "c", at: at(31) }])
+    expect(turn(slow).speak).toEqual({ verdict: "may" })
+
+    // Usually the agent says about 1 in 10 here; lately it has said 8 of the last 20.
+    const usual = Array.from({ length: 40 }, (_, i) => ({ from: i % 10 === 0 ? "agent" : i % 2 ? "ari" : "ephy", text: "x" }))
+    const chatty = Array.from({ length: 20 }, (_, i) => ({ from: i % 5 < 2 ? "agent" : "pat", text: "y" }))
+    const loud = log([...usual, ...chatty, { from: "ari", text: "z" }])
+    const pace = tempo(loud, new Date(at(61)))
+    expect(pace).toMatchObject({ usualAgentShare: 0.12, share: "more" })
+    expect(turn(loud, undefined, "group", new Date(at(61))).speak).toEqual({ verdict: "hold_back", why: "saying_more_than_usual" })
+    const quiet = log([...Array.from({ length: 40 }, (_, i) => ({ from: i % 2 ? "agent" : "ari", text: "x" })), ...Array.from({ length: 20 }, () => ({ from: "ari", text: "y" }))])
+    expect(tempo(quiet, new Date(at(61)))).toMatchObject({ usualAgentShare: 0.5, share: "quieter" })
+    expect(tempo(log(usual.slice(0, 39)), new Date(at(41)))).not.toHaveProperty("share")
+
+    const unanswered = log([
+      { from: "agent", text: "1" }, { from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "ari", text: "d" }, { from: "ephy", text: "e" }, { from: "pat", text: "f" },
+    ])
+    expect(turn(unanswered).speak).toEqual({ verdict: "hold_back", why: "going_unanswered" })
   })
 
   it("reads how the agent's messages landed and the room's tempo", async () => {
@@ -329,10 +379,10 @@ describe("perceive", () => {
     expect(ari.impressions.map((i) => [i.band, i.text])).toEqual([["strong", "short replies"], ["faint", "may be tired this week"]])
     expect(p.norms[0].text).toContain("regular participant")
     expect(p.roomImpressions[0].text).toBe("planning a trip")
-    expect(p.now).toMatchObject({ yourTurn: true, toYou: true })
+    expect(p.now).toMatchObject({ yourTurn: true, addressing: "you", speak: { verdict: "answer" } })
     expect(p.room.clock).toMatchObject({ timeZone: "America/Los_Angeles" })
     expect(p.text).toContain("Norm (strong, said outright: here you're a regular participant")
-    expect(p.text).toContain("Now: waiting on you: Ari (\"hey\"); imessage-handle:+1stranger (\"who are you?\").")
+    expect(p.text).toContain("Now: owed by you: Ari wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago (\"who are you?\"). Answer, or rest with a reason.")
     expect(p.text).toContain("Ari (family), 8:03am Sun, rhythm unknown: strong, said outright: short replies; faint: may be tired this week")
     expect(p.text).toContain("8:03am Sun, rhythm unknown there")
     expect(p.text).toContain("Ephy (acquaintance)")
@@ -364,7 +414,7 @@ describe("perceive", () => {
     if (!p.ok) throw new Error("not ok")
     expect(p.text).toContain("Room: dm:pat (1:1)")
     expect(p.text).toContain("1 of your recent messages went unanswered")
-    expect(p.text).toContain("Now: Pat spoke last, to Ari. Nothing is waiting on you.")
+    expect(p.text).toContain('Now: owed by you: Pat wrote to you 3m ago ("a"); Pat wrote to you 2m ago ("b"). Answer, or rest with a reason.')
     expect(p.members.find((m) => m.party === "pat")).toMatchObject({ trust: "stranger", kind: "human" })
     expect(p.room.clock).toBeUndefined()
   })
@@ -382,6 +432,44 @@ describe("perceive", () => {
 })
 
 describe("perceive: the rest of the picture", () => {
+  it("says in every case whether to speak, and why", async () => {
+    const picture = async (room: string, events: Partial<ObserveEvent>[], minutesLater = 1) => {
+      await say(events.map((e, i) => ({ type: "message", at: at(i), ...e }) as ObserveEvent), T0, room)
+      const p = await perceive(friends, living, { room, self: "Slugger", now: new Date(at(events.length - 1 + minutesLater)) })
+      if (!p.ok) throw new Error("not ok")
+      return p
+    }
+    const many = (n: number, from: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ from: from(i), text: "x" }))
+
+    expect((await picture("r:rested", [{ from: "ari", text: "hi" }, { type: "rest", from: "agent" }])).text).toContain("Now: you chose to stay quiet after Ari. Wait until someone brings you in.")
+    expect((await picture("r:other", [{ from: "ephy", to: ["ari"], text: "you around?" }])).text).toContain("Now: Ephy spoke to Ari, not you. Let them answer.")
+    expect((await picture("r:pair", [{ from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "ari", text: "c" }])).text).toContain(
+      "Now: Ephy and Ari are mid-exchange. Hold back unless you'd add something no one else will.",
+    )
+    const may = await picture("r:may", [{ from: "ari", text: "nice" }])
+    expect(may.text).toContain("Now: Ari spoke to the room. Speak only if you'd add something no one else will.")
+    expect(may.now).toMatchObject({ addressing: "room", yourTurn: false, speak: { verdict: "may" } })
+
+    const loud = await picture("r:loud", [...many(40, (i) => (i % 10 === 0 ? "agent" : i % 2 ? "ari" : "ephy")), ...many(20, (i) => (i % 5 < 2 ? "agent" : "pat")), { from: "ari", text: "z" }])
+    expect(loud.text).toContain("you said 7 of the last 20 (more than usual for you here).")
+    expect(loud.text).toContain("Now: Ari spoke to the room, and you've said more than usual here. Hold back.")
+    const hushed = await picture("r:hushed", [...many(40, (i) => (i % 2 ? "agent" : "ari")), ...many(20, () => "ari")])
+    expect(hushed.text).toContain("(quieter than usual for you here).")
+    const steady = await picture("r:steady", many(60, (i) => (i % 2 ? "agent" : "ari")))
+    expect(steady.tempo.share).toBe("usual")
+    expect(steady.text).toContain("you said 10 of the last 20.")
+
+    const ignored = await picture("r:ignored", [
+      { from: "agent", text: "1" }, { from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "ari", text: "d" }, { from: "ephy", text: "e" }, { from: "ari", text: "f", at: at(30) },
+    ])
+    expect(ignored.text).toContain("Now: Ari spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
+
+    expect((await picture("r:now", [{ from: "ari", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Ari asked you just now ("Slugger?").')
+    expect((await picture("r:hours", [{ from: "ari", text: "Slugger, ping" }], 150)).text).toContain("Ari wrote to you 2h ago")
+    expect((await picture("r:days", [{ from: "ari", text: "Slugger, ping" }], 60 * 50)).text).toContain("Ari wrote to you 2d ago")
+  })
+
   it("names you when you spoke last, shows reactions, empty quotes and a room split across zones", async () => {
     await say([
       { type: "message", from: "ari", text: "hi", at: at(0), timeZone: "America/Los_Angeles" },
@@ -395,14 +483,14 @@ describe("perceive: the rest of the picture", () => {
     ])
     const mine = await perceive(friends, living, { room: ROOM, now: new Date(at(9)) })
     if (!mine.ok) throw new Error("not ok")
-    expect(mine.text).toContain("Now: you spoke last, to Ari. Nothing is waiting on you.")
+    expect(mine.text).toContain("Now: you spoke last, to Ari. Wait for a reply.")
     expect(mine.text).toContain("Reactions to you: 😂.")
     expect(mine.landing.medianReplySeconds).toBe(60)
     expect(mine.room.clock!.timeZone).toBe("Europe/Lisbon")
     await say([{ type: "message", from: "ari", to: ["agent"], text: " ", at: at(10) }])
     const waiting = await perceive(friends, living, { room: ROOM, now: new Date(at(11)) })
-    expect(waiting.ok && waiting.text).toContain("Now: waiting on you: Ari.")
-    expect(waiting.ok && waiting.now.waitingOnYou).toEqual([{ observationId: "o9", from: "ari" }])
+    expect(waiting.ok && waiting.text).toContain("Now: owed by you: Ari wrote to you 1m ago. Answer, or rest with a reason.")
+    expect(waiting.ok && waiting.now.owed).toEqual([{ observationId: "o9", from: "ari", ageSeconds: 60 }])
     expect(await perceive(friends, living, { room: 5 as unknown as string })).toMatchObject({ status: "invalid" })
   })
 })
