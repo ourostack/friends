@@ -13,6 +13,13 @@ import type { LivingStore } from "./store"
 import type { Impression, Observation } from "./types"
 import { view } from "./impressions"
 
+/** Agents have no body to be anywhere: a record marked agent, or one reached over agent-to-agent. */
+function isAgent(friend: FriendRecord): boolean {
+  return friend.kind === "agent" || friend.externalIds.some((ext) => ext.provider.startsWith("a2a"))
+}
+
+const TRUST_RANK: Record<string, number> = { family: 3, friend: 2, acquaintance: 1 }
+
 export interface PersonWhereabouts {
   friendId: string
   name: string
@@ -20,6 +27,8 @@ export interface PersonWhereabouts {
   present: boolean
   /** Named in the room's recent messages. */
   named: boolean
+  /** Something is known about where they are, but not from anyone in this room: leave them out here. */
+  hidden: boolean
   /** Where they are now, when anyone said or shared it. */
   where?: ImpressionView
   /** Where they will be next, when someone said so ahead of time. */
@@ -69,19 +78,26 @@ export async function whereaboutsAround(
   const named = new Set<string>()
   const everyone: FriendRecord[] = (await friends.listAll?.()) ?? []
   const recent = input.observations.filter((o) => o.type === "message" && o.text).slice(-10).map((o) => o.text!).join("\n")
+  // A name can sit on several records (a stray "ari" beside Ari): it names the one trusted most.
+  const byName = new Map<string, FriendRecord>()
   for (const friend of everyone) {
-    if (friend.kind === "agent" || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue
-    if (new RegExp(`\\b${friend.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(recent)) {
-      around.add(friend.id)
-      named.add(friend.id)
-    }
+    if (isAgent(friend) || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue
+    if (!new RegExp(`\\b${friend.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(recent)) continue
+    const key = friend.name.toLowerCase()
+    const seen = byName.get(key)
+    if (!seen || (TRUST_RANK[friend.trustLevel ?? ""] ?? 0) > (TRUST_RANK[seen.trustLevel ?? ""] ?? 0) || members.has(friend.id)) byName.set(key, friend)
+  }
+  for (const friend of byName.values()) {
+    around.add(friend.id)
+    named.add(friend.id)
   }
 
   const out: PersonWhereabouts[] = []
   for (const id of around) {
     const friend = await friends.get(id)
-    if (!friend || friend.kind === "agent") continue
-    const shown = (await liveImpressions(friends, living, { person: id }, now)).filter((item) => isWhereKind(item.kind) && visible(item, id, members, input.direct))
+    if (!friend || isAgent(friend)) continue
+    const known = (await liveImpressions(friends, living, { person: id }, now)).filter((item) => isWhereKind(item.kind))
+    const shown = known.filter((item) => visible(item, id, members, input.direct))
     const places = shown.filter((item) => item.kind === "whereabouts").sort((a, b) => sinceOf(b).localeCompare(sinceOf(a)))
     const later = (await living.getImpressions({ person: id }))
       .filter((item) => item.kind === "whereabouts" && upcoming(item, now) && visible(item, id, members, input.direct))
@@ -96,6 +112,7 @@ export async function whereaboutsAround(
       name: friend.name,
       present: members.has(id),
       named: named.has(id),
+      hidden: known.some((item) => item.kind === "whereabouts") && !shown.some((item) => item.kind === "whereabouts"),
       ...(places[0] ? { where: places[0] } : {}),
       ...(later[0] ? { next: later[0] } : {}),
       relations: shown.filter((item) => item.kind === "relation"),
@@ -113,11 +130,16 @@ function visible(item: { saidBy?: string }, subject: string, members: ReadonlySe
   return members.has(subject) || (item.saidBy ? members.has(item.saidBy) : direct)
 }
 
-/** "Who is where now", one line per person, and every limit in its speaker's words. */
-export async function describeWhereabouts(people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>): Promise<{ where: string[]; limits: string[] }> {
+/** "Who is where now", and every limit in its speaker's words. A person gets a line when something about where they
+ * are can be said here; when the talk is physical, everyone does, an unknown as "isn't known; ask" so silence never
+ * reads as "nobody's there". Someone whose whereabouts came from people not in the room is left out, so the line never
+ * claims it isn't known. */
+export async function describeWhereabouts(people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>, physical: boolean): Promise<{ where: string[]; limits: string[] }> {
   const where: string[] = []
   const limits: string[] = []
   for (const person of people) {
+    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names)}.`)
+    if (person.hidden || !(person.where || person.next || person.relations.length > 0 || physical)) continue
     const parts: string[] = []
     const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names)))
     const who = `${person.name}${relations.length > 0 ? `, ${relations.join("; ")}` : ""}`
@@ -127,7 +149,6 @@ export async function describeWhereabouts(people: readonly PersonWhereabouts[], 
     if (person.deviceTimeZone) parts.push(`their phone says ${person.deviceTimeZone}`)
     if (person.clock) parts.push(`${describeClock(person.clock)} there`)
     where.push(`- ${who}: ${parts.join("; ")}.`)
-    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names)}.`)
   }
   return { where, limits }
 }
