@@ -1,0 +1,133 @@
+// Who is where, who they are to each other, and the limits people set: the part of perceive that answers "who can
+// physically get to it right now?". Everyone around the room gets a line, unknowns included, so silence never reads as
+// "nobody's there". A limit is only ever the quote its speaker gave; nothing here turns it into where someone is or
+// whether they can be reached.
+import type { FriendStore } from "../store"
+import type { FriendRecord } from "../types"
+import { clockOf, describeClock } from "./clock"
+import type { Clock } from "./clock"
+import { describeImpression, liveImpressions } from "./impressions"
+import type { ImpressionView } from "./impressions"
+import { upcoming } from "./math"
+import type { LivingStore } from "./store"
+import type { Impression, Observation } from "./types"
+import { view } from "./impressions"
+
+export interface PersonWhereabouts {
+  friendId: string
+  name: string
+  /** In the room, or around it: related to someone in it, or named in it. */
+  present: boolean
+  /** Named in the room's recent messages. */
+  named: boolean
+  /** Where they are now, when anyone said or shared it. */
+  where?: ImpressionView
+  /** Where they will be next, when someone said so ahead of time. */
+  next?: ImpressionView
+  relations: ImpressionView[]
+  limits: ImpressionView[]
+  /** The zone their own device reported, when a sense did. */
+  deviceTimeZone?: string
+  clock?: Clock
+}
+
+/** Words that mean something in the conversation needs a body somewhere. */
+const PHYSICAL =
+  /\b(home|house|apartment|physically|in person|unplug|plug(?:ged)? in|restart|reboot|power(?:ed)?|froze|frozen|freez\w*|stuck|unresponsive|mini|router|wi-?fi|modem|cable|door|doorbell|package|deliver\w*|pick(?:ed)? up|drop(?:ped)? off|keys?|lock(?:ed)?|leak\w*|heater|thermostat|plumber|electrician|feed|walk the dog|water the|garage|mail(?:box)?|button|screen)\b/i
+
+/** Whether the room's recent messages touch something physical. */
+export function touchesPhysical(observations: readonly Observation[], window = 10): boolean {
+  return observations
+    .filter((o) => o.type === "message" && o.text)
+    .slice(-window)
+    .some((o) => PHYSICAL.test(o.text!))
+}
+
+export { isWhereKind } from "./kinds"
+import { isWhereKind } from "./kinds"
+
+/** When a whereabouts was last true: a span counts from its start. */
+const sinceOf = (item: ImpressionView) => (item.validFrom && item.validFrom > item.lastConfirmedAt ? item.validFrom : item.lastConfirmedAt)
+
+/** Everyone around a room: its members, people one relation away from them, and people named in its recent messages.
+ * Something someone else said about a person shows only when the teller or that person is in the room. */
+export async function whereaboutsAround(
+  friends: FriendStore,
+  living: LivingStore,
+  input: { memberIds: readonly string[]; observations: readonly Observation[]; now: Date; direct: boolean },
+): Promise<PersonWhereabouts[]> {
+  const { now } = input
+  const members = new Set(input.memberIds)
+  const around = new Set(input.memberIds)
+  const all: Impression[] = await living.listImpressions()
+  for (const impression of all) {
+    if (impression.kind !== "relation" || !("person" in impression.about) || !impression.with) continue
+    if (!visible(impression, impression.about.person, members, input.direct)) continue
+    if (members.has(impression.about.person)) around.add(impression.with)
+    if (members.has(impression.with)) around.add(impression.about.person)
+  }
+  const named = new Set<string>()
+  const everyone: FriendRecord[] = (await friends.listAll?.()) ?? []
+  const recent = input.observations.filter((o) => o.type === "message" && o.text).slice(-10).map((o) => o.text!).join("\n")
+  for (const friend of everyone) {
+    if (friend.kind === "agent" || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue
+    if (new RegExp(`\\b${friend.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(recent)) {
+      around.add(friend.id)
+      named.add(friend.id)
+    }
+  }
+
+  const out: PersonWhereabouts[] = []
+  for (const id of around) {
+    const friend = await friends.get(id)
+    if (!friend || friend.kind === "agent") continue
+    const shown = (await liveImpressions(friends, living, { person: id }, now)).filter((item) => isWhereKind(item.kind) && visible(item, id, members, input.direct))
+    const places = shown.filter((item) => item.kind === "whereabouts").sort((a, b) => sinceOf(b).localeCompare(sinceOf(a)))
+    const later = (await living.getImpressions({ person: id }))
+      .filter((item) => item.kind === "whereabouts" && upcoming(item, now) && visible(item, id, members, input.direct))
+      .sort((a, b) => a.validFrom!.localeCompare(b.validFrom!))
+      .map((item) => view(item, now))
+    const rhythm = await living.getRhythm(id)
+    const clock = rhythm?.timeZone
+      ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, activeHours: rhythm.activeHours, quietHours: rhythm.quietHours, now, isPerson: true })
+      : undefined
+    out.push({
+      friendId: id,
+      name: friend.name,
+      present: members.has(id),
+      named: named.has(id),
+      ...(places[0] ? { where: places[0] } : {}),
+      ...(later[0] ? { next: later[0] } : {}),
+      relations: shown.filter((item) => item.kind === "relation"),
+      limits: shown.filter((item) => item.kind === "limit"),
+      // Their own clock is theirs: shown only where they are.
+      ...(members.has(id) && rhythm?.timeZone && rhythm.timeZoneSource === "sense" ? { deviceTimeZone: rhythm.timeZone } : {}),
+      ...(members.has(id) && clock ? { clock } : {}),
+    })
+  }
+  return out.sort((a, b) => Number(b.present) - Number(a.present) || a.name.localeCompare(b.name))
+}
+
+/** Shown when the person it is about is in the room, or whoever said it is; what you noted yourself, in a 1:1. */
+function visible(item: { saidBy?: string }, subject: string, members: ReadonlySet<string>, direct: boolean): boolean {
+  return members.has(subject) || (item.saidBy ? members.has(item.saidBy) : direct)
+}
+
+/** "Who is where now", one line per person, and every limit in its speaker's words. */
+export async function describeWhereabouts(people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>): Promise<{ where: string[]; limits: string[] }> {
+  const where: string[] = []
+  const limits: string[] = []
+  for (const person of people) {
+    const parts: string[] = []
+    const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names)))
+    const who = `${person.name}${relations.length > 0 ? `, ${relations.join("; ")}` : ""}`
+    if (person.where) parts.push(await describeImpression(person.where, names))
+    else parts.push("where they are isn't known; ask")
+    if (person.next) parts.push(`next: ${await describeImpression(person.next, names)}`)
+    if (person.deviceTimeZone) parts.push(`their phone says ${person.deviceTimeZone}`)
+    if (person.clock) parts.push(`${describeClock(person.clock)} there`)
+    where.push(`- ${who}: ${parts.join("; ")}.`)
+    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names)}.`)
+  }
+  return { where, limits }
+}

@@ -14,6 +14,9 @@ import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock, emptyActivity, inferTimeZone, rhythmOf } from "./clock"
 import type { Clock } from "./clock"
+import { nameLookup } from "./impressions"
+import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
+import type { PersonWhereabouts } from "./whereabouts"
 
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
@@ -57,6 +60,10 @@ export interface Perception {
   landing: AgentLanding
   norms: PerceivedImpression[]
   roomImpressions: PerceivedImpression[]
+  /** Where everyone around the room is, who they are to each other, and the limits people set, each with who said it. */
+  whereabouts: PersonWhereabouts[]
+  /** Whether the conversation touches something physical, so where people are matters now. */
+  physical: boolean
   dreamDue: boolean
   /** The picture as a few lines, ready for the turn context. */
   text: string
@@ -108,7 +115,7 @@ export async function perceive(
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
-      impressions: friend ? (await liveImpressions(friends, living, { person: friend.id }, now)).slice(0, SHOWN).map(brief) : [],
+      impressions: friend ? (await liveImpressions(friends, living, { person: friend.id }, now)).filter((v) => !isWhereKind(v.kind)).slice(0, SHOWN).map(brief) : [],
     })
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
@@ -122,6 +129,12 @@ export async function perceive(
   const landing = agentLanding(observations)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
+
+  const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct" })
+  const physical = touchesPhysical(observations)
+  const whereKnown = around.some((person) => person.where || person.next)
+  const showWhere = physical || around.some((person) => person.named && !person.present) || (room.kind === "direct" && whereKnown)
+  const said = await describeWhereabouts(around, await nameLookup(friends))
 
   const text: string[] = []
   text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
@@ -139,6 +152,9 @@ export async function perceive(
     const about = member.impressions.map(line).join("; ")
     text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
+
+  if (showWhere && around.length > 0) text.push("Who is where now (for anything physical):", ...said.where)
+  text.push(...said.limits)
 
   emitNervesEvent({ component: "friends", event: "friends.perceived", message: "perceived a room", meta: { members: members.length, speak: current.speak?.verdict ?? "none" } })
 
@@ -158,6 +174,8 @@ export async function perceive(
     landing,
     norms,
     roomImpressions: roomImpressions,
+    whereabouts: around,
+    physical,
     dreamDue: dreamDue(await living.getState(), now),
     text: text.join("\n"),
   }

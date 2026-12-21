@@ -5,13 +5,14 @@ import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { bandOf, confirm, startStrength, strengthAt } from "./math"
+import { bandOf, confirm, inSpan, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { isTimeZone, parseHourSpan } from "./clock"
 import { restate } from "./person-rhythm"
 import type { LivingStore } from "./store"
-import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, StrengthBand, Subject } from "./types"
+import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, EVIDENCE_LIMIT } from "./types"
+import { isWhereKind } from "./kinds"
 
 export interface ImpressionView {
   id: string
@@ -23,13 +24,21 @@ export interface ImpressionView {
   confirmations: number
   lastConfirmedAt: string
   dueAt?: string
+  /** Who told you, and the span it holds for. */
+  saidBy?: PartyRef
+  validFrom?: string
+  validUntil?: string
+  source?: WhereaboutsSource
+  place?: Impression["place"]
+  with?: string
   /** Why: the observations it came from, with a short quote. */
   why: Evidence[]
 }
 
 export type Refusal = { ok: false; status: "invalid" | "not_found" | "refused"; message: string }
 
-const KINDS: ReadonlySet<string> = new Set<ImpressionKind>(["trait", "preference", "norm", "matters", "follow_up"])
+export const IMPRESSION_KINDS: readonly ImpressionKind[] = ["trait", "preference", "norm", "matters", "follow_up", "whereabouts", "relation", "limit"]
+const KINDS: ReadonlySet<string> = new Set<ImpressionKind>(IMPRESSION_KINDS)
 
 export function isImpressionKind(value: unknown): value is ImpressionKind {
   return typeof value === "string" && KINDS.has(value)
@@ -51,12 +60,19 @@ export function view(impression: Impression, now: Date): ImpressionView {
     confirmations: impression.confirmations,
     lastConfirmedAt: impression.lastConfirmedAt,
     ...(impression.dueAt ? { dueAt: impression.dueAt } : {}),
+    ...pick(impression, ["saidBy", "validFrom", "validUntil", "source", "place", "with"]),
     why: impression.evidence,
   }
 }
 
+function pick<K extends keyof Impression>(impression: Impression, keys: readonly K[]): Partial<Pick<Impression, K>> {
+  const out: Partial<Pick<Impression, K>> = {}
+  for (const key of keys) if (impression[key] !== undefined) out[key] = impression[key]
+  return out
+}
+
 /** Live impressions about a subject, strongest first: faded ones and done follow-ups are left out. Stated
- * relationship preferences on the friend record (`set_preference`) appear as stated lines, so there is one picture. */
+ * relationship preferences already on the friend record appear as stated lines, so there is one picture. */
 export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date): Promise<ImpressionView[]> {
   const views = (await living.getImpressions(subject))
     .filter((impression) => !impression.doneAt)
@@ -114,10 +130,11 @@ export async function askImpressions(
   const refusal = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy))
   if (refusal) return refusal
   const impressions = await liveImpressions(friends, living, input.about, input.now ?? new Date())
+  const names = await nameLookup(friends)
   const summary =
     impressions.length === 0
       ? "No impressions yet."
-      : impressions.map((item) => `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`).join("\n")
+      : (await Promise.all(impressions.map(async (item) => (isWhereKind(item.kind) ? await describeImpression(item, names) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`)))).join("\n")
   return { ok: true, about: input.about, impressions, summary }
 }
 
@@ -134,6 +151,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
+  extra?: Partial<Pick<Impression, "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with">>
 }): Impression {
   return {
     id: `i-${randomUUID()}`,
@@ -146,6 +164,7 @@ export function newImpression(input: {
     formedAt: input.now.toISOString(),
     lastConfirmedAt: input.now.toISOString(),
     ...(input.dueAt ? { dueAt: input.dueAt } : {}),
+    ...input.extra,
     evidence: input.evidence.slice(-EVIDENCE_LIMIT),
   }
 }
@@ -156,12 +175,18 @@ export type CorrectKind = ImpressionKind | "time_zone" | "quiet_hours"
 
 export interface CorrectInput {
   about: Subject
-  /** The person's own words: what is true. */
+  /** What is true, in the words of whoever said it. */
   text: string
   kind?: CorrectKind
   /** The impression this replaces, when they are correcting one. */
   replaces?: string
+  /** Who said it, when it is a person: the subject themselves, or (trust friend or family) someone telling you about them. */
   askedBy?: string
+  /** A relation's other person: a friend id. */
+  with?: string
+  /** The span it holds for, ISO times: a trip, or a limit for a while. */
+  from?: string
+  until?: string
   /** Where they said it, so the stated impression can say why. */
   evidence?: { room: string; observationId: string }
   now?: Date
@@ -173,43 +198,141 @@ export interface ClockCorrection {
 }
 
 export type CorrectResult =
-  | { ok: true; status: "corrected" | "confirmed" | "added"; before?: ImpressionView; after: ImpressionView }
+  | { ok: true; status: "corrected" | "confirmed" | "added"; before?: ImpressionView; after: ImpressionView; saved: string }
   | { ok: true; status: "corrected"; clock: { before: ClockCorrection; after: ClockCorrection } }
   | Refusal
 
-/** The person's own words become a stated impression: strong, and slow to fade. The impression it replaces goes. */
+const TELLS_ABOUT_OTHERS: ReadonlySet<string> = new Set(["friend", "family"])
+
+/** Who is telling, and whether they may: the agent, the subject themselves, someone in the room, or someone trusted
+ * (friend or family) telling about another person. */
+async function teller(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined): Promise<{ saidBy?: PartyRef; aboutOther: boolean } | Refusal> {
+  if (askedBy === undefined) return { aboutOther: false }
+  const asker = await resolveParty(friends, askedBy)
+  if (asker === AGENT) return { aboutOther: false }
+  if ("person" in subject && asker !== subject.person) {
+    const trust = (await friends.get(asker))?.trustLevel
+    if (trust && TELLS_ABOUT_OTHERS.has(trust)) return { saidBy: asker, aboutOther: true }
+    return { ok: false, status: "refused", message: "only the person themselves, or someone you trust as a friend or family, can tell you about them" }
+  }
+  const refusal = await mayAccess(friends, living, subject, askedBy)
+  return refusal ?? { saidBy: asker, aboutOther: false }
+}
+
+function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
+  if (value === undefined) return undefined
+  if (Number.isNaN(Date.parse(value))) return null
+  // "until the 22nd" means through the 22nd.
+  const day = endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? 86_400_000 : 0
+  return new Date(Date.parse(value) + day).toISOString()
+}
+
+/** The last day a span holds: an end at midnight UTC belongs to the day before. */
+export function lastDay(validUntil: string): string {
+  return validUntil.endsWith("T00:00:00.000Z") ? new Date(Date.parse(validUntil) - 1).toISOString() : validUntil
+}
+
+/** Someone's word for what is true becomes a stated impression: strong, and slow to fade or (a relation, a limit, a
+ * span) not fading at all. The impression it replaces goes. */
 export async function correctImpression(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
   const text = typeof input.text === "string" ? input.text.trim() : ""
   if (text === "") return { ok: false, status: "invalid", message: "text is required: what is true, in their words" }
   if (input.kind !== undefined && !isImpressionKind(input.kind) && input.kind !== "time_zone" && input.kind !== "quiet_hours") {
-    return { ok: false, status: "invalid", message: "kind must be trait, preference, norm, matters, follow_up, time_zone or quiet_hours" }
+    return { ok: false, status: "invalid", message: `kind must be ${IMPRESSION_KINDS.join(", ")}, time_zone or quiet_hours` }
   }
-  const refusal = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy))
-  if (refusal) return refusal
+  const validFrom = isoOrUndefined(input.from)
+  const validUntil = isoOrUndefined(input.until, true)
+  if (validFrom === null || validUntil === null) return { ok: false, status: "invalid", message: "from and until must be ISO times, such as 2026-12-22 or 2026-12-22T18:00:00Z" }
+  if (validFrom && validUntil && validUntil <= validFrom) return { ok: false, status: "invalid", message: "until must be after from" }
+  const notFound = await checkSubject(friends, living, input.about)
+  if (notFound) return notFound
+  const who = await teller(friends, living, input.about, input.askedBy)
+  if ("ok" in who) return who
   const now = input.now ?? new Date()
-  if (input.kind === "time_zone" || input.kind === "quiet_hours") return correctClock(living, input.about, input.kind, text, now)
+  if (input.kind === "time_zone" || input.kind === "quiet_hours") {
+    if (who.aboutOther) return { ok: false, status: "refused", message: "someone's clock is theirs to set: only they, or a sense on their device, can say it" }
+    return correctClock(living, input.about, input.kind, text, now)
+  }
   const current = await living.getImpressions(input.about)
   const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
   if (input.replaces && !replaced) return { ok: false, status: "not_found", message: `no impression '${input.replaces}' about this subject; call impressions to see their ids` }
+  if (replaced && who.aboutOther && replaced.saidBy !== who.saidBy) return { ok: false, status: "refused", message: "you can replace only what you said about someone else; they can correct the rest themselves" }
+  const kind = input.kind ?? replaced?.kind ?? "trait"
+  let withId: string | undefined
+  if (kind === "relation") {
+    withId = input.with ? await resolveParty(friends, input.with) : replaced?.with
+    if (!withId || !(await friends.get(withId))) return { ok: false, status: "invalid", message: "a relation needs with: the friend id of the other person (resolve_party creates one for someone you don't talk to)" }
+  }
 
   const quote = input.evidence ? await quoteOf(living, input.evidence.room, input.evidence.observationId) : undefined
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
-  const same = current.find((impression) => impression !== replaced && sameText(impression.text, text))
+  const extra = {
+    ...(who.saidBy ? { saidBy: who.saidBy } : {}),
+    ...(validFrom ? { validFrom } : {}),
+    ...(validUntil ? { validUntil } : {}),
+    ...(kind === "whereabouts" ? { source: "said" as const } : {}),
+    ...(withId ? { with: withId } : {}),
+  }
+  // Saying the same thing again confirms it: same words, from the same teller, and for where someone is, who they are
+  // to someone or a limit, the same kind and person. Something whose span has ended is not confirmed, it is said anew.
+  const where = isWhereKind(kind)
+  const same = current.find(
+    (impression) =>
+      impression !== replaced &&
+      sameText(impression.text, text) &&
+      impression.saidBy === who.saidBy &&
+      (inSpan(impression, now) || upcoming(impression, now)) &&
+      (where || isWhereKind(impression.kind) ? impression.kind === kind && impression.with === withId : true),
+  )
   let after: Impression
   let status: "corrected" | "confirmed" | "added"
   if (same) {
-    after = { ...confirm(same, "stated", now), evidence: [...same.evidence, ...evidence].slice(-EVIDENCE_LIMIT) }
+    // The span is what they said this time.
+    const { validFrom: _from, validUntil: _until, ...confirmed } = confirm(same, "stated", now)
+    after = { ...confirmed, ...extra, evidence: [...same.evidence, ...evidence].slice(-EVIDENCE_LIMIT) }
     status = replaced ? "corrected" : "confirmed"
   } else {
-    after = newImpression({ about: input.about, kind: input.kind ?? replaced?.kind ?? "trait", text, basis: "stated", evidence, now })
+    after = newImpression({ about: input.about, kind, text, basis: "stated", evidence, now, extra })
     status = replaced ? "corrected" : "added"
   }
   await living.updateImpressions(input.about, (list) => [
     ...list.filter((impression) => impression.id !== replaced?.id && impression.id !== after.id),
     after,
   ])
-  emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status } })
-  return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: view(after, now) }
+  emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status, kind } })
+  const names = await nameLookup(friends)
+  const subjectName = "person" in input.about ? await names(input.about.person) : `room ${input.about.room}`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(view(after, now), names)}. Private to you.`
+  return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: view(after, now), saved }
+}
+
+/** A friend's name by id, cached for one call. */
+export async function nameLookup(friends: FriendStore): Promise<(id: string) => Promise<string>> {
+  const cache = new Map<string, string>()
+  return async (id: string) => {
+    if (!cache.has(id)) cache.set(id, (await friends.get(id))?.name ?? id)
+    return cache.get(id)!
+  }
+}
+
+/** "Dec 21", in UTC so every reader sees the same date. */
+export function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+}
+
+/** One impression as a line: what, its span, and who said it when. A limit is always the quote, never a conclusion. */
+export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>): Promise<string> {
+  // Everything said here was said outright: by someone, or to you directly.
+  const by = `${item.saidBy ? `${await names(item.saidBy)} said` : "said outright"}, ${shortDate(item.lastConfirmedAt)}`
+  const span =
+    item.validFrom && item.validUntil ? `, ${shortDate(item.validFrom)} to ${shortDate(lastDay(item.validUntil))}`
+    : item.validUntil ? `, until ${shortDate(lastDay(item.validUntil))}`
+    : item.validFrom ? `, from ${shortDate(item.validFrom)}`
+    : ""
+  if (item.kind === "limit") return `limit, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`
+  if (item.kind === "relation") return `${item.text}${item.with ? ` (with ${await names(item.with)})` : ""} (${by})`
+  if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${shortDate(item.lastConfirmedAt)} ${item.lastConfirmedAt.slice(11, 16)}Z`
+  return `${item.text}${span} (${by})`
 }
 
 async function correctClock(living: LivingStore, about: Subject, kind: "time_zone" | "quiet_hours", text: string, now: Date): Promise<CorrectResult> {
@@ -258,9 +381,11 @@ export type ForgetResult =
 /** Forget one impression and the observations behind it, or everything about a person (their impressions and what
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
-  const refusal = await mayAccess(friends, living, input.about, input.askedBy)
-  if (refusal) return refusal
   const current = await living.getImpressions(input.about)
+  // Whoever said something about someone else can take it back: "you can text Rachel now".
+  const theirs = input.impression !== undefined && input.askedBy !== undefined && current.find((item) => item.id === input.impression)?.saidBy === (await resolveParty(friends, input.askedBy))
+  const refusal = theirs ? null : await mayAccess(friends, living, input.about, input.askedBy)
+  if (refusal) return refusal
   const doomed = input.impression ? current.filter((impression) => impression.id === input.impression) : current
   if (input.impression && doomed.length === 0) return { ok: false, status: "not_found", message: `no impression '${input.impression}' about this subject; call impressions to see their ids` }
 
@@ -284,7 +409,15 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     /* v8 ignore stop @preserve */
     await scrubEvidence(living, room.id, removedIds)
   }
-  if (!input.impression && "person" in input.about) await living.deleteRhythm(input.about.person)
+  if (!input.impression && "person" in input.about) {
+    await living.deleteRhythm(input.about.person)
+    // Who they are to other people goes with them.
+    const gone = input.about.person
+    for (const impression of await living.listImpressions()) {
+      if (impression.with !== gone) continue
+      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
+    }
+  }
   const doomedIds = new Set(doomed.map((impression) => impression.id))
   await living.updateImpressions(input.about, (list) => list.filter((impression) => !doomedIds.has(impression.id)))
   emitNervesEvent({ component: "friends", event: "friends.forgotten", message: "forgot impressions", meta: { impressions: doomed.length, observations } })

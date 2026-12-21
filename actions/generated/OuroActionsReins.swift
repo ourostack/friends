@@ -33,10 +33,6 @@ extension SaveNoteInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "type": .oneOf(["name", "tool_preference", "note"]), "key": .string, "content": .string, "override": .oneOf(["true", "false"])], required: ["friendId", "type", "content"]) }
 }
 
-extension SetPreferenceInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "key": .string, "provenance": .oneOf(["stated", "observed", "default"]), "source": .string, "expiresAt": .string, "override": .boolean, "remove": .boolean], required: ["friendId", "key"]) }
-}
-
 extension RecordInteractionInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "familiarityDelta": .string], required: ["friendId"]) }
 }
@@ -90,7 +86,7 @@ extension ImpressionsInput: ReinsInput {
 }
 
 extension CorrectInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "follow_up", "time_zone", "quiet_hours"]), "replaces": .string, "askedBy": .string], required: ["text"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "follow_up", "whereabouts", "relation", "limit", "time_zone", "quiet_hours"]), "replaces": .string, "askedBy": .string, "with": .string, "from": .string, "until": .string], required: ["text"]) }
 }
 
 extension ForgetInput: ReinsInput {
@@ -201,11 +197,6 @@ extension ReinsAction {
         ReinsAction("saveNote", "Save note", input: SaveNoteInput.self) { input in _ = try await SaveNoteAction.run(input) }
     }
 
-    /// Set preference: Set or remove a typed relationship policy preference on a friend.
-    public static func setPreference() -> ReinsAction {
-        ReinsAction("setPreference", "Set preference", input: SetPreferenceInput.self) { input in _ = try await SetPreferenceAction.run(input) }
-    }
-
     /// Record interaction: Record a turn with a friend: token usage and any shared-mission outcome.
     public static func recordInteraction() -> ReinsAction {
         ReinsAction("recordInteraction", "Record interaction", input: RecordInteractionInput.self) { input in _ = try await RecordInteractionAction.run(input) }
@@ -271,7 +262,7 @@ extension ReinsAction {
         ReinsAction("impressions", "Impressions", input: ImpressionsInput.self) { input in _ = try await ImpressionsAction.run(input) }
     }
 
-    /// Correct impression: Take someone's word for what is true about them or their room.
+    /// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.
     public static func correct() -> ReinsAction {
         ReinsAction("correct", "Correct impression", input: CorrectInput.self) { input in _ = try await CorrectAction.run(input) }
     }

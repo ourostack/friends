@@ -48,7 +48,12 @@ export interface RoomLog {
   updatedAt: string
 }
 
-export type ImpressionKind = "trait" | "preference" | "norm" | "matters" | "follow_up"
+/** whereabouts: where someone is and for how long; relation: how they relate to another person (`with`); limit: a
+ * limit someone set, kept in their own words and span. */
+export type ImpressionKind = "trait" | "preference" | "norm" | "matters" | "follow_up" | "whereabouts" | "relation" | "limit"
+
+/** Where a whereabouts came from: someone said it, or a location share. */
+export type WhereaboutsSource = "said" | "shared_location"
 
 export type ImpressionBasis = "stated" | "inferred"
 
@@ -80,6 +85,17 @@ export interface Impression {
   dueAt?: string
   /** A follow-up that was done. */
   doneAt?: string
+  /** Who told the agent: a friend id, or the person themselves for something a sense passed on. */
+  saidBy?: PartyRef
+  /** The span it holds for (whereabouts, limits). Outside it, it has no strength. */
+  validFrom?: string
+  validUntil?: string
+  /** A whereabouts' source; absent means said. */
+  source?: WhereaboutsSource
+  /** A shared location's coordinates, rounded to about a kilometre. */
+  place?: { lat: number; lon: number }
+  /** A relation's other person (a friend id). */
+  with?: string
   evidence: Evidence[]
 }
 

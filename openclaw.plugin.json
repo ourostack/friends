@@ -15,7 +15,6 @@
       "get_friend",
       "list_friends",
       "save_note",
-      "set_preference",
       "record_interaction",
       "upsert_group",
       "set_trust",

@@ -6,6 +6,9 @@
 // - Each confirmation strengthens it and lengthens its half-life, so repeated things last.
 // - An inference nobody has confirmed stays tentative, however often the model re-proposes it.
 // - Contradiction weakens it: an inference sharply, a stated thing a little.
+// - Anything with an end (validUntil) holds full strength for its span and has none outside it: a trip, a limit "until
+//   Friday". A relation or a limit with no end holds until the person who said it lifts it. A shared location halves
+//   every 12 hours; a whereabouts said with no end is a home base and fades like anything said outright.
 import type { Impression, ImpressionBasis, StrengthBand } from "./types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -13,6 +16,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const LIVING_MATH = Object.freeze({
   startStrength: Object.freeze({ stated: 0.9, inferred: 0.3 }),
   halfLifeDays: Object.freeze({ stated: 180, inferred: 21 }),
+  /** A shared location goes stale fast. */
+  sharedLocationHalfLifeDays: 0.5,
   /** Each confirmation adds this share of the base half-life. */
   halfLifeGrowthPerConfirmation: 0.5,
   /** Confirmation closes this share of the gap to full strength. */
@@ -29,14 +34,40 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
+type Fading = Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt"> & Partial<Pick<Impression, "kind" | "source" | "validFrom" | "validUntil">>
+
 export function halfLifeDays(basis: ImpressionBasis, confirmations: number): number {
   return LIVING_MATH.halfLifeDays[basis] * (1 + LIVING_MATH.halfLifeGrowthPerConfirmation * confirmations)
 }
 
-/** Strength at `now`: the stored strength faded by the time since it was last confirmed. */
-export function strengthAt(impression: Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt">, now: Date): number {
-  const elapsedDays = Math.max(0, now.getTime() - Date.parse(impression.lastConfirmedAt)) / DAY_MS
-  return clamp01(impression.strength * 2 ** (-elapsedDays / halfLifeDays(impression.basis, impression.confirmations)))
+/** How fast this impression fades: never, for a span or a standing relation or limit. */
+function halfLifeOf(impression: Fading): number {
+  if (impression.validUntil || impression.kind === "relation" || impression.kind === "limit") return Infinity
+  if (impression.source === "shared_location") return LIVING_MATH.sharedLocationHalfLifeDays
+  return halfLifeDays(impression.basis, impression.confirmations)
+}
+
+/** Whether `now` is inside the impression's span (always, when it has none). */
+export function inSpan(impression: Partial<Pick<Impression, "validFrom" | "validUntil">>, now: Date): boolean {
+  if (impression.validFrom && Date.parse(impression.validFrom) > now.getTime()) return false
+  return !(impression.validUntil && Date.parse(impression.validUntil) <= now.getTime())
+}
+
+/** Whether the span is still to come: kept, never let go. */
+export function upcoming(impression: Partial<Pick<Impression, "validFrom">>, now: Date): boolean {
+  return impression.validFrom !== undefined && Date.parse(impression.validFrom) > now.getTime()
+}
+
+/** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
+ * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip. */
+export function strengthAt(impression: Fading, now: Date): number {
+  if (!inSpan(impression, now)) return 0
+  return clamp01(impression.strength * 2 ** (-elapsedDays(impression, now) / halfLifeOf(impression)))
+}
+
+function elapsedDays(impression: Fading, now: Date): number {
+  const since = Math.max(Date.parse(impression.lastConfirmedAt), impression.validFrom ? Date.parse(impression.validFrom) : -Infinity)
+  return Math.max(0, now.getTime() - since) / DAY_MS
 }
 
 export function bandOf(strength: number): StrengthBand {
@@ -54,7 +85,8 @@ export function startStrength(basis: ImpressionBasis): number {
  * inference into a stated impression. */
 export function confirm<T extends Impression>(impression: T, by: ImpressionBasis, now: Date): T {
   const basis: ImpressionBasis = by === "stated" ? "stated" : impression.basis
-  const current = strengthAt(impression, now)
+  // A span still to come hasn't faded: confirm it from its stored strength.
+  const current = upcoming(impression, now) ? impression.strength : strengthAt(impression, now)
   const confirmations = impression.confirmations + 1
   const strength = clamp01(current + (1 - current) * LIVING_MATH.confirmGain[by])
   return { ...impression, basis, confirmations, strength, lastConfirmedAt: now.toISOString() }
@@ -65,7 +97,6 @@ export function contradict<T extends Impression>(impression: T, now: Date): T {
   const current = strengthAt(impression, now)
   const faded = current * LIVING_MATH.contradictKeep[impression.basis]
   // Store the strength back at the last-confirmed time, so strengthAt(now) reads the contradicted value.
-  const elapsedDays = Math.max(0, now.getTime() - Date.parse(impression.lastConfirmedAt)) / DAY_MS
-  const stored = clamp01(faded * 2 ** (elapsedDays / halfLifeDays(impression.basis, impression.confirmations)))
+  const stored = clamp01(faded * 2 ** (elapsedDays(impression, now) / halfLifeOf(impression)))
   return { ...impression, strength: stored, contradictions: (impression.contradictions ?? 0) + 1, lastContradictedAt: now.toISOString() }
 }

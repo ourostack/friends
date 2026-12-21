@@ -11,8 +11,9 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { isImpressionKind, newImpression } from "./impressions"
-import { confirm, contradict, strengthAt, LIVING_MATH } from "./math"
+import { IMPRESSION_KINDS, isImpressionKind, newImpression } from "./impressions"
+import { isWhereKind } from "./whereabouts"
+import { confirm, contradict, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
@@ -32,7 +33,7 @@ export interface ThinkRequest {
 export type Think = (request: ThinkRequest) => Promise<string>
 
 export type Proposal =
-  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string }
+  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; from?: string; until?: string; with?: string }
   | { op: "confirm" | "contradict"; impression: string; evidence: Array<{ room: string; observationId: string }> }
   | { op: "merge"; impressions: string[]; text?: string }
   | { op: "drop"; impression: string }
@@ -72,10 +73,13 @@ const DEEP_IMPRESSIONS = 300
 const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
   "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
-  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|follow_up","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only"}',
+  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only"}',
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about;",
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
+  "whereabouts is where someone said a person is (\"I'm in Iceland till the 22nd\": from/until when they gave dates; \"home in Seattle\" with no until is their home base).",
+  "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",
+  "limit is a limit someone set, and its text must be their exact words, quoted from the evidence. Never turn a limit into where someone is or whether they can be reached.",
   "Return [] when nothing is worth remembering.",
 ].join(" ")
 
@@ -130,7 +134,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   let letGo = 0
   if (depth === "deep") {
     for (const impression of await living.listImpressions()) {
-      if (strengthAt(impression, now) >= LIVING_MATH.faded && !impression.doneAt) continue
+      if ((strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)) && !impression.doneAt) continue
       letGo += 1
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
     }
@@ -310,24 +314,50 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         reject(`no ${subjectKey(subject).replace(":", " ")} is known`)
         continue
       }
-      if (!isImpressionKind(p.kind)) { reject("kind must be trait, preference, norm, matters or follow_up"); continue }
+      if (!isImpressionKind(p.kind)) { reject(`kind must be ${IMPRESSION_KINDS.join(", ")}`); continue }
       const text = typeof p.text === "string" ? p.text.trim().slice(0, QUOTE_LIMIT) : ""
       if (!text) { reject("text is empty"); continue }
       const { evidence, speakers } = await evidenceFor(p.evidence)
       if (evidence.length === 0) { reject("an impression needs evidence: observation ids from the brief"); continue }
-      const dueAt = typeof p.dueAt === "string" && !Number.isNaN(Date.parse(p.dueAt)) ? new Date(p.dueAt).toISOString() : undefined
-      // Said outright only when the person themselves is the one speaking in every cited observation.
-      const stated = "person" in subject && [...speakers].every((s) => s === subject.person)
+      const dueAt = isoTime(p.dueAt)
       const kind = p.kind
+      const teller = speakers.size === 1 ? [...speakers][0] : undefined
+      // Said outright only when the person themselves is the one speaking in every cited observation, or, for where
+      // someone is, who they are to someone and their limits, when one person said it who may tell about others.
+      const trusted = teller !== undefined && teller !== AGENT && TELLS_ABOUT_OTHERS.has((await friends.get(teller))?.trustLevel ?? "")
+      const stated = "person" in subject && ([...speakers].every((s) => s === subject.person) || (isWhereKind(kind) && trusted))
+      const extra: Partial<Impression> = {}
+      let finalText = text
+      if (isWhereKind(kind)) {
+        if (!("person" in subject)) { reject(`${kind} is about a person`); continue }
+        if (!stated) { reject(`a ${kind} needs one person who said it, cited: the person themselves, or someone trusted as friend or family`); continue }
+        extra.saidBy = teller
+        const from = isoTime(p.from)
+        const until = isoTime(p.until)
+        if (from) extra.validFrom = from
+        if (until) extra.validUntil = until
+        if (kind === "whereabouts") extra.source = "said"
+      }
+      if (kind === "relation") {
+        const other = typeof p.with === "string" ? await friends.get(p.with) : null
+        if (!other) { reject("a relation needs with: the other person's friend id"); continue }
+        extra.with = other.id
+      }
+      if (kind === "limit") {
+        const said = wholeSentence(text, evidence)
+        if (!said) { reject("a limit must be a whole sentence someone said, in their exact words, quoted from the evidence"); continue }
+        finalText = said
+      }
       await update(subject, (list) => {
-        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === text.toLowerCase() && !item.doneAt)
-        if (same) return list.map((item) => (item === same ? withEvidence(confirm(item, stated ? "stated" : "inferred", now), evidence) : item))
-        return [...list, newImpression({ about: subject, kind, text, basis: stated ? "stated" : "inferred", evidence, now, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
+        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && item.saidBy === extra.saidBy)
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", now), ...extra }, evidence) : item))
+        return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now, extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
       })
       applied.added += 1
     } else if (p.op === "confirm" || p.op === "contradict") {
       const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
       if (!target) { reject("impression is not one of the ids in the brief"); continue }
+      if (p.op === "contradict" && target.kind === "limit") { reject(LIMIT_STAYS); continue }
       const { evidence, speakers } = await evidenceFor(p.evidence)
       if (evidence.length === 0) { reject(`${p.op} needs evidence: observation ids from the brief`); continue }
       const op = p.op
@@ -342,6 +372,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (items.length < 2 || items.length !== ids.length) { reject("merge needs two or more impression ids from the brief"); continue }
       const [keep, ...rest] = items
       if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }
+      if (items.some((item) => item.kind === "limit")) { reject(LIMIT_STAYS); continue }
       const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : keep.text
       const merged: Impression = {
         ...keep,
@@ -373,4 +404,23 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
 function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
   const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
   return { ...impression, evidence: [...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))].slice(-EVIDENCE_LIMIT) }
+}
+
+function isoTime(value: unknown): string | undefined {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : undefined
+}
+
+const LIMIT_STAYS = "a limit stays in the words it was set in until whoever set it lifts it"
+const TELLS_ABOUT_OTHERS: ReadonlySet<string> = new Set(["friend", "family"])
+
+/** The sentence of a quote that is exactly `text` (ignoring case and end punctuation), as it was said; null when `text`
+ * is only part of a sentence, or a quote cut short. */
+function wholeSentence(text: string, evidence: readonly Evidence[]): string | null {
+  const bare = (sentence: string) => sentence.trim().replace(/[.!?;]+$/, "").trim()
+  const wanted = bare(text).toLowerCase()
+  for (const quote of evidence.map((e) => e.quote).filter((q): q is string => q !== undefined)) {
+    if (quote.length >= QUOTE_LIMIT) continue
+    for (const sentence of quote.split(/(?<=[.!?;])\s+|\n+/)) if (bare(sentence).toLowerCase() === wanted) return bare(sentence)
+  }
+  return null
 }
