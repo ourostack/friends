@@ -41,8 +41,9 @@ behave differently toward them.
 `friends` is a **library + an MCP server** that gives an agent a who's-who. It is deliberately
 narrow:
 
-- **Store-only.** Every tool reads or writes *records*. There is no agent turn, no LLM call, no
-  session — which is exactly what makes it harness-agnostic. The same package serves Claude Code,
+- **Store-only, and owns no model.** Every tool reads or writes *records*. There is no agent turn
+  and no session, which is exactly what makes it harness-agnostic. The one tool that needs a model,
+  `reflect`, borrows the harness's: a `think` callback, or MCP sampling from the client. The same package serves Claude Code,
   Codex, a Copilot CLI, or anything else that can call a function or speak MCP.
 - **Transport-agnostic.** When two agents need to exchange something, `friends` produces and
   consumes a plain envelope; **the wire between them is the caller's job.** An optional
@@ -92,6 +93,16 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   write, or taken as stated when a sense reports the device's zone or they say it. The picture
   shows `Ari (family), 4:02pm Sun, usually awake` and `Ephy, 1:00am Mon, likely asleep`, so the
   agent never does UTC math in its head. Kept in `_rhythms/<friendId>.json`.
+- **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
+  conversation goes quiet, on a cheap model. With no room it is dreaming: a stronger model
+  consolidates duplicates, reconciles contradictions and adds follow-ups, and faded impressions are
+  let go. The agent controls the rhythm (`reflect {every: "6h"}`, `"off"`, or run it now);
+  `observe` and `perceive` report `dreamDue`. The model only proposes. friends checks each proposal
+  against the record: a known subject, real evidence, and "said outright" only when the person said
+  it themselves. friends never owns a provider. Pass `think` to `createFriendsMcpServer`'s `living`,
+  or let the client answer `sampling/createMessage` (quick asks for a cheap model, deep for a
+  capable one). With neither, `reflect` returns the brief so the agent can think it through and
+  send its proposals back.
 - **Keeping friends.** `keep_up` lists people who have gone quiet for much longer than usual for
   them, follow-ups that are due, and what matters to each.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
@@ -348,7 +359,7 @@ You can also `npm pack` then
 Content-Length and newline-delimited JSON — auto-detected from the first message, so it works with
 harnesses on either convention.
 
-#### The tool surface — 39 tools
+#### The tool surface — 40 tools
 
 A thin 1:1 mapping over the library (no domain logic in the server):
 
@@ -374,6 +385,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `correct` | Take someone's word: their words become a stated impression, and `time_zone` / `quiet_hours` set their clock. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
 | `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, and what matters to each. |
+| `reflect` | Turn observations into impressions: a quick pass on a room that went quiet, or a deep pass (dreaming) that consolidates and lets faded impressions go. Uses the client's model through MCP sampling, or hands the brief back for the agent to think through. `every` sets how often to dream. |
 | `share_profile` | **Producer** — prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent. |
 | `import_profile` | **Consumer** — import a profile-share envelope (non-clobbering merge into the imported namespace; never touches first-party notes or trust). |
 | `grant_share` | Mint an explicit, revocable consent grant (an agent may receive a scope of a subject — a friend's profile or a mission). |

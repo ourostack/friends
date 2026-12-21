@@ -103,6 +103,7 @@ public enum OuroActions {
         "correct": .write,
         "forget": .write,
         "keep_up": .read,
+        "reflect": .write,
         "share_profile": .consequential,
         "import_profile": .write,
         "grant_share": .consequential,
@@ -3365,6 +3366,143 @@ public struct KeepUpButton<Label: View>: View {
 extension KeepUpButton where Label == Text {
     public init(_ input: KeepUpInput) {
         self.init(input) { Text(verbatim: "Keep up") }
+    }
+}
+
+// MARK: reflect (write)
+
+public enum ReflectDepthValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case quick = "quick"
+    case deep = "deep"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Depth"
+    public static let caseDisplayRepresentations: [ReflectDepthValue: DisplayRepresentation] = [
+        .quick: "quick",
+        .deep: "deep",
+    ]
+}
+
+public struct ReflectInput: Codable, Sendable, Hashable {
+    public var room: String?
+    public var depth: ReflectDepthValue?
+    public var every: String?
+    public init(room: String? = nil, depth: ReflectDepthValue? = nil, every: String? = nil) {
+        self.room = room
+        self.depth = depth
+        self.every = every
+    }
+}
+
+public struct ReflectOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Reflect: Turn what happened into impressions: a quick pass on a room that just went quiet, or a deep pass (dreaming) over everything.
+@MainActor
+public enum ReflectAction {
+    public static let id = "reflect"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (ReflectInput) async throws -> ReflectOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (ReflectInput, Result<ReflectOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: ReflectInput, origin: OuroPressOrigin) async throws -> ReflectOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: ReflectInput, door: OuroActionDoor) async throws -> ReflectOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: ReflectInput) async throws -> ReflectOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct ReflectIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Reflect"
+    public static let description = IntentDescription("Turn what happened into impressions: a quick pass on a room that just went quiet, or a deep pass (dreaming) over everything.")
+
+    @Parameter(title: "Room", description: "the room that just went quiet, for a quick pass; omit for a deep pass")
+    public var room: String?
+    @Parameter(title: "Depth", description: "quick (one room, cheap model) or deep (everything, stronger model); default quick with a room, else deep")
+    public var depth: ReflectDepthValue?
+    @Parameter(title: "Every", description: "how often to dream: 6h, 1d, 90m or off")
+    public var every: String?
+
+    public init() {}
+
+    public init(_ input: ReflectInput) {
+        self.init()
+        self.room = input.room
+        self.depth = input.depth
+        self.every = input.every
+    }
+
+    public var input: ReflectInput {
+        ReflectInput(room: room, depth: depth, every: every)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<ReflectOutput, any Error>
+        do { result = .success(try await ReflectAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = ReflectAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for reflect: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls ReflectAction.press with the same input. Siri and Shortcuts run ReflectIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct ReflectButton<Label: View>: View {
+    public let input: ReflectInput
+    let label: Label
+
+    public init(_ input: ReflectInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "Turn what happened into impressions: a quick pass on a room that just went quiet, or a deep pass (dreaming) over everything."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to ReflectAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await ReflectAction.press(input, origin: origin) } catch { ReflectAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension ReflectButton where Label == Text {
+    public init(_ input: ReflectInput) {
+        self.init(input) { Text(verbatim: "Reflect") }
     }
 }
 

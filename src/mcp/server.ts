@@ -1,7 +1,8 @@
 // createFriendsMcpServer — a JSON-RPC 2.0 server over stdio for the friends
-// library. It runs NO agent turn, NO daemon, NO LLM: every tools/call is a pure
-// record read/write dispatched to the library. That is exactly what makes it
-// harness-agnostic.
+// library. It runs NO agent turn, NO daemon and owns NO model: every tools/call is a
+// record read/write dispatched to the library. The one place a model helps, reflect,
+// borrows the client's own model lane through MCP sampling when the client offers it.
+// That is exactly what makes it harness-agnostic.
 //
 // Dual stdio framing: Content-Length (Claude Code) and newline-delimited JSON
 // (Codex), auto-detected from the first message. The framing plumbing is ported
@@ -12,6 +13,7 @@ import type { GrantStore } from "../grant-store"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink } from "../audit"
 import type { LivingContext } from "./dispatch"
+import type { ThinkRequest } from "../living"
 import { getToolSchemas } from "./schemas"
 import { dispatchTool } from "./dispatch"
 import type { ControlPlaneContext } from "./dispatch"
@@ -19,8 +21,10 @@ import type { ControlPlaneContext } from "./dispatch"
 interface JsonRpcRequest {
   jsonrpc: string
   id?: number | string | null
-  method: string
-  params?: { name?: string; arguments?: Record<string, unknown> }
+  method?: string
+  params?: { name?: string; arguments?: Record<string, unknown>; capabilities?: { sampling?: unknown } }
+  result?: { content?: { type?: string; text?: string } }
+  error?: { code?: number; message?: string }
 }
 
 interface JsonRpcResponse {
@@ -52,6 +56,8 @@ export interface FriendsMcpServerOptions {
   living?: LivingContext
   stdin: NodeJS.ReadableStream
   stdout: NodeJS.WritableStream
+  /** How long reflect waits for the client to answer a sampling request: quick, then deep. */
+  samplingTimeoutMs?: { quick: number; deep: number }
 }
 
 export interface FriendsMcpServer {
@@ -61,12 +67,16 @@ export interface FriendsMcpServer {
 
 export function createFriendsMcpServer(options: FriendsMcpServerOptions): FriendsMcpServer {
   const { store, grants, missions, audit, controlContext, living, stdin, stdout } = options
+  const timeouts = options.samplingTimeoutMs ?? { quick: 120_000, deep: 600_000 }
   let buffer = ""
+  let clientCanSample = false
+  let samplingSeq = 0
+  const pending = new Map<string, { resolve: (text: string) => void; reject: (error: Error) => void }>()
   let running = false
   let useContentLengthFraming = true
   let framingDetected = false
 
-  function writeResponse(response: JsonRpcResponse): void {
+  function writeResponse(response: JsonRpcResponse | { jsonrpc: "2.0"; id: string; method: string; params: unknown }): void {
     const body = JSON.stringify(response)
     if (useContentLengthFraming) {
       stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
@@ -135,7 +145,57 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
     }
   }
 
+  /** Ask the client's model, through MCP sampling: quick prefers cheap and fast, deep prefers capable. */
+  function sample(request: ThinkRequest): Promise<string> {
+    samplingSeq += 1
+    const id = `friends-sampling-${samplingSeq}`
+    const quick = request.depth === "quick"
+    const waitMs = quick ? timeouts.quick : timeouts.deep
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error(`the client did not answer the ${request.depth} reflection within ${waitMs}ms`))
+      }, waitMs)
+      pending.set(id, {
+        resolve: (text) => {
+          clearTimeout(timer)
+          resolve(text)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
+      writeResponse({
+        jsonrpc: "2.0",
+        id,
+        method: "sampling/createMessage",
+        params: {
+          messages: [{ role: "user", content: { type: "text", text: request.prompt } }],
+          systemPrompt: request.system,
+          maxTokens: request.maxTokens,
+          includeContext: "none",
+          modelPreferences: quick
+            ? { costPriority: 0.9, speedPriority: 0.9, intelligencePriority: 0.2 }
+            : { costPriority: 0.2, speedPriority: 0.1, intelligencePriority: 0.9 },
+        },
+      })
+    })
+  }
+
+  function handleSamplingReply(reply: JsonRpcRequest): void {
+    const waiting = pending.get(String(reply.id))
+    if (!waiting) return
+    pending.delete(String(reply.id))
+    if (reply.error) waiting.reject(new Error(`the client refused sampling: ${reply.error.message ?? "no reason given"}`))
+    else waiting.resolve(reply.result?.content?.text ?? "")
+  }
+
   async function handleRequest(request: JsonRpcRequest): Promise<void> {
+    if (request.method === undefined) {
+      handleSamplingReply(request)
+      return
+    }
     emitNervesEvent({
       component: "clients",
       event: "clients.mcp_request_start",
@@ -155,6 +215,7 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
 
     switch (request.method) {
       case "initialize":
+        clientCanSample = request.params?.capabilities?.sampling !== undefined
         handleInitialize(request.id)
         break
       case "tools/list":
@@ -201,7 +262,8 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
     const toolName = params.name ?? ""
     const toolArgs = params.arguments ?? {}
     try {
-      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext, living)
+      const livingContext = living && !living.think && clientCanSample ? { ...living, think: sample } : living
+      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext, livingContext)
       writeResponse({
         jsonrpc: "2.0",
         id: request.id!,

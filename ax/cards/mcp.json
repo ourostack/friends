@@ -25,7 +25,8 @@
       "impressions",
       "correct",
       "forget",
-      "keep_up"
+      "keep_up",
+      "reflect"
     ],
     "friends-trust": [
       "describe_trust",

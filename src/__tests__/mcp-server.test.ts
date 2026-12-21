@@ -206,7 +206,7 @@ function seedOwner(store: FriendStore): FriendRecord {
 }
 
 describe("getToolSchemas", () => {
-  it("returns exactly the 39 tools with object input schemas", () => {
+  it("returns exactly the 40 tools with object input schemas", () => {
     const schemas = getToolSchemas()
     const names = schemas.map((s) => s.name).sort()
     expect(names).toEqual(
@@ -250,9 +250,10 @@ describe("getToolSchemas", () => {
         "correct",
         "forget",
         "keep_up",
+        "reflect",
       ].sort(),
     )
-    expect(schemas).toHaveLength(39)
+    expect(schemas).toHaveLength(40)
     for (const s of schemas) {
       expect(s.inputSchema.type).toBe("object")
       expect(typeof s.description).toBe("string")
@@ -296,7 +297,7 @@ describe("protocol layer", () => {
     const server = createFriendsMcpServer({ store: makeStore(), stdin: h.stdin, stdout: h.stdout })
     server.start()
     const res = await h.call({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    expect((res.result as { tools: unknown[] }).tools).toHaveLength(39)
+    expect((res.result as { tools: unknown[] }).tools).toHaveLength(40)
     server.stop()
   })
 
@@ -1482,7 +1483,7 @@ describe("moat tools/call dispatch", () => {
 
   it("living tools report unsupported without a rooms-and-impressions store", async () => {
     start(makeStore([friendOf()]))
-    for (const tool of ["observe", "perceive", "impressions", "correct", "forget", "keep_up"]) {
+    for (const tool of ["observe", "perceive", "impressions", "correct", "forget", "keep_up", "reflect"]) {
       const r = await h.tool(tool, {})
       expect(r.isError).toBe(true)
       expect((r.payload as { status: string }).status).toBe("unsupported")
