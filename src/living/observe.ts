@@ -12,6 +12,7 @@ import { dreamDue } from "./rhythm"
 import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
+import { newImpression } from "./impressions"
 
 export interface ObserveEvent {
   type: ObservationType
@@ -43,6 +44,8 @@ export type ObserveResult =
       recorded: string[]
       feedback: { observationId: string; signals: FeedbackSignal[] }[]
       closedFollowUps: string[]
+      /** Whereabouts recorded from location shares: who, and where. */
+      whereabouts: { impressionId: string; person: string; place: { lat: number; lon: number }; at: string }[]
       /** Observations since this room was last reflected on. */
       unreflected: number
       dreamDue: boolean
@@ -125,7 +128,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
         ...(to && to.length > 0 ? { to } : {}),
         ...(event.replyTo ? { replyTo: event.replyTo } : {}),
         ...(event.messageId ? { messageId: event.messageId } : {}),
-        ...(typeof event.text === "string" && event.text.trim() ? { text: event.text.trim().slice(0, QUOTE_LIMIT) } : {}),
+        ...(typeof event.text === "string" && event.text.trim() ? { text: coarsen(event.text.trim()).slice(0, QUOTE_LIMIT) } : {}),
         ...(event.reaction ? { reaction: event.reaction } : {}),
         ...(event.impressionId ? { impressionId: event.impressionId } : {}),
       }
@@ -168,6 +171,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
   }
 
   const closedFollowUps = await closeFollowUps(living, recorded, now)
+  const whereabouts = await noteLocationShares(friends, living, roomId, resolved.map(({ event, from }, index) => ({ event, from, observation: recorded[index] })))
   const lastReflected = room.lastReflectedAt ? Date.parse(room.lastReflectedAt) : -Infinity
   const unreflected = room.observations.filter((observation) => Date.parse(observation.at) > lastReflected).length
 
@@ -185,6 +189,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     recorded: recorded.map((observation) => observation.id),
     feedback: recorded.filter((o) => o.signals).map((o) => ({ observationId: o.id, signals: o.signals! })),
     closedFollowUps,
+    whereabouts,
     unreflected,
     dreamDue: dreamDue(await living.getState(), now),
   }
@@ -204,3 +209,61 @@ async function closeFollowUps(living: LivingStore, recorded: Observation[], now:
   return closed
 }
 
+
+/** The iMessage sense's Find My line: `[shared location: 37.3347,-122.0090 ±3m, moving 3.6 m/s, at 2026-12-21T10:46:25Z; ...]`. */
+const SHARED_LOCATION = /\[shared location: (-?\d{1,3}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)[^\]]*\]/
+const SHARED_AT = /\bat (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/
+
+export function parseSharedLocation(text: string): { lat: number; lon: number; at?: string } | null {
+  const match = SHARED_LOCATION.exec(text)
+  if (!match) return null
+  const lat = Number(match[1])
+  const lon = Number(match[2])
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  const when = SHARED_AT.exec(match[0])?.[1]
+  const at = when && !Number.isNaN(Date.parse(when)) ? new Date(when).toISOString() : undefined
+  return { lat, lon, ...(at ? { at } : {}) }
+}
+
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+/** A shared location kept in a room's log only to about a kilometre. */
+function coarsen(text: string): string {
+  return text.replace(/(\[shared location: )(-?\d{1,3}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)(?: ±\d+m)?/g, (_all, head: string, lat: string, lon: string) => `${head}${round2(Number(lat))},${round2(Number(lon))}`)
+}
+
+/** A location someone shared becomes where they are, fading over a day. Only their latest share is kept. */
+async function noteLocationShares(
+  friends: FriendStore,
+  living: LivingStore,
+  room: string,
+  events: { event: ObserveEvent; from: PartyRef; observation: Observation }[],
+): Promise<{ impressionId: string; person: string; place: { lat: number; lon: number }; at: string }[]> {
+  const noted: { impressionId: string; person: string; place: { lat: number; lon: number }; at: string }[] = []
+  for (const { event, from, observation } of events) {
+    if (event.type !== "message" || typeof event.text !== "string" || from === AGENT) continue
+    const share = parseSharedLocation(event.text)
+    if (!share || !isSafeRecordId(from) || !(await friends.get(from))) continue
+    // A share is never newer than the message that carried it.
+    const at = share.at && share.at < observation.at ? share.at : observation.at
+    const place = { lat: round2(share.lat), lon: round2(share.lon) }
+    const impression = newImpression({
+      about: { person: from },
+      kind: "whereabouts",
+      text: `shared location ${place.lat},${place.lon}`,
+      basis: "stated",
+      evidence: [{ room, observationId: observation.id, at: observation.at }],
+      now: new Date(at),
+      extra: { saidBy: from, source: "shared_location", place },
+    })
+    let kept = true
+    await living.updateImpressions({ person: from }, (list) => {
+      const previous = list.find((item) => item.source === "shared_location")
+      kept = !previous || previous.lastConfirmedAt <= at
+      return kept ? [...list.filter((item) => item !== previous), impression] : list
+    })
+    if (!kept) continue
+    noted.push({ impressionId: impression.id, person: from, place, at })
+  }
+  return noted
+}

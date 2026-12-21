@@ -139,16 +139,6 @@ export { upsertGroupContextParticipants } from "./group-context"
 export { accumulateFriendTokens } from "./tokens"
 
 export { applyFriendNote } from "./notes"
-export {
-  setRelationshipPreference,
-  removeRelationshipPreference,
-  isRelationshipPolicyProvenance,
-  isRelationshipPolicyPrimitive,
-} from "./relationship-policy"
-export type {
-  SetRelationshipPreferenceInput,
-  RemoveRelationshipPreferenceInput,
-} from "./relationship-policy"
 export { prepareMessage, receiveMessage, isApprovalAnswer, MAX_MESSAGE_TEXT_CHARS, MAX_CONVERSATION_ID_CHARS } from "./message"
 export type { ApprovalAnswer, ApprovalDecision, MessageEnvelope, ReceivedMessage, PrepareMessageInput, PrepareMessageResult, ReceiveMessageInput, ReceiveMessageOptions, ReceiveMessageResult } from "./message"
 

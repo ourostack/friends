@@ -178,7 +178,7 @@
     {
       "name": "save_note",
       "title": "Save note",
-      "description": "Save a friend's name, an integration tool preference, or a general note (for typed relationshipPolicy preferences, use set_preference). Use override='true' to overwrite an existing value.",
+      "description": "Save a friend's name, an integration tool preference, or a general note. Use override='true' to overwrite an existing value.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -221,76 +221,6 @@
           "type",
           "content"
         ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "openWorldHint": false
-      }
-    },
-    {
-      "name": "set_preference",
-      "title": "Set preference",
-      "description": "Set or remove a typed relationshipPolicy preference (string, finite number, or boolean) with stated/observed/default provenance, source, version, and optional ISO expiry. Active higher-provenance entries (stated > observed > default) require override=true to replace; pass remove=true without value or expiresAt to delete a key. For freeform notes or integration tool preferences, use save_note.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "friendId": {
-            "type": "string",
-            "description": "friend uuid or name"
-          },
-          "key": {
-            "type": "string",
-            "description": "preference key (rejects __proto__, constructor, prototype)"
-          },
-          "value": {
-            "oneOf": [
-              {
-                "type": "string",
-                "description": "string preference value"
-              },
-              {
-                "type": "number",
-                "description": "finite numeric preference value"
-              },
-              {
-                "type": "boolean",
-                "description": "boolean preference value"
-              }
-            ],
-            "description": "primitive preference value (string, finite number, or boolean); omit when remove is true"
-          },
-          "provenance": {
-            "type": "string",
-            "description": "how the preference was established (stated > observed > default); required when setting",
-            "enum": [
-              "stated",
-              "observed",
-              "default"
-            ]
-          },
-          "source": {
-            "type": "string",
-            "description": "where this preference came from, e.g. agent:stdio or session-1; required when setting"
-          },
-          "expiresAt": {
-            "type": "string",
-            "description": "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true"
-          },
-          "override": {
-            "type": "boolean",
-            "description": "set true to replace an active higher-provenance preference"
-          },
-          "remove": {
-            "type": "boolean",
-            "description": "set true to delete the preference key instead of setting it"
-          }
-        },
-        "required": [
-          "friendId",
-          "key"
-        ],
-        "additionalProperties": false
       },
       "annotations": {
         "readOnlyHint": false,
@@ -659,7 +589,7 @@
     {
       "name": "observe",
       "title": "Observe",
-      "description": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, how many events await reflection (unreflected) and dreamDue.",
+      "description": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. A Find My share in a message ([shared location: lat,lon ...]) becomes where the sender is, kept to about a kilometre and fading over a day. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, whereabouts recorded from location shares, how many events await reflection (unreflected) and dreamDue.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -699,7 +629,7 @@
     {
       "name": "perceive",
       "title": "Perceive room",
-      "description": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and whether it picked you, someone else or the room (addressing), what is owed by you and for how long (owed, yourTurn), whether to speak and why (speak: answer, wait, hold_back or may), tempo and your share of it against what is usual for you there, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
+      "description": "The social picture of a room for the turn context, as perception, not rules: who is where now (in a 1:1 whenever anything is known, in a group when the talk touches something physical or names someone: one line per person around the room, including people one relation away such as someone's spouse, each place dated with who said it, unknowns as \"isn't known; ask\", and limits people set, quoted in their words; whereabouts and physical in the result), members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and whether it picked you, someone else or the room (addressing), what is owed by you and for how long (owed, yourTurn), whether to speak and why (speak: answer, wait, hold_back or may), tempo and your share of it against what is usual for you there, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -755,7 +685,7 @@
     {
       "name": "correct",
       "title": "Correct impression",
-      "description": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind time_zone (text an IANA zone like Europe/Lisbon) or quiet_hours (text like 22-7, local hours) sets their clock instead; a room takes time_zone only. Saying the same thing again confirms it. A room norm someone states (\"here you're a participant, not an assistant\") is kind norm about the room. Returns before (when replacing) and after. Trust stays as it is.",
+      "description": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Iceland\" with from/until for a trip; \"home in Seattle\" with no until is their home base, which a trip covers only while it lasts). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Rachel directly\"): keep their exact words and their span; it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) or quiet_hours (like 22-7) sets the person's own clock instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -773,13 +703,16 @@
           },
           "kind": {
             "type": "string",
-            "description": "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
+            "description": "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
             "enum": [
               "trait",
               "preference",
               "norm",
               "matters",
               "follow_up",
+              "whereabouts",
+              "relation",
+              "limit",
               "time_zone",
               "quiet_hours"
             ]
@@ -790,7 +723,19 @@
           },
           "askedBy": {
             "type": "string",
-            "description": "who is correcting, when it is a person"
+            "description": "who said it, when it is a person (friend id or provider:externalId); omit when it is your own"
+          },
+          "with": {
+            "type": "string",
+            "description": "relation only: the other person's friend id"
+          },
+          "from": {
+            "type": "string",
+            "description": "when it starts holding, ISO (a trip's first day)"
+          },
+          "until": {
+            "type": "string",
+            "description": "when it stops holding, ISO (a trip's end, a limit for a while)"
           },
           "evidence": {
             "type": "object",

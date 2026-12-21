@@ -93,6 +93,16 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   write, or taken as stated when a sense reports the device's zone or they say it. The picture
   shows `Ari (family), 4:02pm Sun, usually awake` and `Ephy, 1:00am Mon, likely asleep`, so the
   agent never does UTC math in its head. Kept in `_rhythms/<friendId>.json`.
+- **Who is where, and who they are to each other.** People tell the agent where they are ("in
+  Iceland until the 22nd", "home in Seattle"), and a Find My share in a message does too. Each is a
+  dated impression with who said it: a trip covers the home base only while it lasts, and a shared
+  location fades over a day. The agent also keeps people it never talks to directly and how people
+  relate ("Rachel: Ari's wife; reach her through Ari"), each edge with who said it and when. A limit
+  someone sets ("don't message Rachel directly") is kept in their exact words and span, and is only
+  ever shown as that quote, never as where someone is or whether they can be reached. In a 1:1, and
+  in a group when the talk turns physical or names someone, the picture adds "Who is where now",
+  with a line for everyone around, unknowns included ("isn't known; ask"). Something one person
+  said about another shows only in rooms where one of them is present.
 - **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
   conversation goes quiet, on a cheap model; `depth: "quick"` with no room runs it on every room
   with new observations, for a harness habit that doesn't know which room settled. With no room
@@ -382,9 +392,9 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done), with no model. Learns each sender's time zone and daily rhythm. |
-| `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, and impressions (strong prominent, faint faint). |
+| `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
 | `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves. |
-| `correct` | Take someone's word: their words become a stated impression, and `time_zone` / `quiet_hours` set their clock. |
+| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`); family and friends may tell about other people. `time_zone` / `quiet_hours` set their clock. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
 | `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, and what matters to each. |
 | `reflect` | Turn observations into impressions: a quick pass on a room that went quiet, or a deep pass (dreaming) that consolidates and lets faded impressions go. Uses the client's model through MCP sampling, or hands the brief back for the agent to think through. `every` sets how often to dream. |

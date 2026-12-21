@@ -206,7 +206,7 @@ function seedOwner(store: FriendStore): FriendRecord {
 }
 
 describe("getToolSchemas", () => {
-  it("returns exactly the 40 tools with object input schemas", () => {
+  it("returns exactly the 39 tools with object input schemas", () => {
     const schemas = getToolSchemas()
     const names = schemas.map((s) => s.name).sort()
     expect(names).toEqual(
@@ -237,7 +237,6 @@ describe("getToolSchemas", () => {
         "save_note",
         "send_result",
         "set_access",
-        "set_preference",
         "set_trust",
         "share_mission",
         "share_profile",
@@ -253,7 +252,7 @@ describe("getToolSchemas", () => {
         "reflect",
       ].sort(),
     )
-    expect(schemas).toHaveLength(40)
+    expect(schemas).toHaveLength(39)
     for (const s of schemas) {
       expect(s.inputSchema.type).toBe("object")
       expect(typeof s.description).toBe("string")
@@ -267,7 +266,6 @@ describe("getToolSchemas", () => {
     expect(byName.resolve_party.inputSchema.required).toContain("externalId")
     expect(byName.get_friend.inputSchema.required).toContain("friendId")
     expect(byName.set_trust.inputSchema.required).toEqual(["friendId", "trustLevel"])
-    expect(byName.set_preference.inputSchema.required).toEqual(["friendId", "key"])
     expect(byName.set_access.inputSchema.required).toEqual(["friendId"])
     expect(byName.whoami.inputSchema.required).toBeUndefined()
   })
@@ -297,7 +295,7 @@ describe("protocol layer", () => {
     const server = createFriendsMcpServer({ store: makeStore(), stdin: h.stdin, stdout: h.stdout })
     server.start()
     const res = await h.call({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    expect((res.result as { tools: unknown[] }).tools).toHaveLength(40)
+    expect((res.result as { tools: unknown[] }).tools).toHaveLength(39)
     server.stop()
   })
 
@@ -2686,7 +2684,7 @@ describe("coordination tools/call dispatch (brick 5)", () => {
   })
 })
 
-describe("set_preference, set_access, github provider, and mixed-room upsert_group dispatch", () => {
+describe("set_access, github provider, and mixed-room upsert_group dispatch", () => {
   let h: Harness
   beforeEach(() => {
     h = new Harness()
@@ -2694,93 +2692,6 @@ describe("set_preference, set_access, github provider, and mixed-room upsert_gro
   afterEach(() => {
     h.stdin.destroy()
     h.stdout.destroy()
-  })
-
-  it("set_preference: sets, enforces precedence, overrides, removes, handles noop, and rejects invalid input", async () => {
-    const store = makeStore()
-    const owner = seedOwner(store)
-    const server = createFriendsMcpServer({ store, stdin: h.stdin, stdout: h.stdout })
-    server.start()
-
-    // Empty args refuses and names required fields verbatim.
-    const empty = await h.tool("set_preference", {})
-    expect(empty.isError).toBe(true)
-    expect((empty.payload as { message: string }).message).toContain("friendId")
-    expect((empty.payload as { message: string }).message).toContain("key")
-
-    // Invalid boolean arguments are rejected.
-    const badBool = await h.tool("set_preference", { friendId: owner.id, key: "k", remove: "maybe" })
-    expect(badBool.isError).toBe(true)
-    expect((badBool.payload as { status: string }).status).toBe("invalid")
-
-    const badOverride = await h.tool("set_preference", { friendId: owner.id, key: "k", value: "x", provenance: "stated", source: "s", override: 1 })
-    expect(badOverride.isError).toBe(true)
-
-    // Set a stated preference with expiry.
-    const saved = await h.tool("set_preference", {
-      friendId: owner.id,
-      key: "verbosity",
-      value: "concise",
-      provenance: "stated",
-      source: "owner:stdio",
-      expiresAt: "2028-01-01T00:00:00Z",
-    })
-    expect(saved.isError).toBe(false)
-    expect((saved.payload as { record: FriendRecord }).record.relationshipPolicy?.preferences.verbosity).toEqual({
-      value: "concise",
-      provenance: "stated",
-      version: 1,
-      source: "owner:stdio",
-      expiresAt: "2028-01-01T00:00:00.000Z",
-    })
-
-    // Observed cannot overwrite active stated unless override is true (accepts string "false"/"true" too).
-    const blocked = await h.tool("set_preference", {
-      friendId: owner.id,
-      key: "verbosity",
-      value: "detailed",
-      provenance: "observed",
-      source: "session:2",
-      override: "false",
-    })
-    expect(blocked.isError).toBe(true)
-    expect((blocked.payload as { status: string }).status).toBe("override_required")
-
-    const overridden = await h.tool("set_preference", {
-      friendId: owner.id,
-      key: "verbosity",
-      value: 2,
-      provenance: "observed",
-      source: "session:2",
-      override: "true",
-    })
-    expect(overridden.isError).toBe(false)
-    expect((overridden.payload as { record: FriendRecord }).record.relationshipPolicy?.preferences.verbosity.value).toBe(2)
-
-    // Contradictory remove + value or remove + expiresAt is rejected.
-    const badRemoveVal = await h.tool("set_preference", { friendId: owner.id, key: "verbosity", remove: true, value: "x" })
-    expect(badRemoveVal.isError).toBe(true)
-    expect((badRemoveVal.payload as { status: string }).status).toBe("invalid")
-
-    const badRemoveExp = await h.tool("set_preference", { friendId: owner.id, key: "verbosity", remove: true, expiresAt: "2028-01-01" })
-    expect(badRemoveExp.isError).toBe(true)
-    expect((badRemoveExp.payload as { status: string }).status).toBe("invalid")
-
-    // Remove succeeds, then removing again returns noop.
-    const removed = await h.tool("set_preference", { friendId: owner.id, key: "verbosity", remove: true })
-    expect(removed.isError).toBe(false)
-    expect((removed.payload as { status: string }).status).toBe("updated")
-
-    const noop = await h.tool("set_preference", { friendId: owner.id, key: "verbosity", remove: true })
-    expect(noop.isError).toBe(false)
-    expect((noop.payload as { status: string }).status).toBe("noop")
-
-    // Remove on missing friend returns isError true.
-    const missingRemove = await h.tool("set_preference", { friendId: "ghost", key: "verbosity", remove: true })
-    expect(missingRemove.isError).toBe(true)
-    expect((missingRemove.payload as { status: string }).status).toBe("not_found")
-
-    server.stop()
   })
 
   it("set_access: updates access fields locally with audit, blocks non-local transports, and enforces trustReset", async () => {

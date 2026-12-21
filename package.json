@@ -1,6 +1,6 @@
 {
   "name": "@ouro.bot/friends",
-  "version": "0.1.0-alpha.41",
+  "version": "0.1.0-alpha.42",
   "description": "Making and keeping friends, for any agent in any harness: who's who and how far each is trusted (an assigned trust ladder), rooms as first-class as people, impressions that live like memories, everyone's local time, and keeping in touch.",
   "license": "Apache-2.0",
   "main": "dist/index.js",

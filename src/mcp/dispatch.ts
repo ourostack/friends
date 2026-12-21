@@ -14,8 +14,6 @@ import type {
   TrustLevel,
   AdmissionState,
   InitiativePolicy,
-  RelationshipPolicyPrimitive,
-  RelationshipPolicyProvenance,
   NoteProvenance,
   AgentMeta,
   ShareScope,
@@ -32,7 +30,6 @@ import type { GroupContextParticipant } from "../group-context"
 import { accumulateFriendTokens } from "../tokens"
 import type { UsageData } from "../tokens"
 import { applyFriendNote } from "../notes"
-import { setRelationshipPreference, removeRelationshipPreference } from "../relationship-policy"
 import { setFriendTrust } from "../trust-mutation"
 import { setFriendAccess } from "../access-mutation"
 import { linkExternalId, unlinkExternalId } from "../link-identity"
@@ -188,14 +185,6 @@ const IDENTITY_PROVIDER_LIST = "aad, local, teams-conversation, imessage-handle,
 
 const MISSION_STATUSES: ReadonlySet<string> = new Set(["active", "succeeded", "partial", "failed", "abandoned"])
 const INVALID_LIST = Symbol("invalid list")
-
-function parseOptionalBool(v: unknown): boolean | undefined | "invalid" {
-  if (v === undefined) return undefined
-  if (typeof v === "boolean") return v
-  if (v === "true") return true
-  if (v === "false") return false
-  return "invalid"
-}
 
 function parseNonNegativeInt(v: unknown): number | undefined | "invalid" {
   if (v === undefined) return undefined
@@ -421,44 +410,6 @@ export async function dispatchTool(
         content: coerceString(args.content),
         override: coerceBool(args.override),
         provenance: parseMaybeJson<NoteProvenance>(args.provenance),
-      })
-      return { result, isError: result.ok === false }
-    }
-
-    case "set_preference": {
-      const friendId = coerceString(args.friendId).trim()
-      const key = coerceString(args.key).trim()
-      if (!friendId || !key) {
-        return {
-          result: { ok: false, status: "invalid", message: "set_preference needs friendId and key" },
-          isError: true,
-        }
-      }
-      const remove = parseOptionalBool(args.remove)
-      const override = parseOptionalBool(args.override)
-      if (remove === "invalid" || override === "invalid") {
-        return {
-          result: { ok: false, status: "invalid", message: "remove and override must be booleans" },
-          isError: true,
-        }
-      }
-      if (remove) {
-        if (args.value !== undefined || args.expiresAt !== undefined) {
-          return {
-            result: { ok: false, status: "invalid", message: "remove cannot be combined with value or expiresAt" },
-            isError: true,
-          }
-        }
-        const result = await removeRelationshipPreference(store, friendId, { key })
-        return { result, isError: result.ok === false }
-      }
-      const result = await setRelationshipPreference(store, friendId, {
-        key,
-        value: args.value as RelationshipPolicyPrimitive,
-        provenance: args.provenance as RelationshipPolicyProvenance,
-        source: coerceString(args.source),
-        expiresAt: args.expiresAt === undefined ? undefined : coerceString(args.expiresAt),
-        override: override === true,
       })
       return { result, isError: result.ok === false }
     }
@@ -756,6 +707,9 @@ export async function dispatchTool(
           kind: coerceOptionalString(args.kind) as Parameters<typeof correctImpression>[2]["kind"],
           replaces: coerceOptionalString(args.replaces),
           askedBy: coerceOptionalString(args.askedBy),
+          with: coerceOptionalString(args.with),
+          from: coerceOptionalString(args.from),
+          until: coerceOptionalString(args.until),
           evidence,
         }),
       )

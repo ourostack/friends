@@ -86,7 +86,6 @@ public enum OuroActions {
         "get_friend": .read,
         "list_friends": .read,
         "save_note": .write,
-        "set_preference": .write,
         "record_interaction": .write,
         "upsert_group": .write,
         "set_trust": .write,
@@ -1057,165 +1056,6 @@ public struct SaveNoteButton<Label: View>: View {
 extension SaveNoteButton where Label == Text {
     public init(_ input: SaveNoteInput) {
         self.init(input) { Text(verbatim: "Save note") }
-    }
-}
-
-// MARK: set_preference (write)
-
-public enum SetPreferenceProvenanceValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
-    case stated = "stated"
-    case observed = "observed"
-    case `default` = "default"
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Provenance"
-    public static let caseDisplayRepresentations: [SetPreferenceProvenanceValue: DisplayRepresentation] = [
-        .stated: "stated",
-        .observed: "observed",
-        .`default`: "default",
-    ]
-}
-
-public struct SetPreferenceInput: Codable, Sendable, Hashable {
-    public var friendId: String
-    public var key: String
-    public var provenance: SetPreferenceProvenanceValue?
-    public var source: String?
-    public var expiresAt: String?
-    public var override: Bool?
-    public var remove: Bool?
-    public init(friendId: String, key: String, provenance: SetPreferenceProvenanceValue? = nil, source: String? = nil, expiresAt: String? = nil, override: Bool? = nil, remove: Bool? = nil) {
-        self.friendId = friendId
-        self.key = key
-        self.provenance = provenance
-        self.source = source
-        self.expiresAt = expiresAt
-        self.override = override
-        self.remove = remove
-    }
-}
-
-public struct SetPreferenceOutput: Codable, Sendable, Hashable {
-    public init() {
-    }
-}
-
-/// Set preference: Set or remove a typed relationship policy preference on a friend.
-@MainActor
-public enum SetPreferenceAction {
-    public static let id = "set_preference"
-    /// The app's handler; every door calls it, with the input alone.
-    public static var perform: (@MainActor @Sendable (SetPreferenceInput) async throws -> SetPreferenceOutput)?
-    /// Called with the error when the person's press fails, since a button has nowhere to show it.
-    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
-    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
-    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
-    public static var dialog: (@MainActor @Sendable (SetPreferenceInput, Result<SetPreferenceOutput, any Error>) async throws -> IntentDialog)?
-
-    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
-    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
-    public static func press(_ input: SetPreferenceInput, origin: OuroPressOrigin) async throws -> SetPreferenceOutput {
-        try await run(input, door: .person(origin))
-    }
-
-    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
-    public static func run(_ input: SetPreferenceInput, door: OuroActionDoor) async throws -> SetPreferenceOutput {
-        let call = OuroActionCall(action: id, door: door)
-        do {
-            let output = try await run(input)
-            OuroActions.called?(call, nil)
-            return output
-        } catch {
-            OuroActions.called?(call, error)
-            throw error
-        }
-    }
-
-    /// The handler alone, with no door and no record: what Reins, the test door, calls.
-    public static func run(_ input: SetPreferenceInput) async throws -> SetPreferenceOutput {
-        guard let perform else { throw OuroActionNotBound(action: id) }
-        return try await perform(input)
-    }
-}
-
-public struct SetPreferenceIntent: AppIntent {
-    public static let title: LocalizedStringResource = "Set preference"
-    public static let description = IntentDescription("Set or remove a typed relationship policy preference on a friend.")
-
-    @Parameter(title: "Friend", description: "friend uuid or name")
-    public var friendId: String
-    @Parameter(title: "Key", description: "preference key (rejects __proto__, constructor, prototype)")
-    public var key: String
-    @Parameter(title: "Provenance", description: "how the preference was established (stated > observed > default); required when setting")
-    public var provenance: SetPreferenceProvenanceValue?
-    @Parameter(title: "Source", description: "where this preference came from, e.g. agent:stdio or session-1; required when setting")
-    public var source: String?
-    @Parameter(title: "Expires at", description: "optional ISO 8601 expiry date/time (normalized to UTC ISO string); omit when remove is true")
-    public var expiresAt: String?
-    @Parameter(title: "Override", description: "set true to replace an active higher-provenance preference")
-    public var override: Bool?
-    @Parameter(title: "Remove", description: "set true to delete the preference key instead of setting it")
-    public var remove: Bool?
-
-    public init() {}
-
-    public init(_ input: SetPreferenceInput) {
-        self.init()
-        self.friendId = input.friendId
-        self.key = input.key
-        self.provenance = input.provenance
-        self.source = input.source
-        self.expiresAt = input.expiresAt
-        self.override = input.override
-        self.remove = input.remove
-    }
-
-    public var input: SetPreferenceInput {
-        SetPreferenceInput(friendId: friendId, key: key, provenance: provenance, source: source, expiresAt: expiresAt, override: override, remove: remove)
-    }
-
-    @MainActor
-    public func perform() async throws -> some IntentResult & ProvidesDialog {
-        let input = self.input
-        let result: Result<SetPreferenceOutput, any Error>
-        do { result = .success(try await SetPreferenceAction.run(input, door: .agent)) } catch { result = .failure(error) }
-        if let dialog = SetPreferenceAction.dialog { return .result(dialog: try await dialog(input, result)) }
-        _ = try result.get()
-        return .result(dialog: "Done.")
-    }
-}
-
-/// The control for set_preference: the person's door. A pointer, the keyboard and assistive technology each press it,
-/// and every press calls SetPreferenceAction.press with the same input. Siri and Shortcuts run SetPreferenceIntent.
-@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
-public struct SetPreferenceButton<Label: View>: View {
-    public let input: SetPreferenceInput
-    let label: Label
-
-    public init(_ input: SetPreferenceInput, @ViewBuilder label: () -> Label) {
-        self.input = input
-        self.label = label()
-    }
-
-    public var body: some View {
-        Button {
-            let origin = OuroPressOrigin.ofButtonAction()
-            Task { await press(origin) }
-        } label: {
-            label
-        }
-        .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "Set or remove a typed relationship policy preference on a friend."))
-    }
-
-    /// One press, from any origin, with this button's input. A failure goes to SetPreferenceAction.failed.
-    public func press(_ origin: OuroPressOrigin) async {
-        do { _ = try await SetPreferenceAction.press(input, origin: origin) } catch { SetPreferenceAction.failed?(error) }
-    }
-}
-
-@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
-extension SetPreferenceButton where Label == Text {
-    public init(_ input: SetPreferenceInput) {
-        self.init(input) { Text(verbatim: "Set preference") }
     }
 }
 
@@ -2972,6 +2812,9 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
     case norm = "norm"
     case matters = "matters"
     case followUp = "follow_up"
+    case whereabouts = "whereabouts"
+    case relation = "relation"
+    case limit = "limit"
     case timeZone = "time_zone"
     case quietHours = "quiet_hours"
     public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Kind"
@@ -2981,6 +2824,9 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
         .norm: "norm",
         .matters: "matters",
         .followUp: "follow_up",
+        .whereabouts: "whereabouts",
+        .relation: "relation",
+        .limit: "limit",
         .timeZone: "time_zone",
         .quietHours: "quiet_hours",
     ]
@@ -2993,13 +2839,19 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var kind: CorrectKindValue?
     public var replaces: String?
     public var askedBy: String?
-    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil) {
+    public var with: String?
+    public var from: String?
+    public var until: String?
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil, with: String? = nil, from: String? = nil, until: String? = nil) {
         self.person = person
         self.room = room
         self.text = text
         self.kind = kind
         self.replaces = replaces
         self.askedBy = askedBy
+        self.with = with
+        self.from = from
+        self.until = until
     }
 }
 
@@ -3008,7 +2860,7 @@ public struct CorrectOutput: Codable, Sendable, Hashable {
     }
 }
 
-/// Correct impression: Take someone's word for what is true about them or their room.
+/// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.
 @MainActor
 public enum CorrectAction {
     public static let id = "correct"
@@ -3048,7 +2900,7 @@ public enum CorrectAction {
 
 public struct CorrectIntent: AppIntent {
     public static let title: LocalizedStringResource = "Correct impression"
-    public static let description = IntentDescription("Take someone's word for what is true about them or their room.")
+    public static let description = IntentDescription("Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.")
 
     @Parameter(title: "Person", description: "the friend id it is about")
     public var person: String?
@@ -3056,12 +2908,18 @@ public struct CorrectIntent: AppIntent {
     public var room: String?
     @Parameter(title: "Text", description: "what is true, in their words")
     public var text: String
-    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)")
+    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)")
     public var kind: CorrectKindValue?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?
-    @Parameter(title: "Asked by", description: "who is correcting, when it is a person")
+    @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId); omit when it is your own")
     public var askedBy: String?
+    @Parameter(title: "With", description: "relation only: the other person's friend id")
+    public var with: String?
+    @Parameter(title: "From", description: "when it starts holding, ISO (a trip's first day)")
+    public var from: String?
+    @Parameter(title: "Until", description: "when it stops holding, ISO (a trip's end, a limit for a while)")
+    public var until: String?
 
     public init() {}
 
@@ -3073,10 +2931,13 @@ public struct CorrectIntent: AppIntent {
         self.kind = input.kind
         self.replaces = input.replaces
         self.askedBy = input.askedBy
+        self.with = input.with
+        self.from = input.from
+        self.until = input.until
     }
 
     public var input: CorrectInput {
-        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy)
+        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy, with: with, from: from, until: until)
     }
 
     @MainActor
@@ -3110,7 +2971,7 @@ public struct CorrectButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "Take someone's word for what is true about them or their room."))
+        .accessibilityHint(Text(verbatim: "Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set."))
     }
 
     /// One press, from any origin, with this button's input. A failure goes to CorrectAction.failed.
