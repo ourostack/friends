@@ -467,6 +467,23 @@ describe("what the review caught", () => {
 })
 
 describe("on a live agent's rooms", () => {
+  it("puts a trip ahead of a home base said after it, while the trip lasts", async () => {
+    // As seeded for slugger on 2026-12-21: the trip first, then the home base, seconds apart.
+    await correctImpression(friends, living, { about: { person: "ari" }, kind: "whereabouts", text: "in Iceland", from: "2026-12-16", until: "2026-12-23T01:00:00Z", askedBy: "ari", now: NOW })
+    await correctImpression(friends, living, { about: { person: "ari" }, kind: "whereabouts", text: "home in Seattle", askedBy: "ari", now: after(NOW, 0.001) })
+    await say(DM, "direct", [{ type: "message", from: "ari", text: "the mini froze", at: NOW.toISOString() }])
+    expect((await picture(DM, after(NOW, 0.01))).text).toContain("- Ari: in Iceland, Dec 16 to Dec 23 (Ari said, Dec 21).")
+    expect((await picture(DM, day("2026-12-24"))).text).toContain("- Ari: home in Seattle (Ari said, Dec 21).")
+    // Two trips at once: the one that started last is where he is.
+    await correctImpression(friends, living, { about: { person: "oren" }, kind: "whereabouts", text: "in Iceland", from: "2026-12-16", until: "2026-12-23", askedBy: "oren", now: day("2026-12-15") })
+    await correctImpression(friends, living, { about: { person: "oren" }, kind: "whereabouts", text: "in Reykjavik", from: "2026-12-20", until: "2026-12-22", askedBy: "oren", now: day("2026-12-15") })
+    await say("imessage:oren", "direct", [{ type: "message", from: "oren", text: "hi", at: NOW.toISOString() }])
+    expect((await picture("imessage:oren", after(NOW, 0.01))).text).toContain("- Oren: in Reykjavik, Dec 20 to Dec 22 (Oren said, Dec 15).")
+    // Between two with no end, the one said last wins.
+    await correctImpression(friends, living, { about: { person: "ari" }, kind: "whereabouts", text: "at his mom's", askedBy: "ari", now: day("2026-12-24") })
+    expect((await picture(DM, after(day("2026-12-24"), 1))).text).toContain("- Ari: at his mom's (Ari said, Dec 24).")
+  })
+
   it("leaves agents out, takes the most trusted of two records with one name, and stays quiet when nothing physical is said", async () => {
     await friends.put("stray-ari", person("stray-ari", "ari", "stranger"))
     await friends.put("ouroboros", person("ouroboros", "Ouroboros", "family", [], { externalIds: [{ provider: "a2a", externalId: "did:key:z", linkedAt: NOW.toISOString() }] }))
