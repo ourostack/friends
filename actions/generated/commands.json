@@ -469,21 +469,144 @@
       }
     },
     {
-      "name": "resolve-room",
-      "summary": "Resolve a room (a group's external id) into its members, each with their trust context and how they're known (direct/group_only). Pure read.",
+      "name": "observe",
+      "summary": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, how many events await reflection (unreflected) and dreamDue.",
+      "effect": "private",
+      "flags": {
+        "room": {
+          "type": "string",
+          "description": "the room's id: a group's external id, or the 1:1 chat's id",
+          "required": true
+        },
+        "room-name": {
+          "type": "string",
+          "description": "the room's display name"
+        },
+        "room-kind": {
+          "type": "enum",
+          "description": "group or direct (1:1); default group",
+          "values": [
+            "group",
+            "direct"
+          ]
+        },
+        "events": {
+          "type": "string",
+          "description": "events [{ type: message|reaction|rest|followed_up, from, to?: [party], at?: ISO, messageId?, replyTo?, text?, reaction?, impressionId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId, as JSON.",
+          "required": true
+        }
+      }
+    },
+    {
+      "name": "perceive",
+      "summary": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and to whom, whether anything is waiting on you (yourTurn), tempo and your share of it, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
       "effect": "private",
       "readOnly": true,
       "flags": {
-        "group-external-id": {
+        "room": {
           "type": "string",
-          "description": "the group's external id (e.g. group:project;+;g1)",
+          "description": "the room's id, as given to observe",
           "required": true
         },
-        "channel": {
+        "self": {
           "type": "string",
-          "description": "channel lens for the trust explanation (default mcp)"
+          "description": "your own name, so a message that names you counts as addressed to you"
         }
       }
+    },
+    {
+      "name": "impressions",
+      "summary": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in.",
+      "effect": "private",
+      "readOnly": true,
+      "flags": {
+        "person": {
+          "type": "string",
+          "description": "the friend id the impressions are about"
+        },
+        "room": {
+          "type": "string",
+          "description": "the room id the impressions are about"
+        },
+        "asked-by": {
+          "type": "string",
+          "description": "who is asking, when it is a person (friend id or provider:externalId); omit when you are asking yourself"
+        }
+      }
+    },
+    {
+      "name": "correct",
+      "summary": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind time_zone (text an IANA zone like Europe/Lisbon) or quiet_hours (text like 22-7, local hours) sets their clock instead; a room takes time_zone only. Saying the same thing again confirms it. A room norm someone states (\"here you're a participant, not an assistant\") is kind norm about the room. Returns before (when replacing) and after. Trust stays as it is.",
+      "effect": "private",
+      "flags": {
+        "person": {
+          "type": "string",
+          "description": "the friend id it is about"
+        },
+        "room": {
+          "type": "string",
+          "description": "the room id it is about"
+        },
+        "text": {
+          "type": "string",
+          "description": "what is true, in their words",
+          "required": true
+        },
+        "kind": {
+          "type": "enum",
+          "description": "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
+          "values": [
+            "trait",
+            "preference",
+            "norm",
+            "matters",
+            "follow_up",
+            "time_zone",
+            "quiet_hours"
+          ]
+        },
+        "replaces": {
+          "type": "string",
+          "description": "the id of the impression they are correcting"
+        },
+        "asked-by": {
+          "type": "string",
+          "description": "who is correcting, when it is a person"
+        },
+        "evidence": {
+          "type": "string",
+          "description": "where they said it: { room, observationId }, as JSON."
+        }
+      }
+    },
+    {
+      "name": "forget",
+      "summary": "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "effect": "private",
+      "flags": {
+        "person": {
+          "type": "string",
+          "description": "the friend id"
+        },
+        "room": {
+          "type": "string",
+          "description": "the room id"
+        },
+        "impression": {
+          "type": "string",
+          "description": "one impression's id; omit to forget everything about the subject"
+        },
+        "asked-by": {
+          "type": "string",
+          "description": "who is asking, when it is a person"
+        }
+      }
+    },
+    {
+      "name": "keep-up",
+      "summary": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared that are due within two days. text says it in a few lines. Close a follow-up with observe type followed_up.",
+      "effect": "private",
+      "readOnly": true
     },
     {
       "name": "share-profile",

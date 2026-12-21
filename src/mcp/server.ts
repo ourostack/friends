@@ -11,6 +11,7 @@ import type { FriendStore } from "../store"
 import type { GrantStore } from "../grant-store"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink } from "../audit"
+import type { LivingContext } from "./dispatch"
 import { getToolSchemas } from "./schemas"
 import { dispatchTool } from "./dispatch"
 import type { ControlPlaneContext } from "./dispatch"
@@ -46,6 +47,9 @@ export interface FriendsMcpServerOptions {
   /** Optional WHO/WHENCE context for audited mutations. Defaults to the stdio
    * owner-only boundary (finding 3-A) when omitted. */
   controlContext?: ControlPlaneContext
+  /** Optional rooms and impressions store. When omitted, the living tools (observe, perceive, impressions,
+   * correct, forget, keep_up) report `unsupported`. */
+  living?: LivingContext
   stdin: NodeJS.ReadableStream
   stdout: NodeJS.WritableStream
 }
@@ -56,7 +60,7 @@ export interface FriendsMcpServer {
 }
 
 export function createFriendsMcpServer(options: FriendsMcpServerOptions): FriendsMcpServer {
-  const { store, grants, missions, audit, controlContext, stdin, stdout } = options
+  const { store, grants, missions, audit, controlContext, living, stdin, stdout } = options
   let buffer = ""
   let running = false
   let useContentLengthFraming = true
@@ -197,7 +201,7 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
     const toolName = params.name ?? ""
     const toolArgs = params.arguments ?? {}
     try {
-      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext)
+      const { result, isError } = await dispatchTool(store, toolName, toolArgs, grants, missions, audit, controlContext, living)
       writeResponse({
         jsonrpc: "2.0",
         id: request.id!,

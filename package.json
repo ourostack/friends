@@ -1,7 +1,7 @@
 {
   "name": "@ouro.bot/friends",
-  "version": "0.1.0-alpha.36",
-  "description": "The who's-who / identity / relationship substrate for agents — trust ladder (family/friend/acquaintance/stranger), multi-party and multi-agent, consumed via the FriendStore interface + FriendResolver.",
+  "version": "0.1.0-alpha.37",
+  "description": "Making and keeping friends, for any agent in any harness: who's who and how far each is trusted (an assigned trust ladder), rooms as first-class as people, impressions that live like memories, everyone's local time, and keeping in touch.",
   "license": "Apache-2.0",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

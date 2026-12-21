@@ -16,9 +16,16 @@
       "set_preference",
       "record_interaction",
       "upsert_group",
-      "resolve_room",
       "channel_caps",
       "whoami"
+    ],
+    "friends-living": [
+      "observe",
+      "perceive",
+      "impressions",
+      "correct",
+      "forget",
+      "keep_up"
     ],
     "friends-trust": [
       "describe_trust",

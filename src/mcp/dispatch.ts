@@ -39,7 +39,8 @@ import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
-import { resolveRoom } from "../room"
+import { observe, perceive, askImpressions, correctImpression, forget, keepUp } from "../living"
+import type { LivingStore, ObserveEvent, RoomKind, Subject } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
 import { grantShare, isIsoDate, revokeShare, listShares } from "../grants"
@@ -57,6 +58,34 @@ import { prepareMissionResult, importMissionResult, isValidMissionRequestId, isV
 import type { MissionResultEnvelope } from "../types"
 
 type Args = Record<string, unknown>
+
+/** The rooms-and-impressions store the living tools use. */
+export interface LivingContext {
+  store: LivingStore
+}
+
+/** A person (`person`, a friend id) or a room (`room`, its id): the subject of an impression door. */
+function subjectArg(args: Args): Subject | DispatchResult {
+  const person = coerceOptionalString(args.person)?.trim()
+  const room = coerceOptionalString(args.room)?.trim()
+  if (person && !room) return { person }
+  if (room && !person) return { room }
+  return { result: { ok: false, status: "invalid", message: "name exactly one subject: person (a friend id) or room (a room id)" }, isError: true }
+}
+
+function isDispatchResult(value: Subject | DispatchResult): value is DispatchResult {
+  return "isError" in value
+}
+
+/** A library result: `ok:false` is the tool's error. */
+function outcome(result: { ok: boolean }): DispatchResult {
+  return { result, isError: !result.ok }
+}
+
+const NO_LIVING: DispatchResult = {
+  result: { ok: false, status: "unsupported", message: "this server has no rooms-and-impressions store; start friends-mcp with --dir, or pass living to createFriendsMcpServer" },
+  isError: true,
+}
 
 export interface DispatchResult {
   result: unknown
@@ -279,6 +308,7 @@ export async function dispatchTool(
   missions?: MissionStore,
   audit?: AuditSink,
   controlContext?: ControlPlaneContext,
+  living?: LivingContext,
 ): Promise<DispatchResult> {
   emitNervesEvent({
     component: "clients",
@@ -682,30 +712,63 @@ export async function dispatchTool(
       return { result: getChannelCapabilities(channel), isError: false }
     }
 
-    case "resolve_room": {
-      const groupExternalId = coerceString(args.groupExternalId).trim()
-      if (groupExternalId === "") {
-        return {
-          result: { ok: false, status: "invalid", message: "resolve_room needs a non-empty groupExternalId" },
-          isError: true,
-        }
+    case "observe": {
+      if (!living) return NO_LIVING
+      const events = parseMaybeJson<ObserveEvent[]>(args.events) ?? args.events
+      const kind = coerceOptionalString(args.roomKind)
+      if (kind !== undefined && kind !== "group" && kind !== "direct") {
+        return { result: { ok: false, status: "invalid", message: "roomKind must be group or direct" }, isError: true }
       }
-      const view = await resolveRoom(
-        store,
-        groupExternalId,
-        (coerceOptionalString(args.channel) ?? "mcp") as Parameters<typeof resolveRoom>[2],
+      return outcome(
+        await observe(store, living.store, {
+          room: { id: coerceString(args.room), name: coerceOptionalString(args.roomName), kind: kind as RoomKind | undefined },
+          events: events as ObserveEvent[],
+        }),
       )
-      if (view.members.length === 0) {
-        return {
-          result: {
-            ok: false,
-            status: "not_found",
-            message: `no known room for groupExternalId '${groupExternalId}'; call upsert_group with participants to link a room first`,
-          },
-          isError: true,
-        }
+    }
+
+    case "perceive": {
+      if (!living) return NO_LIVING
+      return outcome(await perceive(store, living.store, { room: coerceString(args.room), self: coerceOptionalString(args.self) }))
+    }
+
+    case "impressions": {
+      if (!living) return NO_LIVING
+      const about = subjectArg(args)
+      if (isDispatchResult(about)) return about
+      return outcome(await askImpressions(store, living.store, { about, askedBy: coerceOptionalString(args.askedBy) }))
+    }
+
+    case "correct": {
+      if (!living) return NO_LIVING
+      const about = subjectArg(args)
+      if (isDispatchResult(about)) return about
+      const evidence = parseMaybeJson<{ room: string; observationId: string }>(args.evidence) ?? (args.evidence as { room: string; observationId: string } | undefined)
+      if (evidence !== undefined && (typeof evidence.room !== "string" || typeof evidence.observationId !== "string")) {
+        return { result: { ok: false, status: "invalid", message: "evidence must be { room, observationId }: where they said it" }, isError: true }
       }
-      return { result: view, isError: false }
+      return outcome(
+        await correctImpression(store, living.store, {
+          about,
+          text: coerceString(args.text),
+          kind: coerceOptionalString(args.kind) as Parameters<typeof correctImpression>[2]["kind"],
+          replaces: coerceOptionalString(args.replaces),
+          askedBy: coerceOptionalString(args.askedBy),
+          evidence,
+        }),
+      )
+    }
+
+    case "forget": {
+      if (!living) return NO_LIVING
+      const about = subjectArg(args)
+      if (isDispatchResult(about)) return about
+      return outcome(await forget(store, living.store, { about, impression: coerceOptionalString(args.impression), askedBy: coerceOptionalString(args.askedBy) }))
+    }
+
+    case "keep_up": {
+      if (!living) return NO_LIVING
+      return outcome(await keepUp(store, living.store))
     }
 
     case "share_profile": {

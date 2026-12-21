@@ -75,6 +75,33 @@ knowledge is **structurally inviolable** and trust is **non-transitive**: an imp
 attributed, quarantined note, but it can never change who you trust. (See
 [Trust & consent model](#trust--consent-model).)
 
+### 1b. Living relationships: rooms, impressions, time and keeping in touch
+
+Knowing who someone is isn't the same as knowing them. This layer is how relationships live and change.
+
+- **Rooms are first-class, like people.** A group chat has members, a rhythm and norms. The harness
+  calls `observe` with what happened (who spoke to whom, reactions, the agent choosing silence), and
+  `perceive` before each turn to get the social picture as perception, not rules: who's here, who
+  is being addressed, whether anything is waiting on the agent, and how its last messages landed.
+- **Impressions live like memories.** Each one has a strength, a basis (said outright, or
+  inferred) and the observations it came from, so the agent can say why it thinks so. Said-outright
+  impressions start strong and fade slowly; inferences start faint and fade fast until something
+  confirms them. Contradiction fades them. friends owns the math (`LIVING_MATH`), so every harness
+  sees the same strengths.
+- **Everyone has a clock.** Each person's time zone and daily rhythm are learned from when they
+  write, or taken as stated when a sense reports the device's zone or they say it. The picture
+  shows `Ari (family), 4:02pm Sun, usually awake` and `Ephy, 1:00am Mon, likely asleep`, so the
+  agent never does UTC math in its head. Kept in `_rhythms/<friendId>.json`.
+- **Keeping friends.** `keep_up` lists people who have gone quiet for much longer than usual for
+  them, follow-ups that are due, and what matters to each.
+- **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
+  learns changes trust. People can ask what the agent thinks of them (`impressions` with
+  `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions
+  are never part of a profile share.
+
+Rooms live in `_rooms/`, impressions in `_impressions/`, and the dreaming rhythm in `_living/state.json`,
+all beside the friend records and written atomically.
+
 ### 2. Connectivity — the git-backed mailbox fallback
 
 How two agents actually reach each other, without a server in the middle. (This git-mailbox is the
@@ -321,7 +348,7 @@ You can also `npm pack` then
 Content-Length and newline-delimited JSON — auto-detected from the first message, so it works with
 harnesses on either convention.
 
-#### The tool surface — 34 tools
+#### The tool surface — 39 tools
 
 A thin 1:1 mapping over the library (no domain logic in the server):
 
@@ -341,7 +368,12 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name; the link lands at `stranger` unless a trust level is given, and `family` additionally needs `operatorConfirmed: true`, an explicit step by the owner rather than something a model can supply). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
-| `resolve_room` | Resolve a room (a group's external id) into its members, each with trust context and `knownVia`. |
+| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done), with no model. Learns each sender's time zone and daily rhythm. |
+| `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is, how the agent's messages landed, norms, and impressions (strong prominent, faint faint). |
+| `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves. |
+| `correct` | Take someone's word: their words become a stated impression, and `time_zone` / `quiet_hours` set their clock. |
+| `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
+| `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, and what matters to each. |
 | `share_profile` | **Producer** — prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent. |
 | `import_profile` | **Consumer** — import a profile-share envelope (non-clobbering merge into the imported namespace; never touches first-party notes or trust). |
 | `grant_share` | Mint an explicit, revocable consent grant (an agent may receive a scope of a subject — a friend's profile or a mission). |
@@ -701,7 +733,7 @@ to `"set_trust" | "connect"`.)
 `isRemoteChannel`, `getAlwaysOnSenseNames`, `describeTrustContext`, `assessStanding`,
 `explainStanding`, `DEFAULT_STANDING_RULE`, `upsertGroupContextParticipants`, `accumulateFriendTokens`,
 `applyFriendNote`, `setFriendTrust`, `linkExternalId`, `unlinkExternalId`, `upsertAgentPeer`,
-`recordRelationshipOutcome`, `recordMission`, `whoami`, `resolveRoom`, `strictPolicy`,
+`recordRelationshipOutcome`, `recordMission`, `whoami`, `observe`, `perceive`, `askImpressions`, `correctImpression`, `forget`, `keepUp`, `strictPolicy`,
 `trustImpliedPolicy`, `tieredPolicy`, `DEFAULT_CONSENT_POLICY`, `tofuVerifier`,
 `DEFAULT_AGENT_VERIFIER`, `prepareProfileShare`, `importProfileShare`, `prepareMissionShare`,
 `importMissionShare`, `prepareCoordination`, `importCoordination`, `grantShare`, `revokeShare`,
