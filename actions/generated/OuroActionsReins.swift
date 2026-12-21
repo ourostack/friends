@@ -101,6 +101,10 @@ extension KeepUpInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
+extension ReflectInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["room": .string, "depth": .oneOf(["quick", "deep"]), "every": .string], required: []) }
+}
+
 extension ShareProfileInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "toAgentId": .string, "scope": .oneOf(["name", "identity", "notes:safe", "notes:all", "outcomes"]), "proof": .string], required: ["friendId", "toAgentId", "scope"]) }
 }
@@ -280,6 +284,11 @@ extension ReinsAction {
     /// Keep up: See who you have drifted from and what you said you would follow up on.
     public static func keepUp() -> ReinsAction {
         ReinsAction("keepUp", "Keep up", input: KeepUpInput.self) { input in _ = try await KeepUpAction.run(input) }
+    }
+
+    /// Reflect: Turn what happened into impressions: a quick pass on a room that just went quiet, or a deep pass (dreaming) over everything.
+    public static func reflect() -> ReinsAction {
+        ReinsAction("reflect", "Reflect", input: ReflectInput.self) { input in _ = try await ReflectAction.run(input) }
     }
 
     /// Share profile: Prepare a profile to send to another agent, within your consent.

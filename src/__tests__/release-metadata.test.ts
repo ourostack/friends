@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.37"
+const expectedVersion = "0.1.0-alpha.38"
 const expectedChanges = [
-  "Friends is now about making and keeping friends (#937, #938, #939). Rooms are first-class: observe records what happens in a group or 1:1 (messages, reactions, the agent's silences, follow-ups done) without a model, and perceive serves the social picture before a turn: who's here, whose turn it is, how the agent's messages landed, the room's norms, each member's local time and whether they are likely awake or asleep, and the agent's impressions of them, strong ones prominent and weak ones faint. Impressions live like memories: stated ones start strong and fade slowly, inferred ones start tentative and fade fast, confirmation strengthens them and contradiction fades them. impressions answers what do you think of me with the why, correct takes someone's word (including their time zone and quiet hours), forget drops an impression or everything about a person or room, and keep_up lists people who have drifted and follow-ups due. Each person's time zone and daily rhythm are learned from when they write and kept in _rhythms/<friendId>.json. Learning never changes trust. resolve_room is replaced by perceive.",
+  "Reflection, at two speeds (#940). reflect with a room is the quick pass after a conversation goes quiet: a cheap model reads the room's new observations and proposes impressions with evidence. reflect with no room is dreaming: a stronger model merges duplicates, contradicts what newer observations disprove and adds follow-ups, and faded impressions are let go. friends owns no model: it uses a think callback, or MCP sampling when the client offers it (quick asks for cheap and fast, deep for capable), and otherwise hands the brief back so the agent can think it through and return proposals. Every proposal is checked against the record (known subject, real evidence, said outright only when the person said it), and trust is never touched. reflect {every} sets how often to dream (6h, 1d, 90m, off).",
 ]
 
 describe("release metadata", () => {

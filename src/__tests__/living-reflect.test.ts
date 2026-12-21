@@ -1,0 +1,413 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { mkdtempSync, rmSync } from "fs"
+import { tmpdir } from "os"
+import { join } from "path"
+import { PassThrough } from "stream"
+
+import { FileLivingStore, observe, reflect, parseProposals, correctImpression, strengthAt } from "../index"
+import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkRequest } from "../index"
+import { newImpression } from "../living/impressions"
+import { dispatchTool } from "../mcp/dispatch"
+import { createFriendsMcpServer } from "../mcp/server"
+
+const T0 = new Date("2026-12-20T16:00:00.000Z")
+const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000).toISOString()
+const days = (n: number) => new Date(T0.getTime() + n * 86_400_000)
+const ROOM = "group:imessage;+;chat1"
+
+class MemoryStore implements FriendStore {
+  readonly records = new Map<string, FriendRecord>()
+  constructor(initial: FriendRecord[]) {
+    for (const f of initial) this.records.set(f.id, f)
+  }
+  async get(id: string) {
+    return this.records.get(id) ?? null
+  }
+  async put(id: string, record: FriendRecord) {
+    this.records.set(id, record)
+  }
+  async delete(id: string) {
+    this.records.delete(id)
+  }
+  async findByExternalId() {
+    return null
+  }
+  async listAll() {
+    return [...this.records.values()]
+  }
+}
+
+const person = (id: string, name: string, trustLevel: FriendRecord["trustLevel"] = "friend"): FriendRecord => ({
+  id,
+  name,
+  trustLevel,
+  externalIds: [],
+  tenantMemberships: [],
+  toolPreferences: {},
+  notes: {},
+  totalTokens: 0,
+  createdAt: T0.toISOString(),
+  updatedAt: T0.toISOString(),
+  schemaVersion: 1,
+})
+
+let dir: string
+let living: FileLivingStore
+let friends: MemoryStore
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "friends-reflect-"))
+  living = new FileLivingStore(dir)
+  friends = new MemoryStore([person("ari", "Ari", "family"), person("ephy", "Ephy")])
+  await say([
+    { type: "message", from: "ari", text: "I'm interviewing at Stripe on Friday", at: at(0) },
+    { type: "message", from: "ephy", text: "Ari always overprepares lol", at: at(1) },
+    { type: "message", from: "agent", messageId: "a1", text: "good luck!! 🎉🎉", at: at(2) },
+    { type: "message", from: "ari", replyTo: "a1", text: "no emojis please", at: at(3) },
+  ])
+})
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+async function say(events: ObserveEvent[], now = T0) {
+  const r = await observe(friends, living, { room: { id: ROOM, name: "Consciousness TBD" }, events, now })
+  if (!r.ok) throw new Error(r.message)
+}
+
+/** A model lane that answers with the given proposals and remembers what it was asked. */
+function lane(answer: unknown[] | string) {
+  const asked: ThinkRequest[] = []
+  const think: Think = async (request) => {
+    asked.push(request)
+    return typeof answer === "string" ? answer : `Here's what I'd remember:\n${JSON.stringify(answer)}\nThat's all.`
+  }
+  return { think, asked }
+}
+
+const ev = (observationId: string) => [{ room: ROOM, observationId }]
+
+describe("quick pass", () => {
+  it("reads the room that went quiet with the cheap lane, and applies checked proposals", async () => {
+    const { think, asked } = lane([
+      { op: "add", about: { person: "ari" }, kind: "follow_up", text: "ask how the Stripe interview went", evidence: ev("o1"), dueAt: "2026-12-26" },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "overprepares", evidence: ev("o2") },
+      { op: "add", about: { person: "ari" }, kind: "preference", text: "no emojis", evidence: ev("o4") },
+      { op: "add", about: { room: ROOM }, kind: "norm", text: "playful teasing is normal here", evidence: ev("o2") },
+    ])
+    const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(r).toMatchObject({ ok: true, status: "reflected", depth: "quick", room: ROOM, applied: { added: 4 }, rejected: [] })
+    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 1500 })
+    expect(asked[0].prompt).toContain('Ari = "ari"')
+    expect(asked[0].prompt).toContain('o4 2026-12-20T16:03:00.000Z Ari (reply to a1): "no emojis please" [style_request]')
+    expect(asked[0].prompt).toContain("o3 2026-12-20T16:02:00.000Z you")
+    expect(asked[0].system).not.toContain("deep pass")
+
+    const ari = await living.getImpressions({ person: "ari" })
+    const byText = (text: string) => ari.find((i) => i.text === text)!
+    // What Ari said himself is said outright; what Ephy said about him is an inference.
+    expect(byText("no emojis")).toMatchObject({ basis: "stated", evidence: [{ quote: "no emojis please" }] })
+    expect(byText("overprepares")).toMatchObject({ basis: "inferred" })
+    expect(byText("ask how the Stripe interview went")).toMatchObject({ kind: "follow_up", dueAt: "2026-12-26T00:00:00.000Z" })
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBe(at(3))
+
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toEqual({ ok: true, status: "nothing_new", depth: "quick", room: ROOM })
+  })
+
+  it("strengthens what it already thought, and fades what new observations contradict", async () => {
+    const old = newImpression({ about: { person: "ari" }, kind: "trait", text: "Overprepares", basis: "inferred", evidence: [], now: T0 })
+    const wrong = newImpression({ about: { person: "ari" }, kind: "preference", text: "loves emojis", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "ari" }, () => [old, wrong])
+    const norm = newImpression({ about: { room: ROOM }, kind: "norm", text: "teasing is fine", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ room: ROOM }, () => [norm])
+    const { think, asked } = lane([
+      { op: "confirm", impression: norm.id, evidence: ev("o2") },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "overprepares", evidence: ev("o2") },
+      { op: "contradict", impression: wrong.id, evidence: ev("o4") },
+      { op: "confirm", impression: old.id, evidence: ev("o1") },
+    ])
+    const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(r).toMatchObject({ applied: { added: 1, contradicted: 1, confirmed: 2 } })
+    expect(await living.getImpressions({ room: ROOM })).toEqual([expect.objectContaining({ basis: "inferred", confirmations: 1 })])
+    expect(asked[0].prompt).toContain(`${wrong.id} about person "ari" (Ari): preference, inferred, strength 0.30: loves emojis`)
+    const after = await living.getImpressions({ person: "ari" })
+    expect(after).toHaveLength(2)
+    const kept = after.find((i) => i.id === old.id)!
+    expect(kept.confirmations).toBe(2)
+    expect(kept.basis).toBe("stated") // the second confirmation was Ari himself speaking
+    expect(kept.evidence.map((e) => e.observationId)).toEqual(["o2", "o1"])
+    expect(strengthAt(after.find((i) => i.id === wrong.id)!, T0)).toBeCloseTo(0.12)
+  })
+
+  it("rejects proposals it cannot check, and says why", async () => {
+    const stated = newImpression({ about: { person: "ari" }, kind: "preference", text: "short replies", basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "ari" }, () => [stated])
+    const { think } = lane([
+      { op: "add", about: { person: "zed" }, kind: "trait", text: "x", evidence: ev("o1") },
+      { op: "add", about: { room: "group:nowhere" }, kind: "norm", text: "x", evidence: ev("o1") },
+      { op: "add", about: {}, kind: "trait", text: "x", evidence: ev("o1") },
+      { op: "add", about: { person: "ari" }, kind: "health", text: "x", evidence: ev("o1") },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "  ", evidence: ev("o1") },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "made up", evidence: [{ room: ROOM, observationId: "o99" }, { room: 1 }, null] },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "no evidence" },
+      { op: "confirm", impression: "i-none", evidence: ev("o1") },
+      { op: "contradict", impression: stated.id },
+      { op: "merge", impressions: [stated.id] },
+      { op: "drop", impression: stated.id },
+      { op: "drop", impression: "i-none" },
+      { op: "rewrite" },
+      null,
+    ])
+    const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    if (r.status !== "reflected") throw new Error(r.status)
+    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0 })
+    expect(r.rejected.map((x) => x.reason)).toEqual([
+      "no person zed is known",
+      "no room group:nowhere is known",
+      "about must be { person } or { room }",
+      "kind must be trait, preference, norm, matters or follow_up",
+      "text is empty",
+      "an impression needs evidence: observation ids from the brief",
+      "an impression needs evidence: observation ids from the brief",
+      "impression is not one of the ids in the brief",
+      "contradict needs evidence: observation ids from the brief",
+      "merge needs two or more impression ids from the brief",
+      "something said outright stays until they correct it or ask to forget it",
+      "impression is not one of the ids in the brief",
+      "op must be add, confirm, contradict, merge or drop",
+      "op must be add, confirm, contradict, merge or drop",
+    ])
+    expect(await living.getImpressions({ person: "ari" })).toEqual([stated])
+  })
+
+  it("never changes anyone's trust", async () => {
+    const before = JSON.stringify([...friends.records.values()])
+    const { think } = lane([{ op: "add", about: { person: "ari" }, kind: "trait", text: "should be trusted as family", evidence: ev("o1") }])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    await reflect(friends, living, { depth: "deep", now: T0 }, think)
+    expect(JSON.stringify([...friends.records.values()])).toBe(before)
+  })
+})
+
+describe("the brief", () => {
+  it("describes every kind of observation, and accepts evidence from another room", async () => {
+    await say([
+      { type: "message", from: "ari", to: ["ephy", "agent"], text: "dinner sat?", at: at(10) },
+      { type: "reaction", from: "ephy", replyTo: "a1", reaction: "👍", at: at(11) },
+      { type: "rest", from: "agent", at: at(12) },
+      { type: "followed_up", from: "agent", impressionId: "i-x", at: at(13) },
+      { type: "message", from: "imessage-handle:+1555", text: "who's this", at: at(14) },
+    ])
+    await observe(friends, living, { room: { id: "dm:ari", kind: "direct" }, events: [{ type: "message", from: "ari", text: "between us: I'm nervous", at: at(15) }], now: T0 })
+    const deep = await reflect(friends, living, { depth: "deep", now: T0 })
+    expect(deep.status === "needs_thought" && deep.prompt).toContain('## Room "dm:ari", direct')
+    expect(deep.status === "needs_thought" && deep.prompt).toContain('## Room "group:imessage;+;chat1" (Consciousness TBD), group')
+    const { think, asked } = lane([
+      { op: "add", about: { person: "ari" }, kind: "trait", text: "nervous about the interview", evidence: [{ room: "dm:ari", observationId: "o1" }] },
+      { op: "add", about: { person: "ephy" }, kind: "trait", text: "supportive", evidence: ev("o6") },
+      { op: "add", about: { person: "ari" }, kind: "trait", text: 5, evidence: ev("o1") },
+      { op: "confirm", impression: 5 },
+      { op: "drop", impression: ["x"] },
+      { op: "merge", impressions: "x" },
+    ])
+    const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(r).toMatchObject({ applied: { added: 2 } })
+    const prompt = asked[0].prompt
+    expect(prompt).toContain('o5 2026-12-20T16:10:00.000Z Ari to Ephy, you: "dinner sat?"')
+    expect(prompt).toContain("o6 2026-12-20T16:11:00.000Z Ephy reacted 👍 (reply to a1)")
+    expect(prompt).toContain("o7 2026-12-20T16:12:00.000Z you chose to stay quiet")
+    expect(prompt).toContain("o8 2026-12-20T16:13:00.000Z you followed up on i-x")
+    expect(prompt).toContain('o9 2026-12-20T16:14:00.000Z imessage-handle:+1555: "who\'s this"')
+    const ephy = await living.getImpressions({ person: "ephy" })
+    expect(ephy[0].evidence[0]).toEqual({ room: ROOM, observationId: "o6", at: at(11) })
+  })
+})
+
+describe("thinking it through yourself", () => {
+  it("hands back the brief when no model is wired, then takes the agent's own proposals", async () => {
+    const brief = await reflect(friends, living, { room: ROOM, now: T0 })
+    expect(brief).toMatchObject({ ok: true, status: "needs_thought", depth: "quick" })
+    if (brief.status !== "needs_thought") throw new Error(brief.status)
+    expect(brief.prompt).toContain("I'm interviewing at Stripe")
+    expect(brief.next).toContain(`room "${ROOM}" and depth "quick" and proposals`)
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
+
+    const answer = JSON.stringify([{ op: "add", about: { person: "ari" }, kind: "matters", text: "the Stripe interview", evidence: ev("o1") }])
+    expect(await reflect(friends, living, { room: ROOM, proposals: answer, now: T0 })).toMatchObject({ status: "reflected", applied: { added: 1 } })
+    const deep = await reflect(friends, living, { depth: "deep", now: T0 })
+    expect(deep.status === "needs_thought" && deep.next).toContain('with depth "deep" and proposals')
+  })
+
+  it("refuses what it cannot read", async () => {
+    expect(await reflect(friends, living, { room: ROOM, proposals: "I think Ari is nice" })).toMatchObject({ status: "invalid" })
+    expect(await reflect(friends, living, { room: ROOM, proposals: "[not json]" })).toMatchObject({ status: "invalid" })
+    expect(await reflect(friends, living, { room: ROOM, depth: "medium" as never })).toMatchObject({ status: "invalid", message: "depth must be quick or deep" })
+    expect(await reflect(friends, living, { depth: "quick" })).toMatchObject({ status: "invalid" })
+    expect(await reflect(friends, living, { room: " ", depth: "quick" })).toMatchObject({ status: "invalid" })
+    expect(await reflect(friends, living, { room: "group:none" })).toMatchObject({ status: "not_found" })
+    expect(parseProposals([1])).toEqual([1])
+    expect(parseProposals('{"op":"add"}')).toBeNull()
+    expect(parseProposals("] [")).toBeNull()
+    expect(parseProposals('["a"] and ["b"]')).toBeNull()
+    expect(parseProposals('"[1]"')).toEqual([1])
+    expect(parseProposals(7)).toBeNull()
+  })
+})
+
+describe("dreaming", () => {
+  it("consolidates with the strong lane, lets faded impressions go, and keeps its own rhythm", async () => {
+    const a = newImpression({ about: { person: "ari" }, kind: "trait", text: "careful", basis: "inferred", evidence: [], now: T0 })
+    const b = { ...newImpression({ about: { person: "ari" }, kind: "trait", text: "thorough", basis: "stated", evidence: [], now: T0 }), confirmations: 2 }
+    const guess = newImpression({ about: { person: "ari" }, kind: "trait", text: "anxious", basis: "inferred", evidence: [], now: T0 })
+    const faded = { ...newImpression({ about: { person: "ephy" }, kind: "trait", text: "old news", basis: "inferred", evidence: [], now: T0 }), strength: 0.01 }
+    const done = { ...newImpression({ about: { person: "ephy" }, kind: "follow_up", text: "ask about the move", basis: "inferred", evidence: [], now: T0 }), doneAt: T0.toISOString() }
+    const roomNote = newImpression({ about: { room: ROOM }, kind: "norm", text: "teasing", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "ari" }, () => [a, b, guess])
+    await living.updateImpressions({ person: "ephy" }, () => [faded, done])
+    await living.updateImpressions({ room: ROOM }, () => [roomNote])
+    const { think, asked } = lane([
+      { op: "merge", impressions: [a.id, b.id], text: "careful and thorough" },
+      { op: "merge", impressions: [guess.id, roomNote.id] },
+      { op: "merge", impressions: [guess.id, "i-none"] },
+      { op: "drop", impression: guess.id },
+    ])
+    const r = await reflect(friends, living, { now: T0 }, think)
+    expect(r).toMatchObject({ status: "reflected", depth: "deep", applied: { merged: 1, dropped: 1 }, letGo: 2, nextDreamAt: days(1).toISOString() })
+    if (r.status !== "reflected") throw new Error(r.status)
+    expect(r.rejected.map((x) => x.reason)).toEqual(["merge only impressions about the same person or room", "merge needs two or more impression ids from the brief"])
+    expect(asked[0]).toMatchObject({ depth: "deep", maxTokens: 6000 })
+    expect(asked[0].system).toContain("deep pass")
+    expect(await living.getImpressions({ person: "ari" })).toEqual([
+      expect.objectContaining({ id: a.id, text: "careful and thorough", basis: "stated", confirmations: 3 }),
+    ])
+    expect(await living.getImpressions({ person: "ephy" })).toEqual([])
+    expect(await living.getState()).toEqual({ dreamEveryHours: 24, lastDreamAt: T0.toISOString() })
+    // A merge without new text keeps the first one's.
+    const c = newImpression({ about: { room: ROOM }, kind: "norm", text: "banter", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ room: ROOM }, (list) => [...list, c])
+    await reflect(friends, living, { depth: "deep", now: T0, proposals: [{ op: "merge", impressions: [roomNote.id, c.id], text: " " }] })
+    expect((await living.getImpressions({ room: ROOM })).map((i) => i.text)).toEqual(["teasing"])
+  })
+
+  it("lets the agent speed it up, slow it down, turn it off, or dream now", async () => {
+    expect(await reflect(friends, living, { every: "6h" })).toEqual({ ok: true, status: "rhythm", every: "6h", nextDreamAt: new Date(0).toISOString() })
+    expect(await reflect(friends, living, { every: "off" })).toEqual({ ok: true, status: "rhythm", every: "off" })
+    expect(await reflect(friends, living, { every: "sometimes" })).toMatchObject({ status: "invalid" })
+    expect(await reflect(friends, living, { every: 6 as unknown as string })).toMatchObject({ status: "invalid" })
+    const r = await reflect(friends, living, { every: "2d", depth: "deep", proposals: [], now: T0 })
+    expect(r).toMatchObject({ status: "reflected", nextDreamAt: days(2).toISOString() })
+    const observed = await observe(friends, living, { room: { id: ROOM }, events: [{ type: "rest", from: "agent" }], now: days(1) })
+    expect(observed.ok && observed.dreamDue).toBe(false)
+  })
+
+  it("sees nothing new in an empty world but still dreams", async () => {
+    const empty = new FileLivingStore(join(dir, "empty"))
+    const { think, asked } = lane([])
+    expect(await reflect(friends, empty, { now: T0 }, think)).toMatchObject({ status: "reflected", letGo: 0 })
+    expect(asked[0].prompt).toContain("# Current impressions\n(none)")
+    expect(asked[0].prompt).toContain("(none)")
+  })
+})
+
+describe("the server borrows the client's model through MCP sampling", () => {
+  function connect(options: { sampling: boolean; think?: Think; timeoutMs?: number }) {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const server = createFriendsMcpServer({
+      store: friends,
+      living: { store: living, ...(options.think ? { think: options.think } : {}) },
+      stdin,
+      stdout,
+      ...(options.timeoutMs ? { samplingTimeoutMs: { quick: options.timeoutMs, deep: options.timeoutMs } } : {}),
+    })
+    server.start()
+    const inbox: Array<Record<string, unknown>> = []
+    let waiters: Array<() => void> = []
+    stdout.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString().split("\n").filter(Boolean)) inbox.push(JSON.parse(line))
+      waiters.forEach((w) => w())
+      waiters = []
+    })
+    const next = async (match: (m: Record<string, unknown>) => boolean) => {
+      for (;;) {
+        const index = inbox.findIndex(match)
+        if (index >= 0) return inbox.splice(index, 1)[0]
+        await new Promise<void>((resolve) => waiters.push(resolve))
+      }
+    }
+    const send = (message: unknown) => stdin.write(JSON.stringify(message) + "\n")
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { capabilities: options.sampling ? { sampling: {} } : {} } })
+    return { send, next, stop: () => server.stop() }
+  }
+  const toolResult = (m: Record<string, unknown>) => JSON.parse((m.result as { content: Array<{ text: string }> }).content[0].text)
+
+  it("asks the client for a cheap model on a quick pass and applies its answer", async () => {
+    const c = connect({ sampling: true })
+    await c.next((m) => m.id === 1)
+    c.send({ jsonrpc: "2.0", method: "notifications/initialized" })
+    c.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    const ask = await c.next((m) => m.method === "sampling/createMessage")
+    expect(ask.params).toMatchObject({ includeContext: "none", maxTokens: 1500, modelPreferences: { costPriority: 0.9, intelligencePriority: 0.2 } })
+    c.send({ jsonrpc: "2.0", id: "someone-else", result: {} })
+    c.send({
+      jsonrpc: "2.0",
+      id: ask.id,
+      result: { role: "assistant", content: { type: "text", text: JSON.stringify([{ op: "add", about: { person: "ari" }, kind: "matters", text: "his interview", evidence: ev("o1") }]) } },
+    })
+    expect(toolResult(await c.next((m) => m.id === 2))).toMatchObject({ status: "reflected", applied: { added: 1 } })
+    c.stop()
+  })
+
+  it("gives up on a quick pass the client never answers", async () => {
+    const c = connect({ sampling: true, timeoutMs: 30 })
+    await c.next((m) => m.id === 1)
+    c.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    expect(toolResult(await c.next((m) => m.id === 2)).message).toBe("the client did not answer the quick reflection within 30ms")
+    c.stop()
+  })
+
+  it("asks for a strong model when dreaming, and reports a refusal or silence as a failure", async () => {
+    const c = connect({ sampling: true, timeoutMs: 50 })
+    await c.next((m) => m.id === 1)
+    c.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { depth: "deep" } } })
+    const ask = await c.next((m) => m.method === "sampling/createMessage")
+    expect(ask.params).toMatchObject({ maxTokens: 6000, modelPreferences: { intelligencePriority: 0.9 } })
+    c.send({ jsonrpc: "2.0", id: ask.id, error: { code: -1, message: "user declined" } })
+    expect(toolResult(await c.next((m) => m.id === 2))).toMatchObject({ status: "tool_failed", message: "the client refused sampling: user declined" })
+    c.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "reflect", arguments: { depth: "deep" } } })
+    const ignored = await c.next((m) => m.method === "sampling/createMessage")
+    c.send({ jsonrpc: "2.0", id: ignored.id, error: {} })
+    expect(toolResult(await c.next((m) => m.id === 3)).message).toBe("the client refused sampling: no reason given")
+    c.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "reflect", arguments: { depth: "deep" } } })
+    await c.next((m) => m.method === "sampling/createMessage")
+    expect(toolResult(await c.next((m) => m.id === 4)).message).toBe("the client did not answer the deep reflection within 50ms")
+    c.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    const empty = await c.next((m) => m.method === "sampling/createMessage")
+    c.send({ jsonrpc: "2.0", id: empty.id, result: {} })
+    expect(toolResult(await c.next((m) => m.id === 5))).toMatchObject({ status: "invalid" })
+    c.stop()
+  })
+
+  it("hands back the brief to a client without sampling, and prefers the harness's own lane", async () => {
+    const plain = connect({ sampling: false })
+    await plain.next((m) => m.id === 1)
+    plain.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    expect(toolResult(await plain.next((m) => m.id === 2))).toMatchObject({ status: "needs_thought" })
+    plain.stop()
+
+    const { think, asked } = lane([])
+    const own = connect({ sampling: true, think })
+    await own.next((m) => m.id === 1)
+    own.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    expect(toolResult(await own.next((m) => m.id === 2))).toMatchObject({ status: "reflected" })
+    expect(asked).toHaveLength(1)
+    own.stop()
+  })
+
+  it("is reachable through dispatch for in-process harnesses", async () => {
+    const { think } = lane([])
+    const r = await dispatchTool(friends, "reflect", { room: ROOM, depth: "quick" }, undefined, undefined, undefined, undefined, { store: living, think })
+    expect(r).toMatchObject({ isError: false, result: { status: "reflected" } })
+    const strong = (await correctImpression(friends, living, { about: { person: "ari" }, text: "kind", now: T0 })) as { after: Impression }
+    expect(strong.after.basis).toBe("stated")
+  })
+})

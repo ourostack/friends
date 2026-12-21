@@ -1,0 +1,376 @@
+// Reflection turns observations into impressions, at two speeds. A quick pass reads one room right after it goes quiet,
+// with a cheap model. A deep pass ("dreaming") reads everything with a stronger model: it consolidates duplicates,
+// reconciles contradictions and lets faded impressions go. friends never owns a model: the harness passes a `think`
+// callback (or the MCP client answers sampling requests), and with neither, reflect hands the brief back so the agent
+// can think it through itself and return its proposals.
+//
+// The model only proposes. friends checks every proposal against the record before applying it: the subject must be a
+// known person or an observed room, evidence must point at real observations, and an impression is "said outright"
+// only when the evidence is the person themselves speaking. Reflection never writes a friend record, so it never
+// touches trust.
+
+import { emitNervesEvent } from "../observability"
+import type { FriendStore } from "../store"
+import { isImpressionKind, newImpression } from "./impressions"
+import { confirm, contradict, strengthAt, LIVING_MATH } from "./math"
+import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
+import type { LivingStore } from "./store"
+import { subjectKey } from "./store"
+import type { Evidence, Impression, ImpressionKind, Observation, RoomLog, Subject } from "./types"
+import { AGENT, EVIDENCE_LIMIT, QUOTE_LIMIT } from "./types"
+
+export type ThinkDepth = "quick" | "deep"
+
+export interface ThinkRequest {
+  depth: ThinkDepth
+  system: string
+  prompt: string
+  maxTokens: number
+}
+
+/** The harness's model lane: quick is a cheap model, deep a stronger one. Returns the model's text. */
+export type Think = (request: ThinkRequest) => Promise<string>
+
+export type Proposal =
+  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string }
+  | { op: "confirm" | "contradict"; impression: string; evidence: Array<{ room: string; observationId: string }> }
+  | { op: "merge"; impressions: string[]; text?: string }
+  | { op: "drop"; impression: string }
+
+export interface ReflectInput {
+  /** The room to reflect on (a quick pass). Omit for a deep pass over everything. */
+  room?: string
+  depth?: ThinkDepth
+  /** How often to dream: "6h", "1d", "90m" or "off". */
+  every?: string
+  /** The agent's own answer to a brief reflect handed back. */
+  proposals?: unknown
+  now?: Date
+}
+
+export type ReflectResult =
+  | { ok: true; status: "rhythm"; every: string; nextDreamAt?: string }
+  | { ok: true; status: "needs_thought"; depth: ThinkDepth; system: string; prompt: string; next: string }
+  | { ok: true; status: "nothing_new"; depth: ThinkDepth; room?: string }
+  | {
+      ok: true
+      status: "reflected"
+      depth: ThinkDepth
+      room?: string
+      applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number }
+      letGo: number
+      rejected: Array<{ index: number; reason: string }>
+      nextDreamAt?: string
+    }
+  | { ok: false; status: "invalid" | "not_found"; message: string }
+
+/** How much of the log a pass reads. */
+const QUICK_OBSERVATIONS = 120
+const DEEP_OBSERVATIONS = 400
+const DEEP_IMPRESSIONS = 300
+
+const SYSTEM = [
+  "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
+  "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
+  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|follow_up","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only"}',
+  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}.',
+  "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about;",
+  "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
+  "Return [] when nothing is worth remembering.",
+].join(" ")
+
+const DEEP_EXTRA =
+  " This is the deep pass: merge duplicates, contradict what newer observations disprove, drop what no longer holds, and add follow-ups for people who have drifted."
+
+export async function reflect(friends: FriendStore, living: LivingStore, input: ReflectInput, think?: Think): Promise<ReflectResult> {
+  const now = input.now ?? new Date()
+
+  if (input.every !== undefined) {
+    const hours = typeof input.every === "string" ? parseEvery(input.every) : null
+    if (hours === null) return { ok: false, status: "invalid", message: 'every must be like "6h", "1d", "90m" or "off"' }
+    const state = { ...(await living.getState()), dreamEveryHours: hours }
+    await living.putState(state)
+    if (input.room === undefined && input.depth === undefined && input.proposals === undefined) {
+      const next = nextDreamAt(state)
+      return { ok: true, status: "rhythm", every: describeEvery(hours), ...(next ? { nextDreamAt: next } : {}) }
+    }
+  }
+
+  const depth: ThinkDepth = input.depth ?? (input.room === undefined ? "deep" : "quick")
+  if (depth !== "quick" && depth !== "deep") return { ok: false, status: "invalid", message: "depth must be quick or deep" }
+  if (depth === "quick" && (typeof input.room !== "string" || input.room.trim() === "")) {
+    return { ok: false, status: "invalid", message: "a quick pass needs room: the room that just went quiet" }
+  }
+
+  const brief = await buildBrief(friends, living, depth, input.room?.trim(), now)
+  if ("status" in brief) return brief
+  if (brief.observations === 0 && depth === "quick") return { ok: true, status: "nothing_new", depth, room: brief.room }
+
+  let raw = input.proposals
+  if (raw === undefined) {
+    if (!think) {
+      return {
+        ok: true,
+        status: "needs_thought",
+        depth,
+        system: brief.system,
+        prompt: brief.prompt,
+        next: `No model is wired to friends. Think it through yourself, then call reflect again with${brief.room ? ` room "${brief.room}" and` : ""} depth "${depth}" and proposals: the JSON array.`,
+      }
+    }
+    raw = await think({ depth, system: brief.system, prompt: brief.prompt, maxTokens: depth === "quick" ? 1500 : 6000 })
+  }
+
+  const proposals = parseProposals(raw)
+  if (!proposals) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge or drop items" }
+
+  const outcome = await apply(friends, living, proposals, brief.logs, now)
+
+  // Dreaming lets faded impressions go.
+  let letGo = 0
+  if (depth === "deep") {
+    for (const impression of await living.listImpressions()) {
+      if (strengthAt(impression, now) >= LIVING_MATH.faded && !impression.doneAt) continue
+      letGo += 1
+      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
+    }
+  }
+
+  for (const log of brief.logs.values()) {
+    const until = brief.cutoff.get(log.id)
+    /* v8 ignore start -- defensive: the room is only null if forget removed it while the model was thinking @preserve */
+    if (until) await living.updateRoom(log.id, (room) => (room ? { ...room, lastReflectedAt: until } : room))
+    /* v8 ignore stop @preserve */
+  }
+  let next: string | undefined
+  if (depth === "deep") {
+    const state = { ...(await living.getState()), lastDreamAt: now.toISOString() }
+    await living.putState(state)
+    next = nextDreamAt(state)
+  }
+
+  emitNervesEvent({ component: "friends", event: "friends.reflected", message: "reflected", meta: { depth, ...outcome.applied, rejected: outcome.rejected.length, letGo } })
+
+  return {
+    ok: true,
+    status: "reflected",
+    depth,
+    ...(brief.room ? { room: brief.room } : {}),
+    applied: outcome.applied,
+    letGo,
+    rejected: outcome.rejected,
+    ...(next ? { nextDreamAt: next } : {}),
+  }
+}
+
+interface Brief {
+  system: string
+  prompt: string
+  room?: string
+  observations: number
+  logs: Map<string, RoomLog>
+  /** Per room, the time of the last observation the pass read. */
+  cutoff: Map<string, string>
+}
+
+async function buildBrief(friends: FriendStore, living: LivingStore, depth: ThinkDepth, roomId: string | undefined, now: Date): Promise<Brief | { ok: false; status: "not_found"; message: string }> {
+  const logs = new Map<string, RoomLog>()
+  if (roomId !== undefined) {
+    const log = await living.getRoom(roomId)
+    if (!log) return { ok: false, status: "not_found", message: `room '${roomId}' has no observations; call observe first` }
+    logs.set(log.id, log)
+  } else {
+    for (const log of await living.listRooms()) logs.set(log.id, log)
+  }
+
+  const names = new Map<string, string>()
+  const nameOf = async (party: string) => {
+    if (party === AGENT) return "you"
+    if (!names.has(party)) names.set(party, (await friends.get(party))?.name ?? party)
+    return names.get(party)!
+  }
+
+  const budget = depth === "quick" ? QUICK_OBSERVATIONS : DEEP_OBSERVATIONS
+  const cutoff = new Map<string, string>()
+  const lines: string[] = []
+  const subjects: Subject[] = []
+  let observations = 0
+  for (const log of logs.values()) {
+    const fresh = log.observations.filter((o) => !log.lastReflectedAt || o.at > log.lastReflectedAt).slice(-Math.max(1, Math.floor(budget / logs.size)))
+    if (fresh.length === 0) continue
+    observations += fresh.length
+    cutoff.set(log.id, fresh[fresh.length - 1].at)
+    subjects.push({ room: log.id })
+    lines.push(`## Room ${JSON.stringify(log.id)}${log.name ? ` (${log.name})` : ""}, ${log.kind}`)
+    for (const o of fresh) {
+      if (o.from !== AGENT && !subjects.some((s) => "person" in s && s.person === o.from) && (await friends.get(o.from))) subjects.push({ person: o.from })
+      lines.push(await describe(o, nameOf))
+    }
+  }
+
+  const impressions: Impression[] = []
+  if (depth === "deep") impressions.push(...(await living.listImpressions()).slice(0, DEEP_IMPRESSIONS))
+  else for (const subject of subjects) impressions.push(...(await living.getImpressions(subject)))
+  const known: string[] = []
+  for (const impression of impressions) {
+    if (impression.doneAt) continue
+    const who = "person" in impression.about ? `person ${JSON.stringify(impression.about.person)} (${await nameOf(impression.about.person)})` : `room ${JSON.stringify(impression.about.room)}`
+    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}`)
+  }
+
+  const people = [...names.entries()].filter(([id]) => id !== AGENT).map(([id, name]) => `${name} = ${JSON.stringify(id)}`)
+  const prompt = [
+    `Now: ${now.toISOString()}.`,
+    people.length > 0 ? `People (use these ids): ${people.join(", ")}.` : "",
+    "# Current impressions",
+    known.length > 0 ? known.join("\n") : "(none)",
+    "# Observations since the last reflection",
+    lines.length > 0 ? lines.join("\n") : "(none)",
+  ]
+    .filter(Boolean)
+    .join("\n")
+
+  return {
+    system: SYSTEM + (depth === "deep" ? DEEP_EXTRA : ""),
+    prompt,
+    ...(roomId !== undefined ? { room: roomId } : {}),
+    observations,
+    logs,
+    cutoff,
+  }
+}
+
+async function describe(o: Observation, nameOf: (party: string) => Promise<string>): Promise<string> {
+  const from = await nameOf(o.from)
+  const to = o.to && o.to.length > 0 ? ` to ${(await Promise.all(o.to.map(nameOf))).join(", ")}` : ""
+  const reply = o.replyTo ? ` (reply to ${o.replyTo})` : ""
+  const said = o.text ? `: ${JSON.stringify(o.text)}` : ""
+  const signals = o.signals && o.signals.length > 0 ? ` [${o.signals.join(", ")}]` : ""
+  switch (o.type) {
+    case "reaction":
+      return `${o.id} ${o.at} ${from} reacted ${o.reaction}${reply}`
+    case "rest":
+      return `${o.id} ${o.at} you chose to stay quiet`
+    case "followed_up":
+      return `${o.id} ${o.at} you followed up on ${o.impressionId}`
+    default:
+      return `${o.id} ${o.at} ${from}${to}${reply}${said}${signals}`
+  }
+}
+
+/** The proposals out of a model's reply: the first JSON array in it, or an array given directly. */
+export function parseProposals(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw !== "string") return null
+  const start = raw.indexOf("[")
+  const end = raw.lastIndexOf("]")
+  if (start === -1 || end < start) return null
+  try {
+    // Text that starts with [ and ends with ] parses only to an array.
+    return JSON.parse(raw.slice(start, end + 1)) as unknown[]
+  } catch {
+    return null
+  }
+}
+
+async function apply(friends: FriendStore, living: LivingStore, proposals: unknown[], logs: Map<string, RoomLog>, now: Date) {
+  const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0 }
+  const rejected: Array<{ index: number; reason: string }> = []
+  const all = new Map((await living.listImpressions()).map((impression) => [impression.id, impression]))
+
+  const evidenceFor = async (raw: unknown): Promise<{ evidence: Evidence[]; speakers: Set<string> }> => {
+    const evidence: Evidence[] = []
+    const speakers = new Set<string>()
+    for (const item of Array.isArray(raw) ? raw : []) {
+      const { room, observationId } = (item ?? {}) as { room?: unknown; observationId?: unknown }
+      if (typeof room !== "string" || typeof observationId !== "string") continue
+      const log = logs.get(room) ?? (await living.getRoom(room))
+      const o = log?.observations.find((x) => x.id === observationId)
+      if (!o) continue
+      speakers.add(o.from)
+      evidence.push({ room, observationId, at: o.at, ...(o.text ? { quote: o.text.slice(0, QUOTE_LIMIT) } : {}) })
+    }
+    return { evidence, speakers }
+  }
+
+  const update = async (subject: Subject, change: (list: Impression[]) => Impression[]) => {
+    const list = await living.updateImpressions(subject, change)
+    for (const impression of list) all.set(impression.id, impression)
+  }
+
+  for (const [index, raw] of proposals.entries()) {
+    const p = (raw ?? {}) as Record<string, unknown>
+    const reject = (reason: string) => rejected.push({ index, reason })
+    if (p.op === "add") {
+      const about = p.about as Record<string, unknown> | undefined
+      const subject: Subject | null =
+        typeof about?.person === "string" ? { person: about.person } : typeof about?.room === "string" ? { room: about.room } : null
+      if (!subject) { reject("about must be { person } or { room }"); continue }
+      if ("person" in subject ? !(await friends.get(subject.person)) : !(logs.has(subject.room) || (await living.getRoom(subject.room)))) {
+        reject(`no ${subjectKey(subject).replace(":", " ")} is known`)
+        continue
+      }
+      if (!isImpressionKind(p.kind)) { reject("kind must be trait, preference, norm, matters or follow_up"); continue }
+      const text = typeof p.text === "string" ? p.text.trim().slice(0, QUOTE_LIMIT) : ""
+      if (!text) { reject("text is empty"); continue }
+      const { evidence, speakers } = await evidenceFor(p.evidence)
+      if (evidence.length === 0) { reject("an impression needs evidence: observation ids from the brief"); continue }
+      const dueAt = typeof p.dueAt === "string" && !Number.isNaN(Date.parse(p.dueAt)) ? new Date(p.dueAt).toISOString() : undefined
+      // Said outright only when the person themselves is the one speaking in every cited observation.
+      const stated = "person" in subject && [...speakers].every((s) => s === subject.person)
+      const kind = p.kind
+      await update(subject, (list) => {
+        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === text.toLowerCase() && !item.doneAt)
+        if (same) return list.map((item) => (item === same ? withEvidence(confirm(item, stated ? "stated" : "inferred", now), evidence) : item))
+        return [...list, newImpression({ about: subject, kind, text, basis: stated ? "stated" : "inferred", evidence, now, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
+      })
+      applied.added += 1
+    } else if (p.op === "confirm" || p.op === "contradict") {
+      const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
+      if (!target) { reject("impression is not one of the ids in the brief"); continue }
+      const { evidence, speakers } = await evidenceFor(p.evidence)
+      if (evidence.length === 0) { reject(`${p.op} needs evidence: observation ids from the brief`); continue }
+      const op = p.op
+      const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
+      await update(target.about, (list) =>
+        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? confirm(item, stated ? "stated" : "inferred", now) : contradict(item, now), evidence))),
+      )
+      applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
+    } else if (p.op === "merge") {
+      const ids = Array.isArray(p.impressions) ? p.impressions.filter((id): id is string => typeof id === "string") : []
+      const items = ids.map((id) => all.get(id)).filter((item): item is Impression => item !== undefined)
+      if (items.length < 2 || items.length !== ids.length) { reject("merge needs two or more impression ids from the brief"); continue }
+      const [keep, ...rest] = items
+      if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }
+      const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : keep.text
+      const merged: Impression = {
+        ...keep,
+        text,
+        basis: items.some((item) => item.basis === "stated") ? "stated" : keep.basis,
+        strength: Math.max(...items.map((item) => strengthAt(item, now))),
+        confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
+        lastConfirmedAt: now.toISOString(),
+        evidence: items.flatMap((item) => item.evidence).slice(-EVIDENCE_LIMIT),
+      }
+      const gone = new Set(rest.map((item) => item.id))
+      await update(keep.about, (list) => list.filter((item) => !gone.has(item.id)).map((item) => (item.id === keep.id ? merged : item)))
+      for (const id of gone) all.delete(id)
+      applied.merged += 1
+    } else if (p.op === "drop") {
+      const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
+      if (!target) { reject("impression is not one of the ids in the brief"); continue }
+      if (target.basis === "stated") { reject("something said outright stays until they correct it or ask to forget it"); continue }
+      await update(target.about, (list) => list.filter((item) => item.id !== target.id))
+      all.delete(target.id)
+      applied.dropped += 1
+    } else {
+      reject("op must be add, confirm, contradict, merge or drop")
+    }
+  }
+  return { applied, rejected }
+}
+
+function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
+  const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
+  return { ...impression, evidence: [...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))].slice(-EVIDENCE_LIMIT) }
+}

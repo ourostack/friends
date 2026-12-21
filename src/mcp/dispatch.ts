@@ -39,8 +39,8 @@ import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
-import { observe, perceive, askImpressions, correctImpression, forget, keepUp } from "../living"
-import type { LivingStore, ObserveEvent, RoomKind, Subject } from "../living"
+import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect } from "../living"
+import type { LivingStore, ObserveEvent, RoomKind, Subject, Think, ThinkDepth } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
 import { grantShare, isIsoDate, revokeShare, listShares } from "../grants"
@@ -62,6 +62,8 @@ type Args = Record<string, unknown>
 /** The rooms-and-impressions store the living tools use. */
 export interface LivingContext {
   store: LivingStore
+  /** The harness's model lane for reflect (or the MCP client's sampling). Without it, reflect hands the brief back. */
+  think?: Think
 }
 
 /** A person (`person`, a friend id) or a room (`room`, its id): the subject of an impression door. */
@@ -769,6 +771,23 @@ export async function dispatchTool(
     case "keep_up": {
       if (!living) return NO_LIVING
       return outcome(await keepUp(store, living.store))
+    }
+
+    case "reflect": {
+      if (!living) return NO_LIVING
+      return outcome(
+        await reflect(
+          store,
+          living.store,
+          {
+            room: coerceOptionalString(args.room),
+            depth: coerceOptionalString(args.depth) as ThinkDepth | undefined,
+            every: coerceOptionalString(args.every),
+            proposals: args.proposals,
+          },
+          living.think,
+        ),
+      )
     }
 
     case "share_profile": {
