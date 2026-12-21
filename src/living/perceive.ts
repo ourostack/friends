@@ -132,9 +132,9 @@ export async function perceive(
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct" })
   const physical = touchesPhysical(observations)
-  const whereKnown = around.some((person) => person.where || person.next)
-  const showWhere = physical || around.some((person) => person.named && !person.present) || (room.kind === "direct" && whereKnown)
-  const said = await describeWhereabouts(around, await nameLookup(friends))
+  const said = await describeWhereabouts(around, await nameLookup(friends), physical)
+  // Shown when the talk is physical, or when anything about where people are can be said here.
+  const showWhere = physical || around.some((person) => !person.hidden && (person.where || person.next))
 
   const text: string[] = []
   text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
@@ -153,7 +153,7 @@ export async function perceive(
     text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
 
-  if (showWhere && around.length > 0) text.push("Who is where now (for anything physical):", ...said.where)
+  if (showWhere && said.where.length > 0) text.push("Who is where now (for anything physical):", ...said.where)
   text.push(...said.limits)
 
   emitNervesEvent({ component: "friends", event: "friends.perceived", message: "perceived a room", meta: { members: members.length, speak: current.speak?.verdict ?? "none" } })

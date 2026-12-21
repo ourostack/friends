@@ -165,7 +165,7 @@ describe("the frozen mini: who can physically get to it", () => {
 })
 
 describe("who is where: when it shows, and to whom", () => {
-  it("in a group shows only when the talk is physical or names someone, and keeps second-hand lines from rooms without the teller", async () => {
+  it("in a group shows only when the talk is physical, and leaves out whoever is known only from rooms without the teller", async () => {
     await seedFamily()
     await say(GROUP, "group", [
       { type: "message", from: "ephy", text: "how was everyone's week", at: NOW.toISOString() },
@@ -176,10 +176,13 @@ describe("who is where: when it shows, and to whom", () => {
     expect(quiet.text).not.toContain("Who is where now")
 
     await say(GROUP, "group", [{ type: "message", from: "ephy", text: "is Rachel around this weekend?", at: after(NOW, 0.03).toISOString() }])
-    const named = await picture(GROUP, after(NOW, 0.04))
+    // Naming Rachel isn't physical, and everything about her was said by Ari, who isn't here: nothing shows.
+    expect((await picture(GROUP, after(NOW, 0.04))).text).not.toContain("Who is where now")
+    await say(GROUP, "group", [{ type: "message", from: "ephy", text: "is Rachel home? want to drop off the cooler", at: after(NOW, 0.05).toISOString() }])
+    const named = await picture(GROUP, after(NOW, 0.06))
     expect(named.text).toContain("Who is where now")
-    // Everything about Rachel was said by Ari, who isn't here: none of it shows.
-    expect(named.text).toContain("- Rachel: where they are isn't known; ask.")
+    // Rachel is left out rather than called unknown: something is known, just not from anyone here.
+    expect(named.text).not.toContain("Rachel:")
     expect(named.text).not.toContain("wife")
     expect(named.text).not.toContain("don't message")
     expect(named.text).toContain("- Ephy: where they are isn't known; ask.")
@@ -439,10 +442,11 @@ describe("what the review caught", () => {
     await correctImpression(friends, living, { about: { person: "ari" }, kind: "whereabouts", text: "in Iceland", askedBy: "ari", now: NOW })
     await correctImpression(friends, living, { about: { person: "rachel" }, kind: "whereabouts", text: "home", now: NOW })
     await say("imessage:oren", "direct", [{ type: "message", from: "oren", text: "hi", timeZone: "America/New_York", at: NOW.toISOString() }])
-    await say(GROUP, "group", [{ type: "message", from: "ephy", text: "is Ari or Rachel or Oren around?", at: NOW.toISOString() }])
+    await say(GROUP, "group", [{ type: "message", from: "ephy", text: "is Ari or Rachel or Oren home?", at: NOW.toISOString() }])
     const group = await picture(GROUP, after(NOW, 0.01))
-    expect(group.text).toContain("- Ari: where they are isn't known; ask.")
-    expect(group.text).toContain("- Rachel: where they are isn't known; ask.")
+    expect(group.text).not.toMatch(/Iceland|home \(|New_York|there\./)
+    expect(group.text).not.toContain("- Ari:")
+    expect(group.text).not.toContain("- Rachel:")
     expect(group.text).toContain("- Oren: where they are isn't known; ask.")
     await say("imessage:ephy", "direct", [{ type: "message", from: "ephy", text: "is Rachel home?", at: NOW.toISOString() }])
     expect((await picture("imessage:ephy", after(NOW, 0.01))).text).toContain("- Rachel: home (said outright, Dec 21).")
@@ -459,6 +463,22 @@ describe("what the review caught", () => {
     await seedFamily()
     const r = await askImpressions(friends, living, { about: { person: "rachel" }, askedBy: "rachel", now: NOW })
     expect(r.ok && r.summary).toContain(`limit, in Ari's words: "don't message Rachel directly" (Ari said, Dec 20)`)
+  })
+})
+
+describe("on a live agent's rooms", () => {
+  it("leaves agents out, takes the most trusted of two records with one name, and stays quiet when nothing physical is said", async () => {
+    await friends.put("stray-ari", person("stray-ari", "ari", "stranger"))
+    await friends.put("ouroboros", person("ouroboros", "Ouroboros", "family", [], { externalIds: [{ provider: "a2a", externalId: "did:key:z", linkedAt: NOW.toISOString() }] }))
+    await correctImpression(friends, living, { about: { person: "ari" }, kind: "whereabouts", text: "in Iceland", askedBy: "ari", now: NOW })
+    const A2A = "a2a:did:key:z"
+    await say(A2A, "direct", [{ type: "message", from: "ouroboros", text: "Nothing's stuck. Ari's Teams turn is live.", at: NOW.toISOString() }])
+    const quiet = await picture(A2A, after(NOW, 0.01))
+    expect(quiet.text).not.toContain("Who is where now")
+    expect(quiet.whereabouts.map((w) => [w.name, w.hidden])).toEqual([["Ari", true]])
+    await say(A2A, "direct", [{ type: "message", from: "ouroboros", text: "the mini froze; can Ari restart it?", at: after(NOW, 0.02).toISOString() }])
+    const physical = await picture(A2A, after(NOW, 0.03))
+    expect(physical.text).not.toContain("Who is where now")
   })
 })
 
