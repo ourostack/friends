@@ -5,7 +5,7 @@
   "activation": {
     "onStartup": true
   },
-  "description": "The who's-who / identity / relationship substrate for agents — trust ladder (family/friend/acquaintance/stranger), multi-party and multi-agent, consumed via the FriendStore interface + FriendResolver.",
+  "description": "Making and keeping friends, for any agent in any harness: who's who and how far each is trusted (an assigned trust ladder), rooms as first-class as people, impressions that live like memories, everyone's local time, and keeping in touch.",
   "contracts": {
     "tools": [
       "resolve_party",
@@ -26,7 +26,12 @@
       "connect_to",
       "whoami",
       "channel_caps",
-      "resolve_room",
+      "observe",
+      "perceive",
+      "impressions",
+      "correct",
+      "forget",
+      "keep_up",
       "share_profile",
       "import_profile",
       "grant_share",

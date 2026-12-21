@@ -97,7 +97,12 @@ public enum OuroActions {
         "connect_to": .write,
         "whoami": .read,
         "channel_caps": .read,
-        "resolve_room": .read,
+        "observe": .write,
+        "perceive": .read,
+        "impressions": .read,
+        "correct": .write,
+        "forget": .write,
+        "keep_up": .read,
         "share_profile": .consequential,
         "import_profile": .write,
         "grant_share": .consequential,
@@ -2572,42 +2577,54 @@ extension ChannelCapsButton where Label == Text {
     }
 }
 
-// MARK: resolve_room (read)
+// MARK: observe (write)
 
-public struct ResolveRoomInput: Codable, Sendable, Hashable {
-    public var groupExternalId: String
-    public var channel: String?
-    public init(groupExternalId: String, channel: String? = nil) {
-        self.groupExternalId = groupExternalId
-        self.channel = channel
+public enum ObserveRoomKindValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case group = "group"
+    case direct = "direct"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Room kind"
+    public static let caseDisplayRepresentations: [ObserveRoomKindValue: DisplayRepresentation] = [
+        .group: "group",
+        .direct: "direct",
+    ]
+}
+
+public struct ObserveInput: Codable, Sendable, Hashable {
+    public var room: String
+    public var roomName: String?
+    public var roomKind: ObserveRoomKindValue?
+    public init(room: String, roomName: String? = nil, roomKind: ObserveRoomKindValue? = nil) {
+        self.room = room
+        self.roomName = roomName
+        self.roomKind = roomKind
     }
 }
 
-public struct ResolveRoomOutput: Codable, Sendable, Hashable {
+public struct ObserveOutput: Codable, Sendable, Hashable {
     public init() {
     }
 }
 
-/// Resolve room: List who is in a group and how each is known.
+/// Observe: Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done.
 @MainActor
-public enum ResolveRoomAction {
-    public static let id = "resolve_room"
+public enum ObserveAction {
+    public static let id = "observe"
     /// The app's handler; every door calls it, with the input alone.
-    public static var perform: (@MainActor @Sendable (ResolveRoomInput) async throws -> ResolveRoomOutput)?
+    public static var perform: (@MainActor @Sendable (ObserveInput) async throws -> ObserveOutput)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
     /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
-    public static var dialog: (@MainActor @Sendable (ResolveRoomInput, Result<ResolveRoomOutput, any Error>) async throws -> IntentDialog)?
+    public static var dialog: (@MainActor @Sendable (ObserveInput, Result<ObserveOutput, any Error>) async throws -> IntentDialog)?
 
     /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
     /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
-    public static func press(_ input: ResolveRoomInput, origin: OuroPressOrigin) async throws -> ResolveRoomOutput {
+    public static func press(_ input: ObserveInput, origin: OuroPressOrigin) async throws -> ObserveOutput {
         try await run(input, door: .person(origin))
     }
 
     /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
-    public static func run(_ input: ResolveRoomInput, door: OuroActionDoor) async throws -> ResolveRoomOutput {
+    public static func run(_ input: ObserveInput, door: OuroActionDoor) async throws -> ObserveOutput {
         let call = OuroActionCall(action: id, door: door)
         do {
             let output = try await run(input)
@@ -2620,52 +2637,55 @@ public enum ResolveRoomAction {
     }
 
     /// The handler alone, with no door and no record: what Reins, the test door, calls.
-    public static func run(_ input: ResolveRoomInput) async throws -> ResolveRoomOutput {
+    public static func run(_ input: ObserveInput) async throws -> ObserveOutput {
         guard let perform else { throw OuroActionNotBound(action: id) }
         return try await perform(input)
     }
 }
 
-public struct ResolveRoomIntent: AppIntent {
-    public static let title: LocalizedStringResource = "Resolve room"
-    public static let description = IntentDescription("List who is in a group and how each is known.")
+public struct ObserveIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Observe"
+    public static let description = IntentDescription("Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done.")
 
-    @Parameter(title: "Group", description: "the group's external id (e.g. group:project;+;g1)")
-    public var groupExternalId: String
-    @Parameter(title: "Channel", description: "channel lens for the trust explanation (default mcp)")
-    public var channel: String?
+    @Parameter(title: "Room", description: "the room's id: a group's external id, or the 1:1 chat's id")
+    public var room: String
+    @Parameter(title: "Room name", description: "the room's display name")
+    public var roomName: String?
+    @Parameter(title: "Room kind", description: "group or direct (1:1); default group")
+    public var roomKind: ObserveRoomKindValue?
 
     public init() {}
 
-    public init(_ input: ResolveRoomInput) {
+    public init(_ input: ObserveInput) {
         self.init()
-        self.groupExternalId = input.groupExternalId
-        self.channel = input.channel
+        self.room = input.room
+        self.roomName = input.roomName
+        self.roomKind = input.roomKind
     }
 
-    public var input: ResolveRoomInput {
-        ResolveRoomInput(groupExternalId: groupExternalId, channel: channel)
+    public var input: ObserveInput {
+        ObserveInput(room: room, roomName: roomName, roomKind: roomKind)
     }
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
         let input = self.input
-        let result: Result<ResolveRoomOutput, any Error>
-        do { result = .success(try await ResolveRoomAction.run(input, door: .agent)) } catch { result = .failure(error) }
-        if let dialog = ResolveRoomAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        let result: Result<ObserveOutput, any Error>
+        do { result = .success(try await ObserveAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = ObserveAction.dialog { return .result(dialog: try await dialog(input, result)) }
         _ = try result.get()
         return .result(dialog: "Done.")
     }
 }
 
-/// The control for resolve_room: the person's door. A pointer, the keyboard and assistive technology each press it,
-/// and every press calls ResolveRoomAction.press with the same input. Siri and Shortcuts run ResolveRoomIntent.
+/// The control for observe: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls ObserveAction.press with the same input. Siri and Shortcuts run ObserveIntent.
 @available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
-public struct ResolveRoomButton<Label: View>: View {
-    public let input: ResolveRoomInput
+public struct ObserveButton<Label: View>: View {
+    public let input: ObserveInput
     let label: Label
 
-    public init(_ input: ResolveRoomInput, @ViewBuilder label: () -> Label) {
+    public init(_ input: ObserveInput, @ViewBuilder label: () -> Label) {
         self.input = input
         self.label = label()
     }
@@ -2678,19 +2698,673 @@ public struct ResolveRoomButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "List who is in a group and how each is known."))
+        .accessibilityHint(Text(verbatim: "Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done."))
     }
 
-    /// One press, from any origin, with this button's input. A failure goes to ResolveRoomAction.failed.
+    /// One press, from any origin, with this button's input. A failure goes to ObserveAction.failed.
     public func press(_ origin: OuroPressOrigin) async {
-        do { _ = try await ResolveRoomAction.press(input, origin: origin) } catch { ResolveRoomAction.failed?(error) }
+        do { _ = try await ObserveAction.press(input, origin: origin) } catch { ObserveAction.failed?(error) }
     }
 }
 
 @available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
-extension ResolveRoomButton where Label == Text {
-    public init(_ input: ResolveRoomInput) {
-        self.init(input) { Text(verbatim: "Resolve room") }
+extension ObserveButton where Label == Text {
+    public init(_ input: ObserveInput) {
+        self.init(input) { Text(verbatim: "Observe") }
+    }
+}
+
+// MARK: perceive (read)
+
+public struct PerceiveInput: Codable, Sendable, Hashable {
+    public var room: String
+    public var `self`: String?
+    public init(room: String, `self`: String? = nil) {
+        self.room = room
+        self.self = `self`
+    }
+}
+
+public struct PerceiveOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Perceive room: See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person.
+@MainActor
+public enum PerceiveAction {
+    public static let id = "perceive"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (PerceiveInput) async throws -> PerceiveOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (PerceiveInput, Result<PerceiveOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: PerceiveInput, origin: OuroPressOrigin) async throws -> PerceiveOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: PerceiveInput, door: OuroActionDoor) async throws -> PerceiveOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: PerceiveInput) async throws -> PerceiveOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct PerceiveIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Perceive room"
+    public static let description = IntentDescription("See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person.")
+
+    @Parameter(title: "Room", description: "the room's id, as given to observe")
+    public var room: String
+    @Parameter(title: "Self", description: "your own name, so a message that names you counts as addressed to you")
+    public var `self`: String?
+
+    public init() {}
+
+    public init(_ input: PerceiveInput) {
+        self.init()
+        self.room = input.room
+        self.self = input.`self`
+    }
+
+    public var input: PerceiveInput {
+        PerceiveInput(room: room, `self`: `self`)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<PerceiveOutput, any Error>
+        do { result = .success(try await PerceiveAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = PerceiveAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for perceive: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls PerceiveAction.press with the same input. Siri and Shortcuts run PerceiveIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct PerceiveButton<Label: View>: View {
+    public let input: PerceiveInput
+    let label: Label
+
+    public init(_ input: PerceiveInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to PerceiveAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await PerceiveAction.press(input, origin: origin) } catch { PerceiveAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension PerceiveButton where Label == Text {
+    public init(_ input: PerceiveInput) {
+        self.init(input) { Text(verbatim: "Perceive room") }
+    }
+}
+
+// MARK: impressions (read)
+
+public struct ImpressionsInput: Codable, Sendable, Hashable {
+    public var person: String?
+    public var room: String?
+    public var askedBy: String?
+    public init(person: String? = nil, room: String? = nil, askedBy: String? = nil) {
+        self.person = person
+        self.room = room
+        self.askedBy = askedBy
+    }
+}
+
+public struct ImpressionsOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Impressions: What you think of a person or a room, and why.
+@MainActor
+public enum ImpressionsAction {
+    public static let id = "impressions"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (ImpressionsInput) async throws -> ImpressionsOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (ImpressionsInput, Result<ImpressionsOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: ImpressionsInput, origin: OuroPressOrigin) async throws -> ImpressionsOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: ImpressionsInput, door: OuroActionDoor) async throws -> ImpressionsOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: ImpressionsInput) async throws -> ImpressionsOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct ImpressionsIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Impressions"
+    public static let description = IntentDescription("What you think of a person or a room, and why.")
+
+    @Parameter(title: "Person", description: "the friend id the impressions are about")
+    public var person: String?
+    @Parameter(title: "Room", description: "the room id the impressions are about")
+    public var room: String?
+    @Parameter(title: "Asked by", description: "who is asking, when it is a person (friend id or provider:externalId); omit when you are asking yourself")
+    public var askedBy: String?
+
+    public init() {}
+
+    public init(_ input: ImpressionsInput) {
+        self.init()
+        self.person = input.person
+        self.room = input.room
+        self.askedBy = input.askedBy
+    }
+
+    public var input: ImpressionsInput {
+        ImpressionsInput(person: person, room: room, askedBy: askedBy)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<ImpressionsOutput, any Error>
+        do { result = .success(try await ImpressionsAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = ImpressionsAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for impressions: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls ImpressionsAction.press with the same input. Siri and Shortcuts run ImpressionsIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct ImpressionsButton<Label: View>: View {
+    public let input: ImpressionsInput
+    let label: Label
+
+    public init(_ input: ImpressionsInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "What you think of a person or a room, and why."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to ImpressionsAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await ImpressionsAction.press(input, origin: origin) } catch { ImpressionsAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension ImpressionsButton where Label == Text {
+    public init(_ input: ImpressionsInput) {
+        self.init(input) { Text(verbatim: "Impressions") }
+    }
+}
+
+// MARK: correct (write)
+
+public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
+    case trait = "trait"
+    case preference = "preference"
+    case norm = "norm"
+    case matters = "matters"
+    case followUp = "follow_up"
+    case timeZone = "time_zone"
+    case quietHours = "quiet_hours"
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Kind"
+    public static let caseDisplayRepresentations: [CorrectKindValue: DisplayRepresentation] = [
+        .trait: "trait",
+        .preference: "preference",
+        .norm: "norm",
+        .matters: "matters",
+        .followUp: "follow_up",
+        .timeZone: "time_zone",
+        .quietHours: "quiet_hours",
+    ]
+}
+
+public struct CorrectInput: Codable, Sendable, Hashable {
+    public var person: String?
+    public var room: String?
+    public var text: String
+    public var kind: CorrectKindValue?
+    public var replaces: String?
+    public var askedBy: String?
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil) {
+        self.person = person
+        self.room = room
+        self.text = text
+        self.kind = kind
+        self.replaces = replaces
+        self.askedBy = askedBy
+    }
+}
+
+public struct CorrectOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Correct impression: Take someone's word for what is true about them or their room.
+@MainActor
+public enum CorrectAction {
+    public static let id = "correct"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (CorrectInput) async throws -> CorrectOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (CorrectInput, Result<CorrectOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: CorrectInput, origin: OuroPressOrigin) async throws -> CorrectOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: CorrectInput, door: OuroActionDoor) async throws -> CorrectOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: CorrectInput) async throws -> CorrectOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct CorrectIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Correct impression"
+    public static let description = IntentDescription("Take someone's word for what is true about them or their room.")
+
+    @Parameter(title: "Person", description: "the friend id it is about")
+    public var person: String?
+    @Parameter(title: "Room", description: "the room id it is about")
+    public var room: String?
+    @Parameter(title: "Text", description: "what is true, in their words")
+    public var text: String
+    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)")
+    public var kind: CorrectKindValue?
+    @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
+    public var replaces: String?
+    @Parameter(title: "Asked by", description: "who is correcting, when it is a person")
+    public var askedBy: String?
+
+    public init() {}
+
+    public init(_ input: CorrectInput) {
+        self.init()
+        self.person = input.person
+        self.room = input.room
+        self.text = input.text
+        self.kind = input.kind
+        self.replaces = input.replaces
+        self.askedBy = input.askedBy
+    }
+
+    public var input: CorrectInput {
+        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<CorrectOutput, any Error>
+        do { result = .success(try await CorrectAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = CorrectAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for correct: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls CorrectAction.press with the same input. Siri and Shortcuts run CorrectIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct CorrectButton<Label: View>: View {
+    public let input: CorrectInput
+    let label: Label
+
+    public init(_ input: CorrectInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "Take someone's word for what is true about them or their room."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to CorrectAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await CorrectAction.press(input, origin: origin) } catch { CorrectAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension CorrectButton where Label == Text {
+    public init(_ input: CorrectInput) {
+        self.init(input) { Text(verbatim: "Correct impression") }
+    }
+}
+
+// MARK: forget (write)
+
+public struct ForgetInput: Codable, Sendable, Hashable {
+    public var person: String?
+    public var room: String?
+    public var impression: String?
+    public var askedBy: String?
+    public init(person: String? = nil, room: String? = nil, impression: String? = nil, askedBy: String? = nil) {
+        self.person = person
+        self.room = room
+        self.impression = impression
+        self.askedBy = askedBy
+    }
+}
+
+public struct ForgetOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Forget: Forget an impression, or everything you have come to think about a person or room.
+@MainActor
+public enum ForgetAction {
+    public static let id = "forget"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (ForgetInput) async throws -> ForgetOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (ForgetInput, Result<ForgetOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: ForgetInput, origin: OuroPressOrigin) async throws -> ForgetOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: ForgetInput, door: OuroActionDoor) async throws -> ForgetOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: ForgetInput) async throws -> ForgetOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct ForgetIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Forget"
+    public static let description = IntentDescription("Forget an impression, or everything you have come to think about a person or room.")
+
+    @Parameter(title: "Person", description: "the friend id")
+    public var person: String?
+    @Parameter(title: "Room", description: "the room id")
+    public var room: String?
+    @Parameter(title: "Impression", description: "one impression's id; omit to forget everything about the subject")
+    public var impression: String?
+    @Parameter(title: "Asked by", description: "who is asking, when it is a person")
+    public var askedBy: String?
+
+    public init() {}
+
+    public init(_ input: ForgetInput) {
+        self.init()
+        self.person = input.person
+        self.room = input.room
+        self.impression = input.impression
+        self.askedBy = input.askedBy
+    }
+
+    public var input: ForgetInput {
+        ForgetInput(person: person, room: room, impression: impression, askedBy: askedBy)
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<ForgetOutput, any Error>
+        do { result = .success(try await ForgetAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = ForgetAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for forget: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls ForgetAction.press with the same input. Siri and Shortcuts run ForgetIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct ForgetButton<Label: View>: View {
+    public let input: ForgetInput
+    let label: Label
+
+    public init(_ input: ForgetInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "Forget an impression, or everything you have come to think about a person or room."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to ForgetAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await ForgetAction.press(input, origin: origin) } catch { ForgetAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension ForgetButton where Label == Text {
+    public init(_ input: ForgetInput) {
+        self.init(input) { Text(verbatim: "Forget") }
+    }
+}
+
+// MARK: keep_up (read)
+
+public struct KeepUpInput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+public struct KeepUpOutput: Codable, Sendable, Hashable {
+    public init() {
+    }
+}
+
+/// Keep up: See who you have drifted from and what you said you would follow up on.
+@MainActor
+public enum KeepUpAction {
+    public static let id = "keep_up"
+    /// The app's handler; every door calls it, with the input alone.
+    public static var perform: (@MainActor @Sendable (KeepUpInput) async throws -> KeepUpOutput)?
+    /// Called with the error when the person's press fails, since a button has nowhere to show it.
+    public static var failed: (@MainActor @Sendable (any Error) -> Void)?
+    /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
+    /// words (rethrow to let the system show it). Unset, the intent says "Done." and a failure throws.
+    public static var dialog: (@MainActor @Sendable (KeepUpInput, Result<KeepUpOutput, any Error>) async throws -> IntentDialog)?
+
+    /// The person's door: their press, by any origin. It runs the handler with the input alone, so a pointer, the
+    /// keyboard and assistive technology make the same call; only the origin OuroActions.called hears differs.
+    public static func press(_ input: KeepUpInput, origin: OuroPressOrigin) async throws -> KeepUpOutput {
+        try await run(input, door: .person(origin))
+    }
+
+    /// Runs the handler for a call through `door`, then tells OuroActions.called the call and the handler's error.
+    public static func run(_ input: KeepUpInput, door: OuroActionDoor) async throws -> KeepUpOutput {
+        let call = OuroActionCall(action: id, door: door)
+        do {
+            let output = try await run(input)
+            OuroActions.called?(call, nil)
+            return output
+        } catch {
+            OuroActions.called?(call, error)
+            throw error
+        }
+    }
+
+    /// The handler alone, with no door and no record: what Reins, the test door, calls.
+    public static func run(_ input: KeepUpInput) async throws -> KeepUpOutput {
+        guard let perform else { throw OuroActionNotBound(action: id) }
+        return try await perform(input)
+    }
+}
+
+public struct KeepUpIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Keep up"
+    public static let description = IntentDescription("See who you have drifted from and what you said you would follow up on.")
+
+    public init() {}
+
+    public init(_ input: KeepUpInput) {
+        self.init()
+    }
+
+    public var input: KeepUpInput {
+        KeepUpInput()
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ProvidesDialog {
+        let input = self.input
+        let result: Result<KeepUpOutput, any Error>
+        do { result = .success(try await KeepUpAction.run(input, door: .agent)) } catch { result = .failure(error) }
+        if let dialog = KeepUpAction.dialog { return .result(dialog: try await dialog(input, result)) }
+        _ = try result.get()
+        return .result(dialog: "Done.")
+    }
+}
+
+/// The control for keep_up: the person's door. A pointer, the keyboard and assistive technology each press it,
+/// and every press calls KeepUpAction.press with the same input. Siri and Shortcuts run KeepUpIntent.
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+public struct KeepUpButton<Label: View>: View {
+    public let input: KeepUpInput
+    let label: Label
+
+    public init(_ input: KeepUpInput, @ViewBuilder label: () -> Label) {
+        self.input = input
+        self.label = label()
+    }
+
+    public var body: some View {
+        Button {
+            let origin = OuroPressOrigin.ofButtonAction()
+            Task { await press(origin) }
+        } label: {
+            label
+        }
+        .accessibilityAction { Task { await press(.assistiveTechnology) } }
+        .accessibilityHint(Text(verbatim: "See who you have drifted from and what you said you would follow up on."))
+    }
+
+    /// One press, from any origin, with this button's input. A failure goes to KeepUpAction.failed.
+    public func press(_ origin: OuroPressOrigin) async {
+        do { _ = try await KeepUpAction.press(input, origin: origin) } catch { KeepUpAction.failed?(error) }
+    }
+}
+
+@available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, *)
+extension KeepUpButton where Label == Text {
+    public init(_ input: KeepUpInput) {
+        self.init(input) { Text(verbatim: "Keep up") }
     }
 }
 

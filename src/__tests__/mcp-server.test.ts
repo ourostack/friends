@@ -206,7 +206,7 @@ function seedOwner(store: FriendStore): FriendRecord {
 }
 
 describe("getToolSchemas", () => {
-  it("returns exactly the 34 tools with object input schemas", () => {
+  it("returns exactly the 39 tools with object input schemas", () => {
     const schemas = getToolSchemas()
     const names = schemas.map((s) => s.name).sort()
     expect(names).toEqual(
@@ -233,7 +233,6 @@ describe("getToolSchemas", () => {
         "record_interaction",
         "record_mission",
         "resolve_party",
-        "resolve_room",
         "revoke_share",
         "save_note",
         "send_result",
@@ -245,9 +244,15 @@ describe("getToolSchemas", () => {
         "unlink_identity",
         "upsert_group",
         "whoami",
+        "observe",
+        "perceive",
+        "impressions",
+        "correct",
+        "forget",
+        "keep_up",
       ].sort(),
     )
-    expect(schemas).toHaveLength(34)
+    expect(schemas).toHaveLength(39)
     for (const s of schemas) {
       expect(s.inputSchema.type).toBe("object")
       expect(typeof s.description).toBe("string")
@@ -291,7 +296,7 @@ describe("protocol layer", () => {
     const server = createFriendsMcpServer({ store: makeStore(), stdin: h.stdin, stdout: h.stdout })
     server.start()
     const res = await h.call({ jsonrpc: "2.0", id: 2, method: "tools/list" })
-    expect((res.result as { tools: unknown[] }).tools).toHaveLength(34)
+    expect((res.result as { tools: unknown[] }).tools).toHaveLength(39)
     server.stop()
   })
 
@@ -1475,38 +1480,13 @@ describe("moat tools/call dispatch", () => {
     }
   }
 
-  it("resolve_room: returns members carrying the group id with trust + knownVia", async () => {
-    const store = makeStore([
-      friendOf({
-        id: "m-1",
-        name: "Alice",
-        trustLevel: "acquaintance",
-        externalIds: [
-          { provider: "aad", externalId: "alice", linkedAt: NOW },
-          { provider: "aad", externalId: "group:proj;+;g1", linkedAt: NOW },
-        ],
-      }),
-    ])
-    start(store)
-    const r = await h.tool("resolve_room", { groupExternalId: "group:proj;+;g1" })
-    const view = r.payload as { groupExternalId: string; members: Array<{ friend: { name: string }; knownVia: string }> }
-    expect(view.members).toHaveLength(1)
-    expect(view.members[0].friend.name).toBe("Alice")
-    expect(view.members[0].knownVia).toBe("direct")
-  })
-
-  it("resolve_room: rejects blank groupExternalId as invalid and unknown groupExternalId as not_found (#215)", async () => {
-    const store = makeStore([friendOf()])
-    start(store)
-
-    const blank = await h.tool("resolve_room", { groupExternalId: "   " })
-    expect(blank.isError).toBe(true)
-    expect((blank.payload as { status: string; message: string }).status).toBe("invalid")
-    expect((blank.payload as { message: string }).message).toContain("groupExternalId")
-
-    const unknown = await h.tool("resolve_room", { groupExternalId: "group:does-not-exist;+;g9" })
-    expect(unknown.isError).toBe(true)
-    expect((unknown.payload as { status: string }).status).toBe("not_found")
+  it("living tools report unsupported without a rooms-and-impressions store", async () => {
+    start(makeStore([friendOf()]))
+    for (const tool of ["observe", "perceive", "impressions", "correct", "forget", "keep_up"]) {
+      const r = await h.tool(tool, {})
+      expect(r.isError).toBe(true)
+      expect((r.payload as { status: string }).status).toBe("unsupported")
+    }
   })
 
   it("share_profile: reports unsupported with no grant store", async () => {

@@ -657,24 +657,199 @@
       }
     },
     {
-      "name": "resolve_room",
-      "title": "Resolve room",
-      "description": "Resolve a room (a group's external id) into its members, each with their trust context and how they're known (direct/group_only). Pure read.",
+      "name": "observe",
+      "title": "Observe",
+      "description": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, how many events await reflection (unreflected) and dreamDue.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "groupExternalId": {
+          "room": {
             "type": "string",
-            "description": "the group's external id (e.g. group:project;+;g1)"
+            "description": "the room's id: a group's external id, or the 1:1 chat's id"
           },
-          "channel": {
+          "roomName": {
             "type": "string",
-            "description": "channel lens for the trust explanation (default mcp)"
+            "description": "the room's display name"
+          },
+          "roomKind": {
+            "type": "string",
+            "description": "group or direct (1:1); default group",
+            "enum": [
+              "group",
+              "direct"
+            ]
+          },
+          "events": {
+            "type": "array",
+            "description": "events [{ type: message|reaction|rest|followed_up, from, to?: [party], at?: ISO, messageId?, replyTo?, text?, reaction?, impressionId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId"
           }
         },
         "required": [
-          "groupExternalId"
-        ]
+          "room",
+          "events"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "perceive",
+      "title": "Perceive room",
+      "description": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and to whom, whether anything is waiting on you (yourTurn), tempo and your share of it, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room": {
+            "type": "string",
+            "description": "the room's id, as given to observe"
+          },
+          "self": {
+            "type": "string",
+            "description": "your own name, so a message that names you counts as addressed to you"
+          }
+        },
+        "required": [
+          "room"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "impressions",
+      "title": "Impressions",
+      "description": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "string",
+            "description": "the friend id the impressions are about"
+          },
+          "room": {
+            "type": "string",
+            "description": "the room id the impressions are about"
+          },
+          "askedBy": {
+            "type": "string",
+            "description": "who is asking, when it is a person (friend id or provider:externalId); omit when you are asking yourself"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "correct",
+      "title": "Correct impression",
+      "description": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind time_zone (text an IANA zone like Europe/Lisbon) or quiet_hours (text like 22-7, local hours) sets their clock instead; a room takes time_zone only. Saying the same thing again confirms it. A room norm someone states (\"here you're a participant, not an assistant\") is kind norm about the room. Returns before (when replacing) and after. Trust stays as it is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "string",
+            "description": "the friend id it is about"
+          },
+          "room": {
+            "type": "string",
+            "description": "the room id it is about"
+          },
+          "text": {
+            "type": "string",
+            "description": "what is true, in their words"
+          },
+          "kind": {
+            "type": "string",
+            "description": "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
+            "enum": [
+              "trait",
+              "preference",
+              "norm",
+              "matters",
+              "follow_up",
+              "time_zone",
+              "quiet_hours"
+            ]
+          },
+          "replaces": {
+            "type": "string",
+            "description": "the id of the impression they are correcting"
+          },
+          "askedBy": {
+            "type": "string",
+            "description": "who is correcting, when it is a person"
+          },
+          "evidence": {
+            "type": "object",
+            "description": "where they said it: { room, observationId }"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "forget",
+      "title": "Forget",
+      "description": "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "string",
+            "description": "the friend id"
+          },
+          "room": {
+            "type": "string",
+            "description": "the room id"
+          },
+          "impression": {
+            "type": "string",
+            "description": "one impression's id; omit to forget everything about the subject"
+          },
+          "askedBy": {
+            "type": "string",
+            "description": "who is asking, when it is a person"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "keep_up",
+      "title": "Keep up",
+      "description": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared that are due within two days. text says it in a few lines. Close a follow-up with observe type followed_up.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
       },
       "annotations": {
         "readOnlyHint": true,

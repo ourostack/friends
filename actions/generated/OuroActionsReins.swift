@@ -77,8 +77,28 @@ extension ChannelCapsInput: ReinsInput {
     public static var reinsSchema: ReinsSchema { .object(properties: ["channel": .string], required: ["channel"]) }
 }
 
-extension ResolveRoomInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["groupExternalId": .string, "channel": .string], required: ["groupExternalId"]) }
+extension ObserveInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["room": .string, "roomName": .string, "roomKind": .oneOf(["group", "direct"])], required: ["room"]) }
+}
+
+extension PerceiveInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["room": .string, "self": .string], required: ["room"]) }
+}
+
+extension ImpressionsInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "askedBy": .string], required: []) }
+}
+
+extension CorrectInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "follow_up", "time_zone", "quiet_hours"]), "replaces": .string, "askedBy": .string], required: ["text"]) }
+}
+
+extension ForgetInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "impression": .string, "askedBy": .string], required: []) }
+}
+
+extension KeepUpInput: ReinsInput {
+    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
 }
 
 extension ShareProfileInput: ReinsInput {
@@ -232,9 +252,34 @@ extension ReinsAction {
         ReinsAction("channelCaps", "Channel capabilities", input: ChannelCapsInput.self) { input in _ = try await ChannelCapsAction.run(input) }
     }
 
-    /// Resolve room: List who is in a group and how each is known.
-    public static func resolveRoom() -> ReinsAction {
-        ReinsAction("resolveRoom", "Resolve room", input: ResolveRoomInput.self) { input in _ = try await ResolveRoomAction.run(input) }
+    /// Observe: Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done.
+    public static func observe() -> ReinsAction {
+        ReinsAction("observe", "Observe", input: ObserveInput.self) { input in _ = try await ObserveAction.run(input) }
+    }
+
+    /// Perceive room: See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person.
+    public static func perceive() -> ReinsAction {
+        ReinsAction("perceive", "Perceive room", input: PerceiveInput.self) { input in _ = try await PerceiveAction.run(input) }
+    }
+
+    /// Impressions: What you think of a person or a room, and why.
+    public static func impressions() -> ReinsAction {
+        ReinsAction("impressions", "Impressions", input: ImpressionsInput.self) { input in _ = try await ImpressionsAction.run(input) }
+    }
+
+    /// Correct impression: Take someone's word for what is true about them or their room.
+    public static func correct() -> ReinsAction {
+        ReinsAction("correct", "Correct impression", input: CorrectInput.self) { input in _ = try await CorrectAction.run(input) }
+    }
+
+    /// Forget: Forget an impression, or everything you have come to think about a person or room.
+    public static func forget() -> ReinsAction {
+        ReinsAction("forget", "Forget", input: ForgetInput.self) { input in _ = try await ForgetAction.run(input) }
+    }
+
+    /// Keep up: See who you have drifted from and what you said you would follow up on.
+    public static func keepUp() -> ReinsAction {
+        ReinsAction("keepUp", "Keep up", input: KeepUpInput.self) { input in _ = try await KeepUpAction.run(input) }
     }
 
     /// Share profile: Prepare a profile to send to another agent, within your consent.

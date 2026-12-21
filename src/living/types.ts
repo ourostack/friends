@@ -1,0 +1,124 @@
+// The living side of friends: what happens in rooms (observations), what the agent comes to think of people and rooms
+// (impressions), and the rhythm it reflects on them. None of it is trust: learning never writes a trust field.
+
+/** Who did something: a friend id, a `provider:externalId` handle for someone not yet known, or the agent itself. */
+export type PartyRef = string
+
+/** The agent, wherever a party is named. */
+export const AGENT: PartyRef = "agent"
+
+export type RoomKind = "group" | "direct"
+
+export type ObservationType = "message" | "reaction" | "rest" | "followed_up"
+
+/** Feedback a message carries, found by a small word list (no model). */
+export type FeedbackSignal = "thanks" | "calm_down" | "style_request" | "correction"
+
+export interface Observation {
+  id: string
+  at: string
+  type: ObservationType
+  from: PartyRef
+  /** Who it was addressed to, when the harness knows. */
+  to?: PartyRef[]
+  /** The observation (or the harness's own message id) this one answers or reacts to. */
+  replyTo?: string
+  /** The harness's own id for this message, so later replies and reactions can name it. */
+  messageId?: string
+  /** A short quote, kept so an impression can say why. At most 280 characters. */
+  text?: string
+  reaction?: string
+  signals?: FeedbackSignal[]
+  /** For `followed_up`: the follow-up impression it closes. */
+  impressionId?: string
+}
+
+export interface RoomLog {
+  id: string
+  name?: string
+  kind: RoomKind
+  /** The room's own time zone, when someone stated it; otherwise its members' zones speak for it. */
+  timeZone?: string
+  /** The latest observations, oldest first, at most ROOM_LOG_LIMIT. */
+  observations: Observation[]
+  /** Next observation number. */
+  seq: number
+  lastReflectedAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type ImpressionKind = "trait" | "preference" | "norm" | "matters" | "follow_up"
+
+export type ImpressionBasis = "stated" | "inferred"
+
+export type StrengthBand = "strong" | "likely" | "faint" | "faded"
+
+export type Subject = { person: string } | { room: string }
+
+export interface Evidence {
+  room: string
+  observationId: string
+  at: string
+  quote?: string
+}
+
+export interface Impression {
+  id: string
+  about: Subject
+  kind: ImpressionKind
+  text: string
+  basis: ImpressionBasis
+  /** Strength at `lastConfirmedAt`; read it through `strengthAt`. */
+  strength: number
+  confirmations: number
+  contradictions?: number
+  formedAt: string
+  lastConfirmedAt: string
+  lastContradictedAt?: string
+  /** A follow-up's due time. */
+  dueAt?: string
+  /** A follow-up that was done. */
+  doneAt?: string
+  evidence: Evidence[]
+}
+
+export type RhythmSource = "activity" | "agent" | "sense" | "person"
+
+/** A person's time and daily rhythm, kept in `_rhythms/<friendId>.json` so any harness can read it directly.
+ * Hours are local to `timeZone`; a span's start is inclusive and its end exclusive, wrapping past midnight. */
+export interface PersonRhythm {
+  schemaVersion: 1
+  friendId: string
+  /** IANA zone; a fixed offset such as `Etc/GMT+8` when guessed from activity alone. */
+  timeZone?: string
+  /** stated: a sense reported it or the person said it. An inference never overwrites a stated value. */
+  timeZoneBasis?: "stated" | "inferred"
+  /** Who set it. friends re-reads a zone from activity only while it is unstated and came from activity (or nobody):
+   * the agent's own judgement ("off to bed", travel) holds until the person or a sense says otherwise. */
+  timeZoneSource?: RhythmSource
+  quietHours?: { start: number; end: number }
+  quietHoursBasis?: "stated" | "inferred"
+  quietHoursSource?: RhythmSource
+  /** Local hours they usually write in. */
+  activeHours?: number[]
+  lastSeenAt?: string
+  updatedAt: string
+  /** Running message counts by UTC hour, the evidence the rhythm is read from. */
+  utcHourCounts: number[]
+  messages: number
+  activeDays: number
+  /** The last UTC day number they wrote on. */
+  lastDay?: number
+}
+
+export interface LivingState {
+  /** How often the agent dreams, in hours; 0 means off. */
+  dreamEveryHours: number
+  lastDreamAt?: string
+}
+
+export const DEFAULT_DREAM_EVERY_HOURS = 24
+export const ROOM_LOG_LIMIT = 500
+export const QUOTE_LIMIT = 280
+export const EVIDENCE_LIMIT = 8

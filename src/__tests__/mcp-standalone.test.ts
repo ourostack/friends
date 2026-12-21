@@ -252,7 +252,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
     await child.tool("save_note", { friendId: jordanId, type: "note", key: "role", content: "PM" })
     await child.tool("onboard_agent", { name: "PeerBot", agentId: peer.did, trustLevel: "friend" })
 
-    // ── resolve_room: put both the owner and Jordan in a group, then resolve it. ──
+    // ── perceive: put both the owner and Jordan in a group, then resolve it. ──
     await child.tool("upsert_group", {
       groupExternalId: "group:proj;+;room1",
       participants: [
@@ -260,9 +260,15 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
         { provider: "local", externalId: "operator", displayName: "operator" },
       ],
     })
-    const room = await child.tool("resolve_room", { groupExternalId: "group:proj;+;room1" })
-    const roomNames = (room.payload.members as Array<{ friend: { name: string } }>).map((m) => m.friend.name).sort()
+    await child.tool("observe", {
+      room: "group:proj;+;room1",
+      events: [{ type: "message", from: "aad:jordan-aad", to: ["agent"], text: "can you look at this?" }],
+    })
+    const room = await child.tool("perceive", { room: "group:proj;+;room1" })
+    const roomNames = (room.payload.members as Array<{ name: string }>).map((m) => m.name).sort()
     expect(roomNames).toContain("Jordan")
+    expect(room.payload.now.yourTurn).toBe(true)
+    expect(existsSync(join(dir, "_rooms"))).toBe(true) // living collections wired via --dir
 
     // ── Consent lifecycle: grant notes:safe of Jordan to peer-9, persisted to _grants/. ──
     const granted = await child.tool("grant_share", { subjectFriendId: jordanId, recipientAgentId: peer.did, scope: "notes:safe" })

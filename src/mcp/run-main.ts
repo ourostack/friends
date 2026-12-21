@@ -62,7 +62,7 @@ export function runMain(
   // The consent-grant + mission + audit collections are sibling `_grants/`,
   // `_missions/`, `_audit/` dirs under the friends dir, so the single `--dir` wires the
   // whole substrate. `openFileBundle` encapsulates that convention.
-  const { store, grants, missions, audit } = openFileBundle(dir)
+  const { store, grants, missions, audit, living } = openFileBundle(dir)
   // SECURITY (finding 3 / 3-A): thread the FileAuditSink into the live server so trust
   // mutations are audited. The `friends-mcp` bin speaks owner-only stdio, so the
   // default actor/originSense (the stdio owner boundary) is the correct attribution.
@@ -72,6 +72,7 @@ export function runMain(
     grants,
     missions,
     audit,
+    living: { store: living },
     ...(selfAgentId ? { controlContext: { selfAgentId } } : {}),
     stdin: io.stdin,
     stdout: io.stdout,

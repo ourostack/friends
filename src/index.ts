@@ -72,7 +72,6 @@ export type {
 export type { UsageData } from "./tokens"
 export type { FriendOpResult, FriendOpStatus } from "./results"
 export type { ApplyFriendNoteInput } from "./notes"
-export type { RoomView, RoomMember, RoomKnownVia } from "./room"
 export type {
   ConsentPolicy,
   ConsentRecipient,
@@ -217,7 +216,8 @@ export type { RecordMissionInput } from "./missions"
 export { whoami } from "./whoami"
 export type { WhoamiResult } from "./whoami"
 
-export { resolveRoom } from "./room"
+// -- Living relationships: rooms, observations, impressions, keeping friends --
+export * from "./living"
 
 // -- OpenClaw Multiplayer role projection (pure, fail-closed) --
 export {

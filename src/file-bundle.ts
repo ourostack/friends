@@ -6,6 +6,7 @@ import { FileGrantStore, grantsDirFor } from "./grant-store-file"
 import { FileMissionStore, missionsDirFor } from "./mission-store-file"
 import { FileAuditSink, auditPathFor } from "./audit"
 import { emitNervesEvent } from "./observability"
+import { FileLivingStore } from "./living/store"
 
 export interface FileBundle {
   store: FileFriendStore
@@ -14,6 +15,8 @@ export interface FileBundle {
   /** Control-plane audit sink (Bug B, finding 3) over the sibling `_audit/control.jsonl`,
    * so the live MCP `set_trust` / `onboard_agent` trust seat write audit records. */
   audit: FileAuditSink
+  /** Rooms, impressions and the dream rhythm, in `_rooms/`, `_impressions/` and `_living/state.json`. */
+  living: FileLivingStore
   friendsDir: string
   grantsDir: string
   missionsDir: string
@@ -30,6 +33,7 @@ export function openFileBundle(friendsDir: string): FileBundle {
     grants: new FileGrantStore(grantsDir),
     missions: new FileMissionStore(missionsDir),
     audit: new FileAuditSink(auditPath),
+    living: new FileLivingStore(friendsDir),
     friendsDir,
     grantsDir,
     missionsDir,

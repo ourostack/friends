@@ -919,43 +919,331 @@
       "output": {}
     },
     {
-      "id": "resolve_room",
-      "consent": "read",
-      "label": "Resolve room",
-      "description": "List who is in a group and how each is known.",
-      "agent": "Resolve a room (a group's external id) into its members, each with their trust context and how they're known (direct/group_only). Pure read.",
-      "when": "Before replying in a group chat: see who is in the room and how far each member is trusted",
+      "id": "observe",
+      "consent": "write",
+      "label": "Observe",
+      "description": "Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done.",
+      "agent": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, how many events await reflection (unreflected) and dreamDue.",
+      "when": "After every message in, every message out, every reaction and every time you choose to stay quiet, in a group or a 1:1",
       "errors": [
         {
           "code": "invalid",
-          "means": "The groupExternalId is missing or blank.",
-          "fix": "Pass a non-empty groupExternalId."
+          "means": "room is empty, events is empty, or an event lacks type, from, a valid at, a reaction's reaction and replyTo, a followed_up's impressionId, or timeZone is not an IANA zone; nothing was recorded.",
+          "fix": "Pass room and events [{ type: message|reaction|rest|followed_up, from: agent|friend id|provider:externalId, ... }]; the message names the bad event."
         },
         {
-          "code": "not-found",
-          "means": "No friend record carries that groupExternalId, so no such room is known here.",
-          "fix": "Check the groupExternalId, or call upsert_group with the room's participants first."
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
         },
         {
           "code": "tool-failed",
-          "means": "The friends directory or a record file the room is built from could not be read; the message says why.",
-          "fix": "Check the file or folder the message names in the friends directory, then resolve the room again."
+          "means": "A room or impression file could not be read or written; the message names it.",
+          "fix": "Check the file the message names in the friends directory, then observe the same events again."
         }
       ],
-      "openInput": true,
       "input": {
-        "groupExternalId": {
-          "label": "Group",
-          "description": "the group's external id (e.g. group:project;+;g1)",
+        "room": {
+          "label": "Room",
+          "description": "the room's id: a group's external id, or the 1:1 chat's id",
           "kind": "string"
         },
-        "channel": {
-          "label": "Channel",
-          "description": "channel lens for the trust explanation (default mcp)",
+        "roomName": {
+          "label": "Room name",
+          "description": "the room's display name",
+          "optional": true,
+          "kind": "string"
+        },
+        "roomKind": {
+          "label": "Room kind",
+          "description": "group or direct (1:1); default group",
+          "values": [
+            "group",
+            "direct"
+          ],
+          "optional": true,
+          "kind": "enum"
+        },
+        "events": {
+          "label": "Events",
+          "description": "events [{ type: message|reaction|rest|followed_up, from, to?: [party], at?: ISO, messageId?, replyTo?, text?, reaction?, impressionId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId",
+          "protocolOnly": true,
+          "kind": "list"
+        }
+      },
+      "output": {}
+    },
+    {
+      "id": "perceive",
+      "consent": "read",
+      "label": "Perceive room",
+      "description": "See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person.",
+      "agent": "The social picture of a room for the turn context, as perception, not rules: members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and to whom, whether anything is waiting on you (yourTurn), tempo and your share of it, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
+      "when": "Before every turn in a room, group or 1:1: decide whether to speak and how",
+      "errors": [
+        {
+          "code": "invalid",
+          "means": "room is missing or blank.",
+          "fix": "Pass the room's id, as given to observe."
+        },
+        {
+          "code": "not-found",
+          "means": "Nothing has been observed in that room and no friend is linked to it.",
+          "fix": "Call observe with the room's events first, or upsert_group with its members."
+        },
+        {
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
+        },
+        {
+          "code": "tool-failed",
+          "means": "A record, room or impression file could not be read; the message names it.",
+          "fix": "Check the file the message names in the friends directory, then perceive again."
+        }
+      ],
+      "input": {
+        "room": {
+          "label": "Room",
+          "description": "the room's id, as given to observe",
+          "kind": "string"
+        },
+        "self": {
+          "label": "Self",
+          "description": "your own name, so a message that names you counts as addressed to you",
           "optional": true,
           "kind": "string"
         }
       },
+      "output": {}
+    },
+    {
+      "id": "impressions",
+      "consent": "read",
+      "label": "Impressions",
+      "description": "What you think of a person or a room, and why.",
+      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in.",
+      "when": "Someone asks what do you think of me, or why; or you want the whole of what you think of someone beyond perceive's top lines",
+      "errors": [
+        {
+          "code": "invalid",
+          "means": "Not exactly one of person and room was given.",
+          "fix": "Pass person (a friend id) or room (a room id), not both."
+        },
+        {
+          "code": "not-found",
+          "means": "No friend has that id, or no room with that id has been observed.",
+          "fix": "Call list_friends to find the person, or observe the room first."
+        },
+        {
+          "code": "refused",
+          "means": "askedBy is someone other than the person asked about, or someone never seen in the room.",
+          "fix": "Answer only for the person asking: pass their own id as person."
+        },
+        {
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
+        },
+        {
+          "code": "tool-failed",
+          "means": "A record or impression file could not be read; the message names it.",
+          "fix": "Check the file the message names in the friends directory, then ask again."
+        }
+      ],
+      "input": {
+        "person": {
+          "label": "Person",
+          "description": "the friend id the impressions are about",
+          "optional": true,
+          "kind": "string"
+        },
+        "room": {
+          "label": "Room",
+          "description": "the room id the impressions are about",
+          "optional": true,
+          "kind": "string"
+        },
+        "askedBy": {
+          "label": "Asked by",
+          "description": "who is asking, when it is a person (friend id or provider:externalId); omit when you are asking yourself",
+          "optional": true,
+          "kind": "string"
+        }
+      },
+      "output": {}
+    },
+    {
+      "id": "correct",
+      "consent": "write",
+      "label": "Correct impression",
+      "description": "Take someone's word for what is true about them or their room.",
+      "agent": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind time_zone (text an IANA zone like Europe/Lisbon) or quiet_hours (text like 22-7, local hours) sets their clock instead; a room takes time_zone only. Saying the same thing again confirms it. A room norm someone states (\"here you're a participant, not an assistant\") is kind norm about the room. Returns before (when replacing) and after. Trust stays as it is.",
+      "when": "Someone says that's wrong, actually..., or tells you outright how they are, what they like or how a room works",
+      "errors": [
+        {
+          "code": "invalid",
+          "means": "text is empty, kind is unknown, a time_zone is not an IANA zone, quiet_hours is not like 22-7 or was given for a room, evidence is malformed, or not exactly one of person and room was given.",
+          "fix": "Pass person or room, and text in their words; kind is trait, preference, norm, matters, follow_up, time_zone or quiet_hours."
+        },
+        {
+          "code": "not-found",
+          "means": "The person, the room or the impression named by replaces does not exist.",
+          "fix": "Call impressions to see the ids, then correct again."
+        },
+        {
+          "code": "refused",
+          "means": "askedBy is someone other than the person, or never seen in the room.",
+          "fix": "Only the person themselves, or someone in the room, can correct it."
+        },
+        {
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
+        },
+        {
+          "code": "tool-failed",
+          "means": "An impression file could not be written; the message names it.",
+          "fix": "Check the friends directory is writable, then correct again."
+        }
+      ],
+      "input": {
+        "person": {
+          "label": "Person",
+          "description": "the friend id it is about",
+          "optional": true,
+          "kind": "string"
+        },
+        "room": {
+          "label": "Room",
+          "description": "the room id it is about",
+          "optional": true,
+          "kind": "string"
+        },
+        "text": {
+          "label": "Text",
+          "description": "what is true, in their words",
+          "kind": "string"
+        },
+        "kind": {
+          "label": "Kind",
+          "description": "trait, preference, norm, matters, follow_up, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
+          "values": [
+            "trait",
+            "preference",
+            "norm",
+            "matters",
+            "follow_up",
+            "time_zone",
+            "quiet_hours"
+          ],
+          "optional": true,
+          "kind": "enum"
+        },
+        "replaces": {
+          "label": "Replaces",
+          "description": "the id of the impression they are correcting",
+          "optional": true,
+          "kind": "string"
+        },
+        "askedBy": {
+          "label": "Asked by",
+          "description": "who is correcting, when it is a person",
+          "optional": true,
+          "kind": "string"
+        },
+        "evidence": {
+          "label": "Evidence",
+          "description": "where they said it: { room, observationId }",
+          "optional": true,
+          "protocolOnly": true,
+          "kind": "group"
+        }
+      },
+      "output": {}
+    },
+    {
+      "id": "forget",
+      "consent": "write",
+      "label": "Forget",
+      "description": "Forget an impression, or everything you have come to think about a person or room.",
+      "agent": "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "when": "Someone says forget that, or forget everything about me",
+      "errors": [
+        {
+          "code": "invalid",
+          "means": "Not exactly one of person and room was given.",
+          "fix": "Pass person (a friend id) or room (a room id)."
+        },
+        {
+          "code": "not-found",
+          "means": "No impression has that id for this subject.",
+          "fix": "Call impressions to see the ids, then forget again."
+        },
+        {
+          "code": "refused",
+          "means": "askedBy is someone other than the person, or never seen in the room.",
+          "fix": "Only the person themselves, or someone in the room, can have it forgotten."
+        },
+        {
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
+        },
+        {
+          "code": "tool-failed",
+          "means": "A room or impression file could not be written; the message names it, and part may be forgotten already.",
+          "fix": "Check the friends directory is writable, then forget the same thing again."
+        }
+      ],
+      "input": {
+        "person": {
+          "label": "Person",
+          "description": "the friend id",
+          "optional": true,
+          "kind": "string"
+        },
+        "room": {
+          "label": "Room",
+          "description": "the room id",
+          "optional": true,
+          "kind": "string"
+        },
+        "impression": {
+          "label": "Impression",
+          "description": "one impression's id; omit to forget everything about the subject",
+          "optional": true,
+          "kind": "string"
+        },
+        "askedBy": {
+          "label": "Asked by",
+          "description": "who is asking, when it is a person",
+          "optional": true,
+          "kind": "string"
+        }
+      },
+      "output": {}
+    },
+    {
+      "id": "keep_up",
+      "consent": "read",
+      "label": "Keep up",
+      "description": "See who you have drifted from and what you said you would follow up on.",
+      "agent": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared that are due within two days. text says it in a few lines. Close a follow-up with observe type followed_up.",
+      "when": "In a quiet moment or a heartbeat: decide who to reach out to and what to ask about",
+      "errors": [
+        {
+          "code": "unsupported",
+          "means": "This server was started without a rooms-and-impressions store.",
+          "fix": "Start friends-mcp with --dir, or pass living to createFriendsMcpServer."
+        },
+        {
+          "code": "tool-failed",
+          "means": "A record, room or impression file could not be read; the message names it.",
+          "fix": "Check the file the message names in the friends directory, then keep up again."
+        }
+      ],
+      "input": {},
       "output": {}
     },
     {
