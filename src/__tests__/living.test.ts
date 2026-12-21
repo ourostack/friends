@@ -336,6 +336,16 @@ describe("perceive", () => {
     expect(p.text).toContain("Ari (family), 8:03am Sun, rhythm unknown: strong, said outright: short replies; faint: may be tired this week")
     expect(p.text).toContain("8:03am Sun, rhythm unknown there")
     expect(p.text).toContain("Ephy (acquaintance)")
+    expect(p.text).toContain("(group, 3 people)")
+    expect(p.text).toContain("Pace: 3 messages in the last hour")
+  })
+
+  it("counts one person and one message in the singular", async () => {
+    await say([{ type: "message", from: "ari", text: "hi", at: at(0) }], T0, "imessage:solo")
+    const p = await perceive(friends, living, { room: "imessage:solo", now: new Date(at(1)) })
+    if (!p.ok) throw new Error("not ok")
+    expect(p.text).toContain("(group, 1 person)")
+    expect(p.text).toContain("Pace: 1 message in the last hour")
   })
 
   it("says when nothing is waiting, how messages went unanswered, and works for a 1:1", async () => {
