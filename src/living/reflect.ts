@@ -38,7 +38,7 @@ export type Proposal =
   | { op: "drop"; impression: string }
 
 export interface ReflectInput {
-  /** The room to reflect on (a quick pass). Omit for a deep pass over everything. */
+  /** The room that just went quiet. Omit for every room with new observations: a quick pass (depth quick) or dreaming. */
   room?: string
   depth?: ThinkDepth
   /** How often to dream: "6h", "1d", "90m" or "off". */
@@ -98,13 +98,13 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 
   const depth: ThinkDepth = input.depth ?? (input.room === undefined ? "deep" : "quick")
   if (depth !== "quick" && depth !== "deep") return { ok: false, status: "invalid", message: "depth must be quick or deep" }
-  if (depth === "quick" && (typeof input.room !== "string" || input.room.trim() === "")) {
-    return { ok: false, status: "invalid", message: "a quick pass needs room: the room that just went quiet" }
+  if (input.room !== undefined && (typeof input.room !== "string" || input.room.trim() === "")) {
+    return { ok: false, status: "invalid", message: "room is blank: pass the room's id, or leave it out for every room" }
   }
 
   const brief = await buildBrief(friends, living, depth, input.room?.trim(), now)
   if ("status" in brief) return brief
-  if (brief.observations === 0 && depth === "quick") return { ok: true, status: "nothing_new", depth, room: brief.room }
+  if (brief.observations === 0 && depth === "quick") return { ok: true, status: "nothing_new", depth, ...(brief.room ? { room: brief.room } : {}) }
 
   let raw = input.proposals
   if (raw === undefined) {

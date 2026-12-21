@@ -94,7 +94,9 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   shows `Ari (family), 4:02pm Sun, usually awake` and `Ephy, 1:00am Mon, likely asleep`, so the
   agent never does UTC math in its head. Kept in `_rhythms/<friendId>.json`.
 - **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
-  conversation goes quiet, on a cheap model. With no room it is dreaming: a stronger model
+  conversation goes quiet, on a cheap model; `depth: "quick"` with no room runs it on every room
+  with new observations, for a harness habit that doesn't know which room settled. With no room
+  and no depth it is dreaming: a stronger model
   consolidates duplicates, reconciles contradictions and adds follow-ups, and faded impressions are
   let go. The agent controls the rhythm (`reflect {every: "6h"}`, `"off"`, or run it now);
   `observe` and `perceive` report `dreamDue`. The model only proposes. friends checks each proposal

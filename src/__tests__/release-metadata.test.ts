@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.40"
+const expectedVersion = "0.1.0-alpha.41"
 const expectedChanges = [
-  "The room picture says whether to speak, following conversation analysis: what is owed by you and for how long, a message to someone else, two people mid-exchange, saying more than usual for you there, or a question to the room. perceive returns addressing, owed and speak in place of toYou and waitingOnYou.",
+  "reflect with depth quick and no room runs the quick pass on every room with new observations, so a harness habit can run it after conversations settle",
 ]
 
 describe("release metadata", () => {

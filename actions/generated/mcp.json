@@ -860,13 +860,13 @@
     {
       "name": "reflect",
       "title": "Reflect",
-      "description": "Quick (room given) reads one room's new observations with a cheap model and proposes impressions with evidence. Deep (no room) is dreaming: a stronger model reads everything, merges duplicates, contradicts what newer observations disprove, adds follow-ups, and faded impressions are let go. The model comes from the harness: a think callback, or MCP sampling when the client offers it. With neither, the result is needs_thought with the brief: think it through yourself and call reflect again with proposals. friends checks every proposal (known subject, real evidence; said outright only when the person themselves said it) and trust stays as it is. every sets how often to dream (6h, 1d, 90m, off); observe and perceive report dreamDue. Returns what was added, confirmed, contradicted, merged, dropped and let go, and what was rejected and why.",
+      "description": "Quick reads one room's new observations (room given), or every room's (no room, depth quick) with a cheap model and proposes impressions with evidence. Deep (no room) is dreaming: a stronger model reads everything, merges duplicates, contradicts what newer observations disprove, adds follow-ups, and faded impressions are let go. The model comes from the harness: a think callback, or MCP sampling when the client offers it. With neither, the result is needs_thought with the brief: think it through yourself and call reflect again with proposals. friends checks every proposal (known subject, real evidence; said outright only when the person themselves said it) and trust stays as it is. every sets how often to dream (6h, 1d, 90m, off); observe and perceive report dreamDue. Returns what was added, confirmed, contradicted, merged, dropped and let go, and what was rejected and why.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "room": {
             "type": "string",
-            "description": "the room that just went quiet, for a quick pass; omit for a deep pass"
+            "description": "the room that just went quiet; omit for every room with new observations"
           },
           "depth": {
             "type": "string",
