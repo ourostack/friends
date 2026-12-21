@@ -99,13 +99,13 @@ export class FileLivingStore implements LivingStore {
   }
 
   async getRhythm(friendId: string): Promise<PersonRhythm | null> {
-    return this.read<PersonRhythm>(this.rhythmFile(friendId))
+    return completeRhythm(await this.read<PersonRhythm>(this.rhythmFile(friendId)))
   }
 
   async updateRhythm(friendId: string, change: (rhythm: PersonRhythm | null) => PersonRhythm): Promise<PersonRhythm> {
     const file = this.rhythmFile(friendId)
     return this.serial(file, async () => {
-      const next = change(await this.read<PersonRhythm>(file))
+      const next = change(completeRhythm(await this.read<PersonRhythm>(file)))
       await this.write(file, next)
       return next
     })
@@ -149,4 +149,11 @@ export class FileLivingStore implements LivingStore {
     await fsPromises.writeFile(temp, JSON.stringify(value, null, 2) + "\n", "utf8")
     await fsPromises.rename(temp, file)
   }
+}
+
+/** A rhythm another writer saved with only a zone (no activity yet) reads as one with no activity counted. */
+function completeRhythm(rhythm: PersonRhythm | null): PersonRhythm | null {
+  if (!rhythm) return null
+  const counts = Array.isArray(rhythm.utcHourCounts) && rhythm.utcHourCounts.length === 24 ? rhythm.utcHourCounts : new Array<number>(24).fill(0)
+  return { ...rhythm, utcHourCounts: counts, messages: rhythm.messages ?? 0, activeDays: rhythm.activeDays ?? 0 }
 }

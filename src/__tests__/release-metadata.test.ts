@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.43"
+const expectedVersion = "0.1.0-alpha.44"
 const expectedChanges = [
-  "Who is where, as seen on slugger's first live room: agents (records reached over a2a included) get no line; when two records share a name, the one trusted most is the one named; someone whose whereabouts came only from people not in the room is left out instead of called unknown; and the block shows only when the talk is physical or something about where people are can be said here.",
+  "A person's rhythm saved by another writer with only a time zone (no activity counts) reads as one with nothing counted yet, so observe no longer throws on the next message from them, and their zone is kept.",
 ]
 
 describe("release metadata", () => {
