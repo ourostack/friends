@@ -14,7 +14,7 @@ import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
 import type { Clock } from "./clock"
-import { nameLookup } from "./impressions"
+import { ago, nameLookup, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
 
@@ -138,9 +138,9 @@ export async function perceive(
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct" })
   const physical = touchesPhysical(observations)
-  const said = await describeWhereabouts(around, await nameLookup(friends), physical)
+  const said = await describeWhereabouts(around, await nameLookup(friends), physical, now)
   // Shown when the talk is physical, or when anything about where people are can be said here.
-  const showWhere = physical || around.some((person) => !person.hidden && (person.where || person.next))
+  const showWhere = physical || around.some((person) => !person.hidden && (person.where || person.lastKnown || person.next))
 
   const text: string[] = []
   text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
@@ -185,16 +185,6 @@ export async function perceive(
     dreamDue: dreamDue(await living.getState(), now),
     text: text.join("\n"),
   }
-}
-
-const secondsSince = (at: string, now: Date) => Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 1000))
-
-/** "just now", "4m ago", "2h ago", "3d ago". */
-function ago(seconds: number): string {
-  if (seconds < 60) return "just now"
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
-  return `${Math.floor(seconds / 86400)}d ago`
 }
 
 /** The "Now:" line: what just happened and what to do about it. Every case ends in an action. */

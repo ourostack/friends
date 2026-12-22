@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { bandOf, confirm, inSpan, startStrength, strengthAt, upcoming } from "./math"
+import { bandOf, confirm, inSpan, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
@@ -31,6 +31,8 @@ export interface ImpressionView {
   source?: WhereaboutsSource
   place?: Impression["place"]
   with?: string
+  /** They were in transit when this was said and have likely moved on: last known, not where they are now. */
+  movedOn?: true
   /** Why: the observations it came from, with a short quote. */
   why: Evidence[]
 }
@@ -61,6 +63,7 @@ export function view(impression: Impression, now: Date): ImpressionView {
     lastConfirmedAt: impression.lastConfirmedAt,
     ...(impression.dueAt ? { dueAt: impression.dueAt } : {}),
     ...pick(impression, ["saidBy", "validFrom", "validUntil", "source", "place", "with"]),
+    ...(movedOn(impression, now) ? { movedOn: true as const } : {}),
     why: impression.evidence,
   }
 }
@@ -129,12 +132,13 @@ export async function askImpressions(
 ): Promise<{ ok: true; about: Subject; impressions: ImpressionView[]; summary: string } | Refusal> {
   const refusal = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy))
   if (refusal) return refusal
-  const impressions = await liveImpressions(friends, living, input.about, input.now ?? new Date())
+  const now = input.now ?? new Date()
+  const impressions = await liveImpressions(friends, living, input.about, now)
   const names = await nameLookup(friends)
   const summary =
     impressions.length === 0
       ? "No impressions yet."
-      : (await Promise.all(impressions.map(async (item) => (isWhereKind(item.kind) ? await describeImpression(item, names) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`)))).join("\n")
+      : (await Promise.all(impressions.map(async (item) => (isWhereKind(item.kind) ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`)))).join("\n")
   return { ok: true, about: input.about, impressions, summary }
 }
 
@@ -301,7 +305,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status, kind } })
   const names = await nameLookup(friends)
   const subjectName = "person" in input.about ? await names(input.about.person) : `room ${input.about.room}`
-  const saved = `Saved: ${subjectName}: ${await describeImpression(view(after, now), names)}. Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(view(after, now), names, now)}. Private to you.`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: view(after, now), saved }
 }
 
@@ -319,10 +323,26 @@ export function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
 }
 
-/** One impression as a line: what, its span, and who said it when. A limit is always the quote, never a conclusion. */
-export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>): Promise<string> {
+export const secondsSince = (at: string, now: Date) => Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 1000))
+
+/** "just now", "4m ago", "1h40m ago", "3d ago". */
+export function ago(seconds: number): string {
+  if (seconds < 60) return "just now"
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  if (seconds < 86400) return `${Math.floor(minutes / 60)}h${minutes % 60 ? `${minutes % 60}m` : ""} ago`
+  return `${Math.floor(seconds / 86400)}d ago`
+}
+
+/** One impression as a line: what, its span, and who said it when; where someone is says how long ago for the first
+ * day, and reads as last known once they have likely moved on. A limit is always the quote, never a conclusion. */
+export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>, now: Date): Promise<string> {
   // Everything said here was said outright: by someone, or to you directly.
-  const by = `${item.saidBy ? `${await names(item.saidBy)} said` : "said outright"}, ${shortDate(item.lastConfirmedAt)}`
+  const said = item.saidBy ? `${await names(item.saidBy)} said` : "said outright"
+  const age = secondsSince(item.lastConfirmedAt, now)
+  if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
+  const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
+  const by = `${said}, ${when}`
   const span =
     item.validFrom && item.validUntil ? `, ${shortDate(item.validFrom)} to ${shortDate(lastDay(item.validUntil))}`
     : item.validUntil ? `, until ${shortDate(lastDay(item.validUntil))}`
@@ -330,7 +350,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
     : ""
   if (item.kind === "limit") return `limit, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`
   if (item.kind === "relation") return `${item.text}${item.with ? ` (with ${await names(item.with)})` : ""} (${by})`
-  if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${shortDate(item.lastConfirmedAt)} ${item.lastConfirmedAt.slice(11, 16)}Z`
+  if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${when}`
   return `${item.text}${span} (${by})`
 }
 

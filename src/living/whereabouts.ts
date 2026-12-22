@@ -31,6 +31,8 @@ export interface PersonWhereabouts {
   hidden: boolean
   /** Where they are now, when anyone said or shared it. */
   where?: ImpressionView
+  /** Where they last were, in place of `where`, when they were in transit and have likely moved on. */
+  lastKnown?: ImpressionView
   /** Where they will be next, when someone said so ahead of time. */
   next?: ImpressionView
   relations: ImpressionView[]
@@ -53,7 +55,7 @@ export function touchesPhysical(observations: readonly Observation[], window = 1
 }
 
 export { isWhereKind } from "./kinds"
-import { isWhereKind } from "./kinds"
+import { isTransit, isWhereKind } from "./kinds"
 
 /** When a whereabouts was last true: a span counts from its start. */
 const sinceOf = (item: ImpressionView) => (item.validFrom && item.validFrom > item.lastConfirmedAt ? item.validFrom : item.lastConfirmedAt)
@@ -98,10 +100,14 @@ export async function whereaboutsAround(
     if (!friend || isAgent(friend)) continue
     const known = (await liveImpressions(friends, living, { person: id }, now)).filter((item) => isWhereKind(item.kind))
     const shown = known.filter((item) => visible(item, id, members, input.direct))
-    // A trip in its span outranks the home base, whichever was said last; otherwise the latest wins.
+    // Setting off ends whatever was said before it, and anything said since ends that. Otherwise a trip in its span
+    // outranks the home base, whichever was said last, and then the latest wins.
     const places = shown
       .filter((item) => item.kind === "whereabouts")
-      .sort((a, b) => Number(Boolean(b.validUntil)) - Number(Boolean(a.validUntil)) || sinceOf(b).localeCompare(sinceOf(a)))
+      .sort((a, b) => sinceOf(b).localeCompare(sinceOf(a)))
+    const left = places.findIndex(isTransit)
+    const since = left < 0 ? places : places.slice(0, left || 1)
+    const place = since.find((item) => item.validUntil) ?? since[0]
     const later = (await living.getImpressions({ person: id }))
       .filter((item) => item.kind === "whereabouts" && upcoming(item, now) && visible(item, id, members, input.direct))
       .sort((a, b) => a.validFrom!.localeCompare(b.validFrom!))
@@ -116,7 +122,7 @@ export async function whereaboutsAround(
       present: members.has(id),
       named: named.has(id),
       hidden: known.some((item) => item.kind === "whereabouts") && !shown.some((item) => item.kind === "whereabouts"),
-      ...(places[0] ? { where: places[0] } : {}),
+      ...(place ? { [place.movedOn ? "lastKnown" : "where"]: place } : {}),
       ...(later[0] ? { next: later[0] } : {}),
       relations: shown.filter((item) => item.kind === "relation"),
       limits: shown.filter((item) => item.kind === "limit"),
@@ -137,18 +143,19 @@ function visible(item: { saidBy?: string }, subject: string, members: ReadonlySe
  * are can be said here; when the talk is physical, everyone does, an unknown as "isn't known; ask" so silence never
  * reads as "nobody's there". Someone whose whereabouts came from people not in the room is left out, so the line never
  * claims it isn't known. */
-export async function describeWhereabouts(people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>, physical: boolean): Promise<{ where: string[]; limits: string[] }> {
+export async function describeWhereabouts(people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>, physical: boolean, now: Date): Promise<{ where: string[]; limits: string[] }> {
   const where: string[] = []
   const limits: string[] = []
   for (const person of people) {
-    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names)}.`)
-    if (person.hidden || !(person.where || person.next || person.relations.length > 0 || physical)) continue
+    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names, now)}.`)
+    const place = person.where ?? person.lastKnown
+    if (person.hidden || !(place || person.next || person.relations.length > 0 || physical)) continue
     const parts: string[] = []
-    const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names)))
+    const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names, now)))
     const who = `${person.name}${relations.length > 0 ? `, ${relations.join("; ")}` : ""}`
-    if (person.where) parts.push(await describeImpression(person.where, names))
+    if (place) parts.push(await describeImpression(place, names, now))
     else parts.push("where they are isn't known; ask")
-    if (person.next) parts.push(`next: ${await describeImpression(person.next, names)}`)
+    if (person.next) parts.push(`next: ${await describeImpression(person.next, names, now)}`)
     if (person.deviceTimeZone) parts.push(`their phone says ${person.deviceTimeZone}`)
     if (person.clock) parts.push(`${describeClock(person.clock)} there`)
     where.push(`- ${who}: ${parts.join("; ")}.`)
