@@ -25,11 +25,9 @@ import {
   subjectKey,
   isImpressionKind,
   inferTimeZone,
-  rhythmOf,
   clockOf,
   describeClock,
   localTime,
-  parseHourSpan,
   isTimeZone,
   noteActivity,
 } from "../index"
@@ -37,8 +35,8 @@ import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../ind
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
 import { agentLanding, tempo, turn } from "../living/room-read"
-import type { Observation } from "../living/types"
-import { emptyActivity, offsetHours, inHours } from "../living/clock"
+import type { Observation, PersonRhythm } from "../living/types"
+import { emptyActivity } from "../living/clock"
 import { FileGrantStore } from "../grant-store-file"
 import { grantShare } from "../grants"
 import { prepareProfileShare } from "../share"
@@ -386,7 +384,7 @@ describe("perceive", () => {
     expect(p.members.map((m) => m.name)).toEqual(["imessage-handle:+1stranger", "Ari", "Ephy"])
     const ari = p.members.find((m) => m.name === "Ari")!
     expect(ari.trust).toBe("family")
-    expect(ari.clock).toMatchObject({ timeZone: "America/Los_Angeles", basis: "stated", localTime: "8:03am Sun", state: "rhythm unknown" })
+    expect(ari.clock).toMatchObject({ timeZone: "America/Los_Angeles", basis: "stated", localTime: "8:03am Sun" })
     expect(ari.impressions.map((i) => [i.band, i.text])).toEqual([["strong", "short replies"], ["faint", "may be tired this week"]])
     expect(p.norms[0].text).toContain("regular participant")
     expect(p.roomImpressions[0].text).toBe("planning a trip")
@@ -394,8 +392,8 @@ describe("perceive", () => {
     expect(p.room.clock).toMatchObject({ timeZone: "America/Los_Angeles" })
     expect(p.text).toContain("Norm (strong, said outright: here you're a regular participant")
     expect(p.text).toContain("Now: owed by you: Ari wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago (\"who are you?\"). Answer, or rest with a reason.")
-    expect(p.text).toContain("Ari (family), 8:03am Sun, rhythm unknown: strong, said outright: short replies; faint: may be tired this week")
-    expect(p.text).toContain("8:03am Sun, rhythm unknown there")
+    expect(p.text).toContain("Ari (family), 8:03am Sun: strong, said outright: short replies; faint: may be tired this week")
+    expect(p.text).toContain("8:03am Sun there")
     expect(p.text).toContain("Ephy (acquaintance)")
     expect(p.text).toContain("(group, 3 people)")
     expect(p.text).toContain("Pace: 3 messages in the last hour")
@@ -564,22 +562,20 @@ describe("impressions: ask, correct, forget", () => {
     expect(isImpressionKind("norm")).toBe(true)
   })
 
-  it("corrects a clock: their time zone and quiet hours, or a room's zone", async () => {
+  it("corrects a clock: their time zone, or a room's", async () => {
     await say([{ type: "message", from: "ari", text: "hi" }])
     expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Europe/Lisbon", now: T0 })).toEqual({
       ok: true,
       status: "corrected",
       clock: { before: {}, after: { timeZone: "Europe/Lisbon" } },
     })
-    const quiet = await correctImpression(friends, living, { about: { person: "ari" }, kind: "quiet_hours", text: "22-7", now: T0 })
-    expect(quiet).toMatchObject({ clock: { before: { timeZone: "Europe/Lisbon" }, after: { timeZone: "Europe/Lisbon", quietHours: { start: 22, end: 7 } } } })
-    expect(await living.getRhythm("ari")).toMatchObject({ timeZoneBasis: "stated", quietHoursBasis: "stated" })
+    expect(await living.getRhythm("ari")).toMatchObject({ timeZoneBasis: "stated", timeZoneSource: "person" })
+    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Europe/Lisbon", now: T0 })).toMatchObject({ clock: { before: { timeZone: "Europe/Lisbon" } } })
+    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "quiet_hours" as never, text: "22-7", now: T0 })).toMatchObject({ status: "invalid" })
     expect(await correctImpression(friends, living, { about: { person: "pat" }, kind: "time_zone", text: "Asia/Tokyo", now: T0 })).toMatchObject({ clock: { before: {} } })
     expect(await correctImpression(friends, living, { about: { room: ROOM }, kind: "time_zone", text: "America/New_York", now: T0 })).toMatchObject({ clock: { before: {}, after: { timeZone: "America/New_York" } } })
     expect(await correctImpression(friends, living, { about: { room: ROOM }, kind: "time_zone", text: "Europe/Paris", now: T0 })).toMatchObject({ clock: { before: { timeZone: "America/New_York" } } })
     expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Lisbon" })).toMatchObject({ status: "invalid" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "quiet_hours", text: "late" })).toMatchObject({ status: "invalid" })
-    expect(await correctImpression(friends, living, { about: { room: ROOM }, kind: "quiet_hours", text: "22-7" })).toMatchObject({ status: "invalid" })
   })
 
   it("forgets one impression with its evidence, or everything about a person or a room", async () => {
@@ -652,35 +648,33 @@ describe("keep_up", () => {
   })
 })
 
-describe("time zones and daily rhythm", () => {
+describe("time zones", () => {
   /** Someone in Los Angeles who writes from 8am to 10pm local (16:00-06:00 UTC) on several days. */
   const laDay = (day: number) => [8, 12, 18, 21].map((hour) => new Date(Date.UTC(2026, 11, 14 + day, hour + 8, 0)).toISOString())
 
-  it("infers a zone and rhythm from when someone writes, and says whether they are up", async () => {
+  it("infers a zone from when someone writes, and gives their local time without guessing whether they are asleep", async () => {
     const times = [0, 1, 2, 3].flatMap(laDay)
     for (const time of times) await say([{ type: "message", from: "pat", text: "hi", at: time }], new Date(time))
     const rhythm = (await living.getRhythm("pat"))!
-    expect(rhythm).toMatchObject({ timeZone: "Etc/GMT+8", timeZoneBasis: "inferred", quietHoursBasis: "inferred", messages: 16, activeDays: 5, timeZoneSource: "activity" })
-    expect(rhythm.quietHours).toEqual({ start: 22, end: 8 })
+    expect(rhythm).toMatchObject({ timeZone: "Etc/GMT+8", timeZoneBasis: "inferred", messages: 16, activeDays: 5, timeZoneSource: "activity" })
     expect(JSON.parse(readFileSync(join(dir, "_rhythms", "pat.json"), "utf8")).timeZone).toBe("Etc/GMT+8")
 
     const night = await perceive(friends, living, { room: ROOM, now: new Date("2026-12-20T09:00:00Z") })
-    expect(night.ok && night.members.find((m) => m.party === "pat")!.clock).toMatchObject({ localTime: "1:00am Sun", state: "likely asleep", basis: "inferred" })
-    expect(night.ok && night.text).toContain("Pat (stranger), 1:00am Sun (time zone guessed from activity), likely asleep")
-    expect(night.ok && night.room.clock).toMatchObject({ timeZone: "Etc/GMT+8", state: "usually quiet now" })
-    const noon = await perceive(friends, living, { room: ROOM, now: new Date("2026-12-20T20:00:00Z") })
-    expect(noon.ok && noon.members.find((m) => m.party === "pat")!.clock!.state).toBe("usually awake")
-    const evening = await perceive(friends, living, { room: ROOM, now: new Date("2026-12-20T18:30:00Z") }) // 10:30am there: between the hours they write
-    expect(evening.ok && evening.members.find((m) => m.party === "pat")!.clock!.state).toBe("usually quiet now")
+    expect(night.ok && night.members.find((m) => m.party === "pat")!.clock).toEqual({ timeZone: "Etc/GMT+8", localTime: "1:00am Sun", basis: "inferred" })
+    expect(night.ok && night.text).toContain("Pat (stranger), 1:00am Sun (time zone guessed from activity)")
+    expect(night.ok && night.text).not.toMatch(/asleep|awake|usually quiet/)
+    expect(night.ok && night.room.clock).toMatchObject({ timeZone: "Etc/GMT+8" })
 
     // A stated zone wins, and an inference never overwrites it.
     await say([{ type: "reaction", from: "pat", reaction: "👍", replyTo: "o1", timeZone: "America/Los_Angeles" }])
     await say([{ type: "message", from: "pat", text: "late", at: laDay(5)[0] }])
     expect(await living.getRhythm("pat")).toMatchObject({ timeZone: "America/Los_Angeles", timeZoneBasis: "stated", timeZoneSource: "sense" })
     // The agent's own guess holds against activity until someone states otherwise.
-    await living.updateRhythm("ari", () => ({ schemaVersion: 1, friendId: "ari", timeZone: "Europe/Lisbon", timeZoneBasis: "inferred", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, quietHoursBasis: "inferred", quietHoursSource: "agent", utcHourCounts: new Array(24).fill(0), messages: 0, activeDays: 0, updatedAt: T0.toISOString() }))
+    await living.updateRhythm("ari", () => ({ schemaVersion: 1, friendId: "ari", timeZone: "Europe/Lisbon", timeZoneBasis: "inferred", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, quietHoursBasis: "inferred", quietHoursSource: "agent", activeHours: [9], utcHourCounts: new Array(24).fill(0), messages: 0, activeDays: 0, updatedAt: T0.toISOString() }) as PersonRhythm)
     for (const time of times) await say([{ type: "message", from: "ari", text: "hi", at: time }], new Date(time))
-    expect(await living.getRhythm("ari")).toMatchObject({ timeZone: "Europe/Lisbon", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, messages: 16 })
+    expect(await living.getRhythm("ari")).toMatchObject({ timeZone: "Europe/Lisbon", timeZoneSource: "agent", messages: 16 })
+    // The quiet hours an older version saved are gone from the file.
+    expect(readFileSync(join(dir, "_rhythms", "ari.json"), "utf8")).not.toMatch(/quietHours|activeHours/)
     // Messages from a handle, or a reaction with no zone, keep no rhythm.
     await say([{ type: "message", from: "imessage-handle:+1x", text: "a" }, { type: "reaction", from: "ephy", reaction: "👍", replyTo: "o1" }])
     expect(existsSync(join(dir, "_rhythms", "ephy.json"))).toBe(false)
@@ -690,8 +684,6 @@ describe("time zones and daily rhythm", () => {
     expect(inferTimeZone(emptyActivity())).toBeNull()
     const busy = { utcHourCounts: new Array(24).fill(1), messages: 24, activeDays: 5 }
     expect(inferTimeZone(busy)).toBeNull()
-    expect(rhythmOf(busy, "Etc/UTC", T0)).toEqual({ activeHours: Array.from({ length: 24 }, (_, h) => h) })
-    expect(rhythmOf(emptyActivity(), "Etc/UTC", T0)).toBeNull()
     const sleepsAt = (startUtc: number) => {
       const counts = new Array(24).fill(1)
       for (let h = 0; h < 6; h += 1) counts[(startUtc + h) % 24] = 0
@@ -702,24 +694,11 @@ describe("time zones and daily rhythm", () => {
     expect(inferTimeZone(sleepsAt(13))).toBe("Etc/GMT-11")
   })
 
-  it("formats local time, parses hour spans and knows zones", () => {
+  it("formats local time and knows zones", () => {
     expect(localTime(new Date("2026-12-20T16:02:00Z"), "America/Los_Angeles")).toBe("8:02am Sun")
     expect(localTime(new Date("2026-12-20T16:02:00Z"), "Asia/Kolkata")).toBe("9:32pm Sun")
-    expect(offsetHours(new Date("2026-12-20T16:00:00Z"), "Pacific/Kiritimati")).toBe(14)
-    expect(offsetHours(new Date("2026-12-20T16:00:00Z"), "Pacific/Pago_Pago")).toBe(-11)
-    expect(offsetHours(new Date("2026-12-20T03:00:00Z"), "Pacific/Pago_Pago")).toBe(-11)
-    expect(offsetHours(new Date("2026-12-20T20:00:00Z"), "Pacific/Kiritimati")).toBe(14)
-    expect(offsetHours(new Date("2026-12-20T03:00:00Z"), "America/Los_Angeles")).toBe(-8)
-    expect(offsetHours(new Date("2026-12-20T03:00:00Z"), "Asia/Kolkata")).toBe(5)
-    expect(parseHourSpan("22:00-07:00")).toEqual({ start: 22, end: 7 })
-    expect(parseHourSpan("7-7")).toBeNull()
-    expect(parseHourSpan("25-3")).toBeNull()
-    expect(inHours(23, { start: 22, end: 7 })).toBe(true)
-    expect(inHours(12, { start: 9, end: 17 })).toBe(true)
     expect(isTimeZone("Europe/Lisbon")).toBe(true)
-    expect(clockOf({ timeZone: "Etc/UTC", basis: "stated", now: T0, isPerson: true }).state).toBe("rhythm unknown")
-    expect(clockOf({ timeZone: "Etc/UTC", basis: "stated", quietHours: { start: 15, end: 18 }, now: T0, isPerson: false }).state).toBe("usually quiet now")
-    expect(describeClock(clockOf({ timeZone: "Etc/UTC", basis: "stated", now: T0, isPerson: true }))).toBe("4:00pm Sun, rhythm unknown")
+    expect(describeClock(clockOf({ timeZone: "Etc/UTC", basis: "stated", now: T0 }))).toBe("4:00pm Sun")
     const later = noteActivity(noteActivity(null, "x", new Date(at(60)), T0), "x", new Date(at(0)), T0)
     expect(later.lastSeenAt).toBe(at(60))
     expect(later.activeDays).toBe(1)

@@ -164,7 +164,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     await living.updateRhythm(from, (current) =>
       events.reduce<PersonRhythm | null>(
         (rhythm, { event, at }) =>
-          event.type === "message" ? noteActivity(rhythm, from, at, now, event.timeZone) : restate(rhythm, from, { timeZone: event.timeZone }, now, "sense"),
+          event.type === "message" ? noteActivity(rhythm, from, at, now, event.timeZone) : restate(rhythm, from, event.timeZone!, now, "sense"),
         current,
       )!,
     )

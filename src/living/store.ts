@@ -151,9 +151,11 @@ export class FileLivingStore implements LivingStore {
   }
 }
 
-/** A rhythm another writer saved with only a zone (no activity yet) reads as one with no activity counted. */
+/** A rhythm another writer saved with only a zone (no activity yet) reads as one with no activity counted. The quiet and
+ * active hours older versions kept are dropped, so the next write clears them. */
 function completeRhythm(rhythm: PersonRhythm | null): PersonRhythm | null {
   if (!rhythm) return null
+  const kept = Object.fromEntries(Object.entries(rhythm).filter(([key]) => !/^(quiet|active)Hours/.test(key))) as unknown as PersonRhythm
   const counts = Array.isArray(rhythm.utcHourCounts) && rhythm.utcHourCounts.length === 24 ? rhythm.utcHourCounts : new Array<number>(24).fill(0)
-  return { ...rhythm, utcHourCounts: counts, messages: rhythm.messages ?? 0, activeDays: rhythm.activeDays ?? 0 }
+  return { ...kept, utcHourCounts: counts, messages: rhythm.messages ?? 0, activeDays: rhythm.activeDays ?? 0 }
 }
