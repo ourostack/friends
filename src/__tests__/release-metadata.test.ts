@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.46"
 const expectedChanges = [
-  "friends no longer guesses whether someone is asleep: the picture gives each person's local time and nothing about being usually awake, quiet or likely asleep, so an agent has no reason to hold a message for the night. The quiet_hours correction is gone, and quiet and active hours an older version saved are dropped the next time a person's rhythm is written. Time zones, stated or guessed, work as before.",
+  "friends no longer guesses whether someone is asleep: the picture gives each person's local time and nothing about being usually awake, quiet or likely asleep, so an agent has no reason to hold a message for the night. The quiet_hours correction is gone, and quiet and active hours an older version saved are dropped the next time a person's rhythm is written. Time zones, stated or guessed, work as before, and perceive says why it leaves sleep out.",
 ]
 
 describe("release metadata", () => {
