@@ -414,7 +414,7 @@ describe("importMissionShare — consumer (the non-clobbering merge)", () => {
 
   it("merges a second import from a DIFFERENT agent into its own namespace slot", async () => {
     const missions = new MemoryMissionStore([
-      mission({ importedLearnings: { "other-agent": { city: { value: "Seattle", importedAt: NOW } } } }),
+      mission({ importedLearnings: { "other-agent": { city: { value: "Denver", importedAt: NOW } } } }),
     ])
     const result = await importMissionShare(missions, {
       envelope: envelope({ learnings: [{ key: "gotcha", value: "from-a" }] }),
@@ -423,7 +423,7 @@ describe("importMissionShare — consumer (the non-clobbering merge)", () => {
     })
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.record.importedLearnings!["other-agent"].city.value).toBe("Seattle")
+      expect(result.record.importedLearnings!["other-agent"].city.value).toBe("Denver")
       expect(result.record.importedLearnings!["agent-a"].gotcha.value).toBe("from-a")
     }
   })

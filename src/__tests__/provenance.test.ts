@@ -141,14 +141,14 @@ describe("N10 data-model additions (provenance origin, shareable, importedNotes)
           notes: { role: { value: "PM", savedAt: NOW, shareable: true } },
           importedNotes: {
             "peer-agent": {
-              city: { value: "Seattle", importedAt: NOW, assertedBy: { agentId: "peer-agent" } },
+              city: { value: "Denver", importedAt: NOW, assertedBy: { agentId: "peer-agent" } },
             },
           },
         }),
       )
       const reloaded = await store.findByExternalId("local", "prov@example.com")
       expect(reloaded?.notes.role.shareable).toBe(true)
-      expect(reloaded?.importedNotes?.["peer-agent"].city.value).toBe("Seattle")
+      expect(reloaded?.importedNotes?.["peer-agent"].city.value).toBe("Denver")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

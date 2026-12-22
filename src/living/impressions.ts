@@ -369,7 +369,7 @@ export type ForgetResult =
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
   const current = await living.getImpressions(input.about)
-  // Whoever said something about someone else can take it back: "you can text Rachel now".
+  // Whoever said something about someone else can take it back: "you can text Mara now".
   const theirs = input.impression !== undefined && input.askedBy !== undefined && current.find((item) => item.id === input.impression)?.saidBy === (await resolveParty(friends, input.askedBy))
   const refusal = theirs ? null : await mayAccess(friends, living, input.about, input.askedBy)
   if (refusal) return refusal
