@@ -2811,6 +2811,7 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
     case preference = "preference"
     case norm = "norm"
     case matters = "matters"
+    case worksOn = "works_on"
     case followUp = "follow_up"
     case whereabouts = "whereabouts"
     case relation = "relation"
@@ -2822,6 +2823,7 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
         .preference: "preference",
         .norm: "norm",
         .matters: "matters",
+        .worksOn: "works_on",
         .followUp: "follow_up",
         .whereabouts: "whereabouts",
         .relation: "relation",
@@ -2906,7 +2908,7 @@ public struct CorrectIntent: AppIntent {
     public var room: String?
     @Parameter(title: "Text", description: "what is true, in their words")
     public var text: String
-    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)")
+    @Parameter(title: "Kind", description: "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)")
     public var kind: CorrectKindValue?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?

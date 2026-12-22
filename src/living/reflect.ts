@@ -73,9 +73,9 @@ const DEEP_IMPRESSIONS = 300
 const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
   "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
-  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only"}',
+  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only"}',
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}.',
-  "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about;",
+  "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
   "whereabouts is where someone said a person is (\"I'm in Iceland till the 22nd\": from/until when they gave dates; \"home in Seattle\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",

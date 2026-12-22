@@ -37,7 +37,7 @@ export interface ImpressionView {
 
 export type Refusal = { ok: false; status: "invalid" | "not_found" | "refused"; message: string }
 
-export const IMPRESSION_KINDS: readonly ImpressionKind[] = ["trait", "preference", "norm", "matters", "follow_up", "whereabouts", "relation", "limit"]
+export const IMPRESSION_KINDS: readonly ImpressionKind[] = ["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit"]
 const KINDS: ReadonlySet<string> = new Set<ImpressionKind>(IMPRESSION_KINDS)
 
 export function isImpressionKind(value: unknown): value is ImpressionKind {

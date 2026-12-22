@@ -982,7 +982,7 @@
         {
           "code": "invalid",
           "means": "Something given is malformed or missing; the message names which (text, kind, time_zone, from/until, with, evidence, or person and room).",
-          "fix": "Pass person or room, and text in their words; kind is trait, preference, norm, matters, follow_up, whereabouts, relation, limit or time_zone; a relation needs with."
+          "fix": "Pass person or room, and text in their words; kind is trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit or time_zone; a relation needs with."
         },
         {
           "code": "not-found",
@@ -1025,12 +1025,13 @@
         },
         "kind": {
           "label": "Kind",
-          "description": "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)",
+          "description": "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)",
           "values": [
             "trait",
             "preference",
             "norm",
             "matters",
+            "works_on",
             "follow_up",
             "whereabouts",
             "relation",

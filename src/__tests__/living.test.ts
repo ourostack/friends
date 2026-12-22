@@ -504,6 +504,36 @@ describe("perceive: the rest of the picture", () => {
   })
 })
 
+describe("perceive: another agent", () => {
+  const ROOM_1 = "a2a:ouroboros"
+  const meet = async (minutes: number, extra: ObserveEvent[] = []) => {
+    friends.records.set("ouroboros", { ...friends.records.get("ari")!, id: "ouroboros", name: "Ouroboros", kind: "agent", externalIds: [] })
+    await observe(friends, living, { room: { id: ROOM_1, kind: "direct" }, events: [{ type: "message", from: "ouroboros", text: "the ring is done", at: at(0) }, ...extra], now: T0 })
+    const p = await perceive(friends, living, { room: ROOM_1, now: new Date(at(minutes)) })
+    if (!p.ok) throw new Error("not ok")
+    return p.text
+  }
+
+  it("leads with what it works on and cares about, ahead of stronger impressions", async () => {
+    await meet(1)
+    const about = { person: "ouroboros" }
+    const add = (kind: "trait" | "works_on" | "matters", text: string, basis: "stated" | "inferred") =>
+      living.updateImpressions(about, (list) => [...list, newImpression({ about, kind, text, basis, evidence: [], now: T0 })])
+    for (const trait of ["precise", "dry", "patient", "early"]) await add("trait", trait, "stated")
+    await add("works_on", "the v2 engine", "inferred")
+    await add("matters", "that agents keep their word", "inferred")
+    const line = (await meet(1)).split("\n").find((l) => l.startsWith("Ouroboros ("))!
+    expect(line).toMatch(/^Ouroboros \(\w+\): \w+: works on the v2 engine; \w+: cares about that agents keep their word; \w+, said outright: precise; /)
+    expect(line).not.toContain("patient")
+  })
+
+  it("leaves a 1:1 open to either side, whoever spoke last", async () => {
+    const open = "It's as much yours to keep going: write if there's something you want to tell or ask."
+    expect(await meet(3, [{ type: "rest", from: "agent", at: at(1) }])).toContain(`Now: you chose to stay quiet after Ouroboros. ${open}`)
+    expect(await meet(5, [{ type: "message", from: "agent", text: "show me", at: at(4) }])).toContain(`Now: you spoke last. ${open}`)
+  })
+})
+
 describe("impressions: ask, correct, forget", () => {
   it("answers what do you think of me with why, and shows stated relationship preferences", async () => {
     await say([{ type: "message", from: "ari", text: "please keep it brief", at: at(0) }])
