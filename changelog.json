@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.49",
+      "changes": [
+        "A departure or a place in transit (\"at the airport, flying out\", \"boarding\", \"on the way\") is where someone is for an hour, whatever end it was given. After that perceive shows it as last known, with its age, and says to ask or read their messages; the result carries it as lastKnown instead of where. It replaces the trip or home said before it, gives way to anything said since, and fades in about two days. Every whereabouts line says how long ago it was said for the first day, counted from when the person said it, not from when reflection learned it."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.48",
       "changes": [
         "The whereabouts examples agents read now use a made-up trip."

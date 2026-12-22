@@ -350,8 +350,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && item.saidBy === extra.saidBy)
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", now), ...extra }, evidence) : item))
-        return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now, extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra }, evidence) : item))
+        return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
       })
       applied.added += 1
     } else if (p.op === "confirm" || p.op === "contradict") {
@@ -363,7 +363,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const op = p.op
       const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
-        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? confirm(item, stated ? "stated" : "inferred", now) : contradict(item, now), evidence))),
+        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now)) : contradict(item, now), evidence))),
       )
       applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
     } else if (p.op === "merge") {
@@ -380,7 +380,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         basis: items.some((item) => item.basis === "stated") ? "stated" : keep.basis,
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
         confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
-        lastConfirmedAt: now.toISOString(),
+        lastConfirmedAt: saidAt(keep.kind, items, now).toISOString(),
         evidence: items.flatMap((item) => item.evidence).slice(-EVIDENCE_LIMIT),
       }
       const gone = new Set(rest.map((item) => item.id))
@@ -399,6 +399,12 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
     }
   }
   return { applied, rejected }
+}
+
+/** When evidence confirms an impression: where someone is, a relation and a limit date from when they were said, not
+ * from this reflection, and never from before they were last confirmed. */
+function saidAt(kind: string, sources: readonly (Evidence | Impression)[], now: Date): Date {
+  return isWhereKind(kind) ? new Date(Math.max(...sources.map((s) => Date.parse("at" in s ? s.at : s.lastConfirmedAt)))) : now
 }
 
 function withEvidence(impression: Impression, evidence: Evidence[]): Impression {

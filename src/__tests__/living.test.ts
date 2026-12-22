@@ -475,7 +475,7 @@ describe("perceive: the rest of the picture", () => {
     expect(ignored.text).toContain("Now: Ari spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
 
     expect((await picture("r:now", [{ from: "ari", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Ari asked you just now ("Slugger?").')
-    expect((await picture("r:hours", [{ from: "ari", text: "Slugger, ping" }], 150)).text).toContain("Ari wrote to you 2h ago")
+    expect((await picture("r:hours", [{ from: "ari", text: "Slugger, ping" }], 150)).text).toContain("Ari wrote to you 2h30m ago")
     expect((await picture("r:days", [{ from: "ari", text: "Slugger, ping" }], 60 * 50)).text).toContain("Ari wrote to you 2d ago")
   })
 

@@ -9,6 +9,9 @@
 // - Anything with an end (validUntil) holds full strength for its span and has none outside it: a trip, a limit "until
 //   Friday". A relation or a limit with no end holds until the person who said it lifts it. A shared location halves
 //   every 12 hours; a whereabouts said with no end is a home base and fades like anything said outright.
+// - A departure or a place in transit ("at the gate, flying out") is where someone is for an hour, whatever end it was
+//   given; after that it is only last known, and it halves every 12 hours like a shared location.
+import { isTransit } from "./kinds"
 import type { Impression, ImpressionBasis, StrengthBand } from "./types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -16,8 +19,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const LIVING_MATH = Object.freeze({
   startStrength: Object.freeze({ stated: 0.9, inferred: 0.3 }),
   halfLifeDays: Object.freeze({ stated: 180, inferred: 21 }),
-  /** A shared location goes stale fast. */
-  sharedLocationHalfLifeDays: 0.5,
+  /** A shared location or a place in transit goes stale fast. */
+  passingHalfLifeDays: 0.5,
+  /** From this long after it was said, someone in transit has likely moved on. */
+  transitHours: 1,
   /** Each confirmation adds this share of the base half-life. */
   halfLifeGrowthPerConfirmation: 0.5,
   /** Confirmation closes this share of the gap to full strength. */
@@ -34,7 +39,7 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-type Fading = Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt"> & Partial<Pick<Impression, "kind" | "source" | "validFrom" | "validUntil">>
+type Fading = Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt"> & Partial<Pick<Impression, "kind" | "text" | "source" | "validFrom" | "validUntil">>
 
 export function halfLifeDays(basis: ImpressionBasis, confirmations: number): number {
   return LIVING_MATH.halfLifeDays[basis] * (1 + LIVING_MATH.halfLifeGrowthPerConfirmation * confirmations)
@@ -42,8 +47,8 @@ export function halfLifeDays(basis: ImpressionBasis, confirmations: number): num
 
 /** How fast this impression fades: never, for a span or a standing relation or limit. */
 function halfLifeOf(impression: Fading): number {
+  if (impression.source === "shared_location" || isTransit(impression)) return LIVING_MATH.passingHalfLifeDays
   if (impression.validUntil || impression.kind === "relation" || impression.kind === "limit") return Infinity
-  if (impression.source === "shared_location") return LIVING_MATH.sharedLocationHalfLifeDays
   return halfLifeDays(impression.basis, impression.confirmations)
 }
 
@@ -61,8 +66,13 @@ export function upcoming(impression: Partial<Pick<Impression, "validFrom">>, now
 /** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
  * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip. */
 export function strengthAt(impression: Fading, now: Date): number {
-  if (!inSpan(impression, now)) return 0
+  if (isTransit(impression) ? upcoming(impression, now) : !inSpan(impression, now)) return 0
   return clamp01(impression.strength * 2 ** (-elapsedDays(impression, now) / halfLifeOf(impression)))
+}
+
+/** Whether this was a departure or a place in transit, said (or due to start) long enough ago that they have likely moved on. */
+export function movedOn(impression: Fading, now: Date): boolean {
+  return isTransit(impression) && elapsedDays(impression, now) * 24 >= LIVING_MATH.transitHours
 }
 
 function elapsedDays(impression: Fading, now: Date): number {
