@@ -89,10 +89,11 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   impressions start strong and fade slowly; inferences start faint and fade fast until something
   confirms them. Contradiction fades them. friends owns the math (`LIVING_MATH`), so every harness
   sees the same strengths.
-- **Everyone has a clock.** Each person's time zone and daily rhythm are learned from when they
-  write, or taken as stated when a sense reports the device's zone or they say it. The picture
-  shows `Ari (family), 4:02pm Sun, usually awake` and `Ephy, 1:00am Mon, likely asleep`, so the
-  agent never does UTC math in its head. Kept in `_rhythms/<friendId>.json`.
+- **Everyone has a clock.** Each person's time zone is learned from when they write, or taken as
+  stated when a sense reports the device's zone or they say it. The picture shows
+  `Ari (family), 4:02pm Sun` and `Ephy, 1:00am Mon`, so the agent never does UTC math in its head.
+  Local time is for getting times right, never a reason to hold a message: friends doesn't guess
+  who is asleep. Kept in `_rhythms/<friendId>.json`.
 - **Who is where, and who they are to each other.** People tell the agent where they are ("in
   Iceland until the 22nd", "home in Seattle"), and a Find My share in a message does too. Each is a
   dated impression with who said it: a trip covers the home base only while it lasts, and a shared
@@ -391,10 +392,10 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name; the link lands at `stranger` unless a trust level is given, and `family` additionally needs `operatorConfirmed: true`, an explicit step by the owner rather than something a model can supply). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
-| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done), with no model. Learns each sender's time zone and daily rhythm. |
+| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done), with no model. Learns each sender's time zone. |
 | `perceive` | The social picture of a room before a turn: members with trust, local time and whether they are likely awake, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
 | `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves. |
-| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`); family and friends may tell about other people. `time_zone` / `quiet_hours` set their clock. |
+| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`); family and friends may tell about other people. `time_zone` sets their time zone. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
 | `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, and what matters to each. |
 | `reflect` | Turn observations into impressions: a quick pass on a room that went quiet, or a deep pass (dreaming) that consolidates and lets faded impressions go. Uses the client's model through MCP sampling, or hands the brief back for the agent to think through. `every` sets how often to dream. |

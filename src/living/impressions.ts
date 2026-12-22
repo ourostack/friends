@@ -7,7 +7,7 @@ import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { bandOf, confirm, inSpan, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
-import { isTimeZone, parseHourSpan } from "./clock"
+import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
@@ -169,9 +169,9 @@ export function newImpression(input: {
   }
 }
 
-/** What a correction can be about: an impression's kind, or their clock (`time_zone`: an IANA zone such as
- * Europe/Lisbon; `quiet_hours`: local hours such as 22-7). */
-export type CorrectKind = ImpressionKind | "time_zone" | "quiet_hours"
+/** What a correction can be about: an impression's kind, or their time zone (`time_zone`: an IANA zone
+ * such as Europe/Lisbon). */
+export type CorrectKind = ImpressionKind | "time_zone"
 
 export interface CorrectInput {
   about: Subject
@@ -194,7 +194,6 @@ export interface CorrectInput {
 
 export interface ClockCorrection {
   timeZone?: string
-  quietHours?: { start: number; end: number }
 }
 
 export type CorrectResult =
@@ -237,8 +236,8 @@ export function lastDay(validUntil: string): string {
 export async function correctImpression(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
   const text = typeof input.text === "string" ? input.text.trim() : ""
   if (text === "") return { ok: false, status: "invalid", message: "text is required: what is true, in their words" }
-  if (input.kind !== undefined && !isImpressionKind(input.kind) && input.kind !== "time_zone" && input.kind !== "quiet_hours") {
-    return { ok: false, status: "invalid", message: `kind must be ${IMPRESSION_KINDS.join(", ")}, time_zone or quiet_hours` }
+  if (input.kind !== undefined && !isImpressionKind(input.kind) && input.kind !== "time_zone") {
+    return { ok: false, status: "invalid", message: `kind must be ${IMPRESSION_KINDS.join(", ")} or time_zone` }
   }
   const validFrom = isoOrUndefined(input.from)
   const validUntil = isoOrUndefined(input.until, true)
@@ -249,9 +248,9 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const who = await teller(friends, living, input.about, input.askedBy)
   if ("ok" in who) return who
   const now = input.now ?? new Date()
-  if (input.kind === "time_zone" || input.kind === "quiet_hours") {
-    if (who.aboutOther) return { ok: false, status: "refused", message: "someone's clock is theirs to set: only they, or a sense on their device, can say it" }
-    return correctClock(living, input.about, input.kind, text, now)
+  if (input.kind === "time_zone") {
+    if (who.aboutOther) return { ok: false, status: "refused", message: "someone's time zone is theirs to set: only they, or a sense on their device, can say it" }
+    return correctClock(living, input.about, text, now)
   }
   const current = await living.getImpressions(input.about)
   const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
@@ -335,31 +334,19 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   return `${item.text}${span} (${by})`
 }
 
-async function correctClock(living: LivingStore, about: Subject, kind: "time_zone" | "quiet_hours", text: string, now: Date): Promise<CorrectResult> {
-  const said: ClockCorrection = {}
-  if (kind === "time_zone") {
-    if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Lisbon` }
-    said.timeZone = text
-  } else {
-    const span = parseHourSpan(text)
-    if (!span) return { ok: false, status: "invalid", message: `'${text}' is not a span of local hours; pass one such as 22-7` }
-    if ("room" in about) return { ok: false, status: "invalid", message: "quiet_hours is about a person; a room's quiet hours come from its members" }
-    said.quietHours = span
-  }
+async function correctClock(living: LivingStore, about: Subject, text: string, now: Date): Promise<CorrectResult> {
+  if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Lisbon` }
   if ("room" in about) {
     let before: ClockCorrection = {}
     await living.updateRoom(about.room, (room) => {
       before = room!.timeZone ? { timeZone: room!.timeZone } : {}
-      return { ...room!, timeZone: said.timeZone }
+      return { ...room!, timeZone: text }
     })
-    return { ok: true, status: "corrected", clock: { before, after: said } }
+    return { ok: true, status: "corrected", clock: { before, after: { timeZone: text } } }
   }
   const previous = await living.getRhythm(about.person)
-  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, said, now))
-  const pick = (r: PersonRhythm | null): ClockCorrection => ({
-    ...(r?.timeZone ? { timeZone: r.timeZone } : {}),
-    ...(r?.quietHours ? { quietHours: r.quietHours } : {}),
-  })
+  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, text, now))
+  const pick = (r: PersonRhythm | null): ClockCorrection => (r?.timeZone ? { timeZone: r.timeZone } : {})
   return { ok: true, status: "corrected", clock: { before: pick(previous), after: pick(next) } }
 }
 

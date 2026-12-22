@@ -108,7 +108,7 @@ export async function whereaboutsAround(
       .map((item) => view(item, now))
     const rhythm = await living.getRhythm(id)
     const clock = rhythm?.timeZone
-      ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, activeHours: rhythm.activeHours, quietHours: rhythm.quietHours, now, isPerson: true })
+      ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
       : undefined
     out.push({
       friendId: id,

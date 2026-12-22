@@ -12,7 +12,7 @@ import { dreamDue } from "./rhythm"
 import type { LivingStore } from "./store"
 import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
-import { clockOf, describeClock, emptyActivity, inferTimeZone, rhythmOf } from "./clock"
+import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
 import type { Clock } from "./clock"
 import { nameLookup } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
@@ -36,7 +36,7 @@ export interface PerceivedMember {
   trust?: TrustLevel
   kind?: "human" | "agent"
   lastSpokeAt?: string
-  /** Their local time and whether they are likely up, when their time zone is known or can be guessed. */
+  /** Their local time, when their time zone is known or can be guessed. */
   clock?: Clock
   impressions: PerceivedImpression[]
 }
@@ -107,7 +107,7 @@ export async function perceive(
     const spoke = observations.filter((o) => o.from === party && o.type === "message")
     const rhythm = friend ? await living.getRhythm(friend.id) : null
     const clock = rhythm?.timeZone
-      ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, activeHours: rhythm.activeHours, quietHours: rhythm.quietHours, now, isPerson: true })
+      ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
       : undefined
     members.push({
       party,
@@ -235,6 +235,5 @@ function clockForRoom(stated: string | undefined, members: readonly PerceivedMem
   activity.activeDays = days.size
   const timeZone = stated ?? shared ?? inferTimeZone(activity)
   if (!timeZone) return undefined
-  const rhythm = rhythmOf(activity, timeZone, now)
-  return clockOf({ timeZone, basis: stated || (shared && members.find((m) => m.clock?.timeZone === shared)?.clock?.basis === "stated") ? "stated" : "inferred", activeHours: rhythm?.activeHours, quietHours: rhythm?.quietHours, now, isPerson: false })
+  return clockOf({ timeZone, basis: stated || (shared && members.find((m) => m.clock?.timeZone === shared)?.clock?.basis === "stated") ? "stated" : "inferred", now })
 }

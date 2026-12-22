@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.45"
+const expectedVersion = "0.1.0-alpha.46"
 const expectedChanges = [
-  "A trip someone is on now outranks their home base, whichever was said last, so a person away from home reads as away.",
+  "friends no longer guesses whether someone is asleep: the picture gives each person's local time and nothing about being usually awake, quiet or likely asleep, so an agent has no reason to hold a message for the night. The quiet_hours correction is gone, and quiet and active hours an older version saved are dropped the next time a person's rhythm is written. Time zones, stated or guessed, work as before.",
 ]
 
 describe("release metadata", () => {

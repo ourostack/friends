@@ -821,7 +821,7 @@
       "consent": "write",
       "label": "Observe",
       "description": "Remember what just happened in a room: messages, reactions, the agent's silences, follow-ups done.",
-      "agent": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone and daily rhythm from when they write; a timeZone a sense reports is taken as stated. A Find My share in a message ([shared location: lat,lon ...]) becomes where the sender is, kept to about a kilometre and fading over a day. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, whereabouts recorded from location shares, how many events await reflection (unreflected) and dreamDue.",
+      "agent": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone from when they write; a timeZone a sense reports is taken as stated. A Find My share in a message ([shared location: lat,lon ...]) becomes where the sender is, kept to about a kilometre and fading over a day. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, whereabouts recorded from location shares, how many events await reflection (unreflected) and dreamDue.",
       "when": "After every message in, every message out, every reaction and every time you choose to stay quiet, in a group or a 1:1",
       "errors": [
         {
@@ -876,7 +876,7 @@
       "consent": "read",
       "label": "Perceive room",
       "description": "See the social picture of a room before speaking: who's here, whose turn it is, how it's going, what you think of each person.",
-      "agent": "The social picture of a room for the turn context, as perception, not rules: who is where now (in a 1:1 whenever anything is known, in a group when the talk touches something physical or names someone: one line per person around the room, including people one relation away such as someone's spouse, each place dated with who said it, unknowns as \"isn't known; ask\", and limits people set, quoted in their words; whereabouts and physical in the result), members with trust, their local time and whether they are usually awake, quiet or likely asleep now (\"Ari (family), 4:02pm Sun, usually awake\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and whether it picked you, someone else or the room (addressing), what is owed by you and for how long (owed, yourTurn), whether to speak and why (speak: answer, wait, hold_back or may), tempo and your share of it against what is usual for you there, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
+      "agent": "The social picture of a room for the turn context, as perception, not rules: who is where now (in a 1:1 whenever anything is known, in a group when the talk touches something physical or names someone: one line per person around the room, including people one relation away such as someone's spouse, each place dated with who said it, unknowns as \"isn't known; ask\", and limits people set, quoted in their words; whereabouts and physical in the result), members with trust, their local time (\"Ari (family), 4:02pm Sun\"), and your impressions of them (strong prominent, faint faint, faded gone), who spoke last and whether it picked you, someone else or the room (addressing), what is owed by you and for how long (owed, yourTurn), whether to speak and why (speak: answer, wait, hold_back or may), tempo and your share of it against what is usual for you there, how your messages landed (answered, ignored, reactions), the room's norms, and dreamDue. text is the picture in a few lines, private to you.",
       "when": "Before every turn in a room, group or 1:1: decide whether to speak and how",
       "errors": [
         {
@@ -976,13 +976,13 @@
       "consent": "write",
       "label": "Correct impression",
       "description": "Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.",
-      "agent": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Iceland\" with from/until for a trip; \"home in Seattle\" with no until is their home base, which a trip covers only while it lasts). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Rachel directly\"): keep their exact words and their span; it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) or quiet_hours (like 22-7) sets the person's own clock instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
+      "agent": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Iceland\" with from/until for a trip; \"home in Seattle\" with no until is their home base, which a trip covers only while it lasts). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Rachel directly\"): keep their exact words and their span; it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) sets the person's own time zone instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
       "when": "Someone says that's wrong, actually..., tells you how they are or what they like, where they or someone else is (a trip, home), who someone is to them, a limit (don't message X), or how a room works",
       "errors": [
         {
           "code": "invalid",
-          "means": "Something given is malformed or missing; the message names which (text, kind, time_zone, quiet_hours, from/until, with, evidence, or person and room).",
-          "fix": "Pass person or room, and text in their words; kind is trait, preference, norm, matters, follow_up, whereabouts, relation, limit, time_zone or quiet_hours; a relation needs with."
+          "means": "Something given is malformed or missing; the message names which (text, kind, time_zone, from/until, with, evidence, or person and room).",
+          "fix": "Pass person or room, and text in their words; kind is trait, preference, norm, matters, follow_up, whereabouts, relation, limit or time_zone; a relation needs with."
         },
         {
           "code": "not-found",
@@ -1025,7 +1025,7 @@
         },
         "kind": {
           "label": "Kind",
-          "description": "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)",
+          "description": "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)",
           "values": [
             "trait",
             "preference",
@@ -1035,8 +1035,7 @@
             "whereabouts",
             "relation",
             "limit",
-            "time_zone",
-            "quiet_hours"
+            "time_zone"
           ],
           "optional": true,
           "kind": "enum"

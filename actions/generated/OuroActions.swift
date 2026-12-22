@@ -2816,7 +2816,6 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
     case relation = "relation"
     case limit = "limit"
     case timeZone = "time_zone"
-    case quietHours = "quiet_hours"
     public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Kind"
     public static let caseDisplayRepresentations: [CorrectKindValue: DisplayRepresentation] = [
         .trait: "trait",
@@ -2828,7 +2827,6 @@ public enum CorrectKindValue: String, Codable, Sendable, Hashable, CaseIterable,
         .relation: "relation",
         .limit: "limit",
         .timeZone: "time_zone",
-        .quietHours: "quiet_hours",
     ]
 }
 
@@ -2908,7 +2906,7 @@ public struct CorrectIntent: AppIntent {
     public var room: String?
     @Parameter(title: "Text", description: "what is true, in their words")
     public var text: String
-    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone / quiet_hours to set their clock (default: the replaced one's, else trait)")
+    @Parameter(title: "Kind", description: "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)")
     public var kind: CorrectKindValue?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?

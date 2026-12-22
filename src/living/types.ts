@@ -101,8 +101,7 @@ export interface Impression {
 
 export type RhythmSource = "activity" | "agent" | "sense" | "person"
 
-/** A person's time and daily rhythm, kept in `_rhythms/<friendId>.json` so any harness can read it directly.
- * Hours are local to `timeZone`; a span's start is inclusive and its end exclusive, wrapping past midnight. */
+/** A person's time zone and the counts it is guessed from, kept in `_rhythms/<friendId>.json` so any harness can read it. */
 export interface PersonRhythm {
   schemaVersion: 1
   friendId: string
@@ -113,14 +112,9 @@ export interface PersonRhythm {
   /** Who set it. friends re-reads a zone from activity only while it is unstated and came from activity (or nobody):
    * the agent's own judgement ("off to bed", travel) holds until the person or a sense says otherwise. */
   timeZoneSource?: RhythmSource
-  quietHours?: { start: number; end: number }
-  quietHoursBasis?: "stated" | "inferred"
-  quietHoursSource?: RhythmSource
-  /** Local hours they usually write in. */
-  activeHours?: number[]
   lastSeenAt?: string
   updatedAt: string
-  /** Running message counts by UTC hour, the evidence the rhythm is read from. */
+  /** Running message counts by UTC hour, the evidence a zone is guessed from. */
   utcHourCounts: number[]
   messages: number
   activeDays: number
