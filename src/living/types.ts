@@ -110,7 +110,7 @@ export interface PersonRhythm {
   /** stated: a sense reported it or the person said it. An inference never overwrites a stated value. */
   timeZoneBasis?: "stated" | "inferred"
   /** Who set it. friends re-reads a zone from activity only while it is unstated and came from activity (or nobody):
-   * the agent's own judgement ("off to bed", travel) holds until the person or a sense says otherwise. */
+   * the agent's own judgement (such as travel) holds until the person or a sense says otherwise. */
   timeZoneSource?: RhythmSource
   lastSeenAt?: string
   updatedAt: string
