@@ -164,10 +164,10 @@ describe("observe", () => {
     // slugger's Ari rhythm, as an earlier writer left it (2026-12-21): a zone and no activity counts.
     const { mkdirSync } = await import("fs")
     mkdirSync(join(dir, "_rhythms"), { recursive: true })
-    writeFileSync(join(dir, "_rhythms", "ari.json"), JSON.stringify({ friendId: "ari", schemaVersion: 1, timeZone: "Atlantic/Reykjavik", timeZoneBasis: "inferred", timeZoneSource: "agent", updatedAt: T0.toISOString() }))
+    writeFileSync(join(dir, "_rhythms", "ari.json"), JSON.stringify({ friendId: "ari", schemaVersion: 1, timeZone: "Europe/Lisbon", timeZoneBasis: "inferred", timeZoneSource: "agent", updatedAt: T0.toISOString() }))
     await say([{ type: "message", from: "ari", text: "the mini froze" }])
     const rhythm = await living.getRhythm("ari")
-    expect(rhythm).toMatchObject({ timeZone: "Atlantic/Reykjavik", timeZoneSource: "agent", messages: 1, activeDays: 1 })
+    expect(rhythm).toMatchObject({ timeZone: "Europe/Lisbon", timeZoneSource: "agent", messages: 1, activeDays: 1 })
     expect(rhythm!.utcHourCounts.reduce((a, b) => a + b, 0)).toBe(1)
   })
 

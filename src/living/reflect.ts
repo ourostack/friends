@@ -77,7 +77,7 @@ const SYSTEM = [
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
-  "whereabouts is where someone said a person is (\"I'm in Iceland till the 22nd\": from/until when they gave dates; \"home in Seattle\" with no until is their home base).",
+  "whereabouts is where someone said a person is (\"I'm in Portugal till the 22nd\": from/until when they gave dates; \"home in Denver\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",
   "limit is a limit someone set, and its text must be their exact words, quoted from the evidence. Never turn a limit into where someone is or whether they can be reached.",
   "Return [] when nothing is worth remembering.",
