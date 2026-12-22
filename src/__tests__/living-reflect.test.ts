@@ -178,7 +178,7 @@ describe("quick pass", () => {
       "no person zed is known",
       "no room group:nowhere is known",
       "about must be { person } or { room }",
-      "kind must be trait, preference, norm, matters, follow_up, whereabouts, relation, limit",
+      "kind must be trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit",
       "text is empty",
       "an impression needs evidence: observation ids from the brief",
       "an impression needs evidence: observation ids from the brief",

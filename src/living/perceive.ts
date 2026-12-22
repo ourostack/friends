@@ -21,6 +21,9 @@ import type { PersonWhereabouts } from "./whereabouts"
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
 
+/** Another agent's world: what it works on and cares about, in the words these lead with. */
+const WORLD: Partial<Record<ImpressionView["kind"], string>> = { works_on: "works on ", matters: "cares about " }
+
 export interface PerceivedImpression {
   id: string
   band: ImpressionView["band"]
@@ -81,7 +84,7 @@ function brief(view: ImpressionView): PerceivedImpression {
 }
 
 function line(item: PerceivedImpression): string {
-  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
+  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}`
 }
 
 export async function perceive(
@@ -105,6 +108,9 @@ export async function perceive(
   const members: PerceivedMember[] = []
   for (const [party, friend] of parties) {
     const spoke = observations.filter((o) => o.from === party && o.type === "message")
+    const views = friend ? (await liveImpressions(friends, living, { person: friend.id }, now)).filter((v) => !isWhereKind(v.kind)) : []
+    // Another agent's world comes first: it is what there is to talk about.
+    if (friend?.kind === "agent") views.sort((a, b) => Number(b.kind in WORLD) - Number(a.kind in WORLD))
     const rhythm = friend ? await living.getRhythm(friend.id) : null
     const clock = rhythm?.timeZone
       ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
@@ -115,7 +121,7 @@ export async function perceive(
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
-      impressions: friend ? (await liveImpressions(friends, living, { person: friend.id }, now)).filter((v) => !isWhereKind(v.kind)).slice(0, SHOWN).map(brief) : [],
+      impressions: views.slice(0, SHOWN).map(brief),
     })
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
@@ -146,7 +152,7 @@ export async function perceive(
   )
   for (const norm of norms) text.push(`Norm (${line(norm)})`)
   for (const item of roomImpressions) text.push(`About the room (${line(item)})`)
-  const nowLine = describeNow(current, nameOf, now)
+  const nowLine = describeNow(current, nameOf, now, room.kind)
   if (nowLine) text.push(nowLine)
   for (const member of members) {
     const about = member.impressions.map(line).join("; ")
@@ -192,7 +198,7 @@ function ago(seconds: number): string {
 }
 
 /** The "Now:" line: what just happened and what to do about it. Every case ends in an action. */
-function describeNow(current: Turn, nameOf: (party: string) => string, now: Date): string | undefined {
+function describeNow(current: Turn, nameOf: (party: string) => string, now: Date, kind: RoomKind): string | undefined {
   const speak = current.speak
   if (!speak) return undefined
   const speaker = nameOf(current.lastSpeaker!)
@@ -203,6 +209,11 @@ function describeNow(current: Turn, nameOf: (party: string) => string, now: Date
       return `Now: owed by you: ${owed.join("; ")}. Answer, or rest with a reason.`
     }
     case "wait":
+      // Nobody owes the next line in a 1:1 chat: either side may keep it going, so silence is a choice, not a turn.
+      if (kind === "direct" && speak.why !== "someone_else") {
+        const last = speak.why === "you_spoke_last" ? "you spoke last" : `you chose to stay quiet after ${speaker}`
+        return `Now: ${last}. It's as much yours to keep going: write if there's something you want to tell or ask.`
+      }
       if (speak.why === "you_spoke_last") return `Now: you spoke last${to.length > 0 ? `, to ${to.join(" and ")}` : ""}. Wait for a reply.`
       if (speak.why === "you_rested") return `Now: you chose to stay quiet after ${speaker}. Wait until someone brings you in.`
       return `Now: ${speaker} spoke to ${to.join(" and ")}, not you. Let them answer.`

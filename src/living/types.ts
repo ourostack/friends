@@ -48,9 +48,9 @@ export interface RoomLog {
   updatedAt: string
 }
 
-/** whereabouts: where someone is and for how long; relation: how they relate to another person (`with`); limit: a
+/** matters: what someone cares about; works_on: what they are working on now; whereabouts: where someone is and for how long; relation: how they relate to another person (`with`); limit: a
  * limit someone set, kept in their own words and span. */
-export type ImpressionKind = "trait" | "preference" | "norm" | "matters" | "follow_up" | "whereabouts" | "relation" | "limit"
+export type ImpressionKind = "trait" | "preference" | "norm" | "matters" | "works_on" | "follow_up" | "whereabouts" | "relation" | "limit"
 
 /** Where a whereabouts came from: someone said it, or a location share. */
 export type WhereaboutsSource = "said" | "shared_location"

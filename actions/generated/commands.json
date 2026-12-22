@@ -508,12 +508,13 @@
         },
         "kind": {
           "type": "enum",
-          "description": "trait, preference, norm, matters, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)",
+          "description": "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)",
           "values": [
             "trait",
             "preference",
             "norm",
             "matters",
+            "works_on",
             "follow_up",
             "whereabouts",
             "relation",
