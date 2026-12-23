@@ -96,7 +96,7 @@ describe("quick pass", () => {
     ])
     const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
     expect(r).toMatchObject({ ok: true, status: "reflected", depth: "quick", room: ROOM, applied: { added: 4 }, rejected: [] })
-    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 1500 })
+    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 32_000 })
     expect(asked[0].prompt).toContain('Ari = "ari"')
     expect(asked[0].prompt).toContain('o4 2026-12-20T16:03:00.000Z Ari (reply to a1): "no emojis please" [style_request]')
     expect(asked[0].prompt).toContain("o3 2026-12-20T16:02:00.000Z you")
@@ -120,7 +120,7 @@ describe("quick pass", () => {
     const r = await reflect(friends, living, { depth: "quick", now: T0 }, think)
     expect(r).toMatchObject({ ok: true, status: "reflected", depth: "quick", applied: { added: 1 } })
     expect(r).not.toHaveProperty("room")
-    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 1500 })
+    expect(asked[0]).toMatchObject({ depth: "quick", maxTokens: 32_000 })
     expect(asked[0].prompt).toContain(`## Room ${JSON.stringify(ROOM)}`)
     expect(asked[0].prompt).toContain(`## Room ${JSON.stringify(OTHER)}`)
     expect((await living.getRoom(OTHER))!.lastReflectedAt).toBe(at(5))
@@ -251,6 +251,19 @@ describe("thinking it through yourself", () => {
     expect(deep.status === "needs_thought" && deep.next).toContain('with depth "deep" and proposals')
   })
 
+  it("hands back the brief when the model's answer is cut off or isn't an array, and learns nothing from it", async () => {
+    const cut = '[{"op":"add","about":{"person":"ari"},"kind":"matters","text":"the Stripe interview","evidence":[{"room":"r","observationId":"o1"}]},{"op":"add","ab'
+    for (const answer of [cut, "Nothing worth remembering.", null]) {
+      const r = await reflect(friends, living, { room: ROOM, now: T0 }, async () => answer)
+      expect(r).toMatchObject({ ok: true, status: "needs_thought", depth: "quick" })
+      if (r.status !== "needs_thought") throw new Error(r.status)
+      expect(r.prompt).toContain("I'm interviewing at Stripe")
+      expect(r.next).toContain("The model's answer was cut off or wasn't a JSON array, so nothing was changed.")
+    }
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
+    expect(await living.listImpressions()).toEqual([])
+  })
+
   it("refuses what it cannot read", async () => {
     expect(await reflect(friends, living, { room: ROOM, proposals: "I think Ari is nice" })).toMatchObject({ status: "invalid" })
     expect(await reflect(friends, living, { room: ROOM, proposals: "[not json]" })).toMatchObject({ status: "invalid" })
@@ -287,7 +300,7 @@ describe("dreaming", () => {
     expect(r).toMatchObject({ status: "reflected", depth: "deep", applied: { merged: 1, dropped: 1 }, letGo: 2, nextDreamAt: days(1).toISOString() })
     if (r.status !== "reflected") throw new Error(r.status)
     expect(r.rejected.map((x) => x.reason)).toEqual(["merge only impressions about the same person or room", "merge needs two or more impression ids from the brief"])
-    expect(asked[0]).toMatchObject({ depth: "deep", maxTokens: 6000 })
+    expect(asked[0]).toMatchObject({ depth: "deep", maxTokens: 32_000 })
     expect(asked[0].system).toContain("deep pass")
     expect(await living.getImpressions({ person: "ari" })).toEqual([
       expect.objectContaining({ id: a.id, text: "careful and thorough", basis: "stated", confirmations: 3 }),
@@ -359,7 +372,7 @@ describe("the server borrows the client's model through MCP sampling", () => {
     c.send({ jsonrpc: "2.0", method: "notifications/initialized" })
     c.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
     const ask = await c.next((m) => m.method === "sampling/createMessage")
-    expect(ask.params).toMatchObject({ includeContext: "none", maxTokens: 1500, modelPreferences: { costPriority: 0.9, intelligencePriority: 0.2 } })
+    expect(ask.params).toMatchObject({ includeContext: "none", maxTokens: 32_000, modelPreferences: { costPriority: 0.9, intelligencePriority: 0.2 } })
     c.send({ jsonrpc: "2.0", id: "someone-else", result: {} })
     c.send({
       jsonrpc: "2.0",
@@ -383,7 +396,7 @@ describe("the server borrows the client's model through MCP sampling", () => {
     await c.next((m) => m.id === 1)
     c.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reflect", arguments: { depth: "deep" } } })
     const ask = await c.next((m) => m.method === "sampling/createMessage")
-    expect(ask.params).toMatchObject({ maxTokens: 6000, modelPreferences: { intelligencePriority: 0.9 } })
+    expect(ask.params).toMatchObject({ maxTokens: 32_000, modelPreferences: { intelligencePriority: 0.9 } })
     c.send({ jsonrpc: "2.0", id: ask.id, error: { code: -1, message: "user declined" } })
     expect(toolResult(await c.next((m) => m.id === 2))).toMatchObject({ status: "tool_failed", message: "the client refused sampling: user declined" })
     c.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "reflect", arguments: { depth: "deep" } } })
@@ -396,7 +409,13 @@ describe("the server borrows the client's model through MCP sampling", () => {
     c.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
     const empty = await c.next((m) => m.method === "sampling/createMessage")
     c.send({ jsonrpc: "2.0", id: empty.id, result: {} })
-    expect(toolResult(await c.next((m) => m.id === 5))).toMatchObject({ status: "invalid" })
+    expect(toolResult(await c.next((m) => m.id === 5))).toMatchObject({ status: "needs_thought" })
+    // Cut off, though what arrived happens to parse: it isn't the whole answer.
+    c.send({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "reflect", arguments: { room: ROOM } } })
+    const cut = await c.next((m) => m.method === "sampling/createMessage")
+    c.send({ jsonrpc: "2.0", id: cut.id, result: { content: { type: "text", text: "[]" }, stopReason: "maxTokens" } })
+    expect(toolResult(await c.next((m) => m.id === 6))).toMatchObject({ status: "needs_thought" })
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
     c.stop()
   })
 
