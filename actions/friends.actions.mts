@@ -201,7 +201,7 @@ export default defineActions(
     }),
     defineAction({
       id: "set_access",
-      consent: "consequential",
+      consent: "write",
       label: "Set access",
       description: "Update a friend's admission state, initiative policy, or capability profile.",
       agent: "Update independent control-plane access fields on a friend record (admissionState, initiativePolicy, and/or capabilityProfileId, passing null to clear capabilityProfileId) without changing trustLevel. Audits action 'set_access', commits inline only from a local owner session, and blocks authority-granting updates while a DID trustReset is pending. For coarse trust tier changes, use set_trust.",
@@ -213,7 +213,6 @@ export default defineActions(
         { code: "conflict-requires-operator", means: "The peer has a pending DID trust reset, which blocks authority-granting access updates while allowing lock-down changes.", fix: "Apply only lock-down access values, or have the owner raise trust with set_trust before granting access." },
         { code: "tool-failed", means: "The record could not be written, or the audit line could not be appended after the update was saved; the message says why.", fix: "Call get_friend to inspect the stored fields, check that the friends directory and its _audit folder are writable, then call set_access again." },
       ],
-      confirm: "Update this friend's admission, initiative policy, or capability profile?",
       input: {
         friendId: field.string({ label: "Friend", description: "friend uuid or name" }),
         admissionState: field.enum({ label: "Admission state", description: "admission lifecycle state", values: ["unverified", "active", "revoked"], optional: true }),

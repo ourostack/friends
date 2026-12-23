@@ -361,10 +361,7 @@
       },
       "annotations": {
         "readOnlyHint": false,
-        "consequentialHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Update this friend's admission, initiative policy, or capability profile?"
+        "consequentialHint": false
       }
     },
     {

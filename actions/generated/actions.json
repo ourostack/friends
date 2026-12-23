@@ -449,7 +449,7 @@
     },
     {
       "id": "set_access",
-      "consent": "consequential",
+      "consent": "write",
       "label": "Set access",
       "description": "Update a friend's admission state, initiative policy, or capability profile.",
       "agent": "Update independent control-plane access fields on a friend record (admissionState, initiativePolicy, and/or capabilityProfileId, passing null to clear capabilityProfileId) without changing trustLevel. Audits action 'set_access', commits inline only from a local owner session, and blocks authority-granting updates while a DID trustReset is pending. For coarse trust tier changes, use set_trust.",
@@ -481,7 +481,6 @@
           "fix": "Call get_friend to inspect the stored fields, check that the friends directory and its _audit folder are writable, then call set_access again."
         }
       ],
-      "confirm": "Update this friend's admission, initiative policy, or capability profile?",
       "input": {
         "friendId": {
           "label": "Friend",

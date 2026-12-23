@@ -371,11 +371,8 @@
       },
       "annotations": {
         "readOnlyHint": false,
-        "destructiveHint": true,
-        "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Update this friend's admission, initiative policy, or capability profile?"
+        "destructiveHint": false,
+        "openWorldHint": false
       }
     },
     {

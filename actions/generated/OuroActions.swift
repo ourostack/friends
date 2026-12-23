@@ -89,7 +89,7 @@ public enum OuroActions {
         "record_interaction": .write,
         "upsert_group": .write,
         "set_trust": .write,
-        "set_access": .consequential,
+        "set_access": .write,
         "link_identity": .write,
         "unlink_identity": .write,
         "onboard_agent": .write,
@@ -1434,7 +1434,7 @@ extension SetTrustButton where Label == Text {
     }
 }
 
-// MARK: set_access (consequential)
+// MARK: set_access (write)
 
 public enum SetAccessAdmissionStateValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
     case unverified = "unverified"
@@ -1486,11 +1486,6 @@ public enum SetAccessAction {
     public static let id = "set_access"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (SetAccessInput) async throws -> SetAccessOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Update this friend's admission, initiative policy, or capability profile?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (SetAccessInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -1552,16 +1547,6 @@ public struct SetAccessIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = SetAccessAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(SetAccessAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(SetAccessAction.confirmation)))
-        }
         let input = self.input
         let result: Result<SetAccessOutput, any Error>
         do { result = .success(try await SetAccessAction.run(input, door: .agent)) } catch { result = .failure(error) }
