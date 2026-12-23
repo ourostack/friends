@@ -237,7 +237,7 @@
     {
       "name": "set-access",
       "summary": "Update independent control-plane access fields on a friend record (admissionState, initiativePolicy, and/or capabilityProfileId, passing null to clear capabilityProfileId) without changing trustLevel. Audits action 'set_access', commits inline only from a local owner session, and blocks authority-granting updates while a DID trustReset is pending. For coarse trust tier changes, use set_trust.",
-      "effect": "others",
+      "effect": "private",
       "flags": {
         "friend-id": {
           "type": "string",

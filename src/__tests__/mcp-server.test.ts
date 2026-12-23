@@ -260,6 +260,11 @@ describe("getToolSchemas", () => {
     }
   })
 
+  it("keeps trust changes to people with Family trust", () => {
+    const kept = getToolSchemas().flatMap((s) => (s._meta?.["ouro.bot/needs-family"] === undefined ? [] : [[s.name, s._meta["ouro.bot/needs-family"]]]))
+    expect(Object.fromEntries(kept)).toEqual({ set_trust: true, set_access: true, connect_to: true, onboard_agent: ["trustLevel"], link_identity: true, unlink_identity: true })
+  })
+
   it("declares required args where the tool needs them", () => {
     const byName = Object.fromEntries(getToolSchemas().map((s) => [s.name, s]))
     expect(byName.resolve_party.inputSchema.required).toContain("provider")
