@@ -43,7 +43,10 @@ export interface RoomLog {
   observations: Observation[]
   /** Next observation number. */
   seq: number
+  /** Every observation up to this time has been read by a reflection. */
   lastReflectedAt?: string
+  /** How far a brief handed to the agent reads, until it answers with proposals. */
+  briefedUntil?: string
   createdAt: string
   updatedAt: string
 }

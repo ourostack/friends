@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.51"
+const expectedVersion = "0.1.0-alpha.52"
 const expectedChanges = [
-  "Only someone your agent trusts as Family can have it change who it trusts. set_trust, set_access, connect_to, link_identity and unlink_identity, and onboard_agent when it names a trust level, now tell the harness so (ouro.bot/needs-family), and Ouro refuses them for anyone else. set_access no longer asks an extra yes/no question first.",
+  "Reflection reads every observation. When a room had more new observations than one pass reads, the rest were marked as read and never seen. A pass now reads the oldest first, marks only what it read, and says how many still wait (unreflected). Only rooms with something new share a pass. Proposals you send back cover the brief you were handed, not what arrived while you were thinking (#982).",
 ]
 
 describe("release metadata", () => {
