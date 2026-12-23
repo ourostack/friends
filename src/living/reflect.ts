@@ -61,6 +61,8 @@ export type ReflectResult =
       applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number }
       letGo: number
       rejected: Array<{ index: number; reason: string }>
+      /** Observations no pass has read yet, in the rooms this one covered. */
+      unreflected: number
       nextDreamAt?: string
     }
   | { ok: false; status: "invalid" | "not_found"; message: string }
@@ -119,6 +121,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
   if (!proposals) {
     if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge or drop items" }
+    for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil })
     return {
       ok: true,
       status: "needs_thought",
@@ -141,11 +144,12 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     }
   }
 
+  // The agent's own answer covers the brief it was handed, not what has arrived since.
+  let unreflected = 0
   for (const log of brief.logs.values()) {
-    const until = brief.cutoff.get(log.id)
-    /* v8 ignore start -- defensive: the room is only null if forget removed it while the model was thinking @preserve */
-    if (until) await living.updateRoom(log.id, (room) => (room ? { ...room, lastReflectedAt: until } : room))
-    /* v8 ignore stop @preserve */
+    const read = own ? brief.cutoff.get(log.id) : log.briefedUntil
+    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read)) : log
+    unreflected += waitingIn(room).length
   }
   let next: string | undefined
   if (depth === "deep") {
@@ -164,8 +168,20 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     applied: outcome.applied,
     letGo,
     rejected: outcome.rejected,
+    unreflected,
     ...(next ? { nextDreamAt: next } : {}),
   }
+}
+
+/** A room's observations no pass has read, oldest first. */
+function waitingIn(room: RoomLog | null): Observation[] {
+  const { lastReflectedAt = "", observations = [] } = room ?? {}
+  return observations.filter((o) => o.at > lastReflectedAt).sort((a, b) => a.at.localeCompare(b.at))
+}
+
+/** The room read up to `until`, or further when another pass already got there. */
+function markRead(room: RoomLog | null, until: string): RoomLog | null {
+  return room && { ...room, lastReflectedAt: [room.lastReflectedAt ?? "", until].sort()[1], briefedUntil: undefined }
 }
 
 interface Brief {
@@ -200,11 +216,14 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   const lines: string[] = []
   const subjects: Subject[] = []
   let observations = 0
-  for (const log of logs.values()) {
-    const fresh = log.observations.filter((o) => !log.lastReflectedAt || o.at > log.lastReflectedAt).slice(-Math.max(1, Math.floor(budget / logs.size)))
-    if (fresh.length === 0) continue
+  const waiting = [...logs.values()].map((log) => ({ log, all: waitingIn(log) })).filter(({ all }) => all.length > 0)
+  const share = Math.max(1, Math.floor(budget / waiting.length))
+  for (const { log, all } of waiting) {
+    // Oldest first, and every observation of the last moment read, so what's left is all after the mark.
+    const until = all[Math.min(share, all.length) - 1].at
+    const fresh = all.filter((o) => o.at <= until)
     observations += fresh.length
-    cutoff.set(log.id, fresh[fresh.length - 1].at)
+    cutoff.set(log.id, until)
     subjects.push({ room: log.id })
     lines.push(`## Room ${JSON.stringify(log.id)}${log.name ? ` (${log.name})` : ""}, ${log.kind}`)
     for (const o of fresh) {

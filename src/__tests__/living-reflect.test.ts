@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, rmSync } from "fs"
+import { mkdtempSync, readdirSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 import { PassThrough } from "stream"
@@ -276,6 +276,77 @@ describe("thinking it through yourself", () => {
     expect(parseProposals('["a"] and ["b"]')).toBeNull()
     expect(parseProposals('"[1]"')).toEqual([1])
     expect(parseProposals(7)).toBeNull()
+  })
+})
+
+describe("a room with more new observations than a pass reads", () => {
+  const read = (prompt: string) => [...prompt.matchAll(/^(o\d+) /gm)].map((m) => Number(m[1].slice(1)))
+  const messages = (count: number, when: (k: number) => number) => Array.from({ length: count }, (_, k): ObserveEvent => ({ type: "message", from: "ari", text: `message ${k}`, at: at(when(k)) }))
+
+  for (const [depth, budget] of [["quick", 120], ["deep", 400]] as const) {
+    it(`reads the oldest first on a ${depth} pass, says how many wait, and reads them next time`, async () => {
+      // Rooms with nothing new take no share.
+      await observe(friends, living, { room: { id: "dm:quiet", kind: "direct" }, events: messages(1, () => 0), now: T0 })
+      await reflect(friends, living, { depth, now: T0 }, lane([]).think)
+      await say(messages(budget + 30, (k) => 10 + k))
+      const { think, asked } = lane([])
+      expect(await reflect(friends, living, { depth, now: T0 }, think)).toMatchObject({ status: "reflected", unreflected: 30 })
+      expect(await reflect(friends, living, { depth, now: T0 }, think)).toMatchObject({ status: "reflected", unreflected: 0 })
+      expect(asked.map(({ prompt }) => read(prompt).length)).toEqual([budget, 30])
+      expect(asked.flatMap(({ prompt }) => read(prompt))).toEqual(Array.from({ length: budget + 30 }, (_, k) => 5 + k))
+    })
+  }
+
+  it("splits the brief between the rooms with something new", async () => {
+    await reflect(friends, living, { depth: "quick", now: T0 }, lane([]).think)
+    for (const id of ["dm:a", "dm:b"]) await observe(friends, living, { room: { id, kind: "direct" }, events: messages(63, (k) => 10 + k), now: T0 })
+    const { think, asked } = lane([])
+    expect(await reflect(friends, living, { depth: "quick", now: T0 }, think)).toMatchObject({ unreflected: 6 })
+    expect(read(asked[0].prompt)).toHaveLength(120)
+  })
+
+  it("never leaves out one said at the same moment as the last one read, or one that arrived out of order", async () => {
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    // o5 to o129: the 118th to 123rd share a moment; o130 arrives last but was said first.
+    await say([...messages(125, (k) => (k >= 117 && k < 123 ? 200 : k < 117 ? 20 + k : 201 + k)), ...messages(1, () => 10)])
+    const { think, asked } = lane([])
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 2 })
+    expect(read(asked[0].prompt)[0]).toBe(130)
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 0 })
+    expect(asked.flatMap(({ prompt }) => read(prompt)).sort((a, b) => a - b)).toEqual(Array.from({ length: 126 }, (_, k) => 5 + k))
+  })
+
+  it("doesn't count what arrived while the agent thought over its brief as read", async () => {
+    await reflect(friends, living, { room: ROOM, now: T0 })
+    await say(messages(2, (k) => 30 + k))
+    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ status: "reflected", unreflected: 2 })
+    // Proposals nobody asked for mark nothing as read.
+    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ unreflected: 2 })
+    const { think, asked } = lane([])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(read(asked[0].prompt)).toEqual([5, 6])
+  })
+
+  it("keeps the later mark when two passes overlap", async () => {
+    const slow: Think = async () => {
+      await say(messages(1, () => 40))
+      await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+      return "[]"
+    }
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, slow)).toMatchObject({ unreflected: 0 })
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBe(at(40))
+  })
+
+  it("leaves a room forgotten during the pass forgotten", async () => {
+    for (const [answer, status] of [["[]", "reflected"], [null, "needs_thought"]] as const) {
+      await say(messages(1, () => 50))
+      const forgetful: Think = async () => {
+        for (const file of readdirSync(join(dir, "_rooms"))) rmSync(join(dir, "_rooms", file))
+        return answer
+      }
+      expect(await reflect(friends, living, { room: ROOM, now: T0 }, forgetful)).toMatchObject({ status, ...(answer ? { unreflected: 0 } : {}) })
+      expect(await living.getRoom(ROOM)).toBeNull()
+    }
   })
 })
 
