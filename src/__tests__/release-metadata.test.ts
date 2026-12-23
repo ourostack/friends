@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.52"
+const expectedVersion = "0.1.0-alpha.53"
 const expectedChanges = [
-  "Reflection reads every observation. When a room had more new observations than one pass reads, the rest were marked as read and never seen. A pass now reads the oldest first, marks only what it read, and says how many still wait (unreflected). Only rooms with something new share a pass. Proposals you send back cover the brief you were handed, not what arrived while you were thinking (#982).",
+  "Sharing no longer stops for a yes/no question nobody asked for: `share_profile`, `share_mission`, `coordinate` and `send_result` are ordinary writes that reach another agent, still held to the grants and trust they always checked. `grant_share`, which decides who may receive a person's data, now needs Family trust in a harness that reads `ouro.bot/needs-family`, as Ouro does from v2-alpha.70.",
 ]
 
 describe("release metadata", () => {

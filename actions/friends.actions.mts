@@ -488,7 +488,8 @@ export default defineActions(
     }),
     defineAction({
       id: "share_profile",
-      consent: "consequential",
+      consent: "write",
+      reaches: "others",
       label: "Share profile",
       description: "Prepare a profile to send to another agent, within your consent.",
       agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",
@@ -501,7 +502,6 @@ export default defineActions(
         { code: "no-consent", means: "The consent policy refuses this scope to that recipient: name needs trust of friend or above, identity needs family or a grant, and the notes and outcomes scopes need a grant.", fix: "Ask the owner to grant_share the scope with the friend's uuid as subjectKey and this toAgentId; a grant can't unlock name, which needs a friend." },
         { code: "tool-failed", means: "A friend record or the grant store threw while the share was built; the message says why.", fix: "Check the file or folder the message names in the friends directory, then share the profile again." },
       ],
-      confirm: "Prepare this scope of what you know about this person to send to that agent?",
       openInput: true,
       input: {
         friendId: field.string({ label: "Friend", description: "the local friend to share (uuid or name)" }),
@@ -533,7 +533,8 @@ export default defineActions(
     }),
     defineAction({
       id: "grant_share",
-      consent: "consequential",
+      consent: "write",
+      reaches: "others",
       label: "Grant share",
       description: "Let another agent receive a scope of your data, revocably.",
       agent: "Mint an explicit, revocable consent grant: an agent may receive a scope of a subject (a friend's profile, keyed by friend uuid; or a mission, keyed by its missionKey). The consent half of the moat.",
@@ -543,7 +544,6 @@ export default defineActions(
         { code: "invalid", means: "The scope is not one friends knows, or expiresAt isn't a date, so no grant was made.", fix: "Pass scope identity, notes:safe, notes:all, outcomes or mission (the scopes a grant can unlock), and leave expiresAt out or pass an ISO date." },
         { code: "tool-failed", means: "The grant store could not write the grant; the message says why.", fix: "Check that the friends directory's _grants folder is writable, then grant again." },
       ],
-      confirm: "Let that agent receive this scope from now on, until the grant expires or is revoked?",
       openInput: true,
       input: {
         subjectKey: field.string({ label: "Subject", description: "whose data may be shared — a local friend uuid for a profile, or a missionKey for a mission (the legacy arg name subjectFriendId is still accepted)" }),
@@ -652,7 +652,8 @@ export default defineActions(
     }),
     defineAction({
       id: "share_mission",
-      consent: "consequential",
+      consent: "write",
+      reaches: "others",
       label: "Share mission",
       description: "Prepare a mission to send to another agent, within your consent.",
       agent: "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
@@ -665,7 +666,6 @@ export default defineActions(
         { code: "no-consent", means: "No effective grant covers this scope of the mission for that recipient; trust alone never unlocks mission or outcomes.", fix: "Ask the owner to grant_share the same scope with the mission's missionKey as subjectKey and this toAgentId, then share again." },
         { code: "tool-failed", means: "A store could not read the mission, records or grants the share is built from; the message says why.", fix: "Check that the friends directory is readable, then share the mission again." },
       ],
-      confirm: "Prepare this scope of the mission to send to that agent?",
       openInput: true,
       input: {
         missionId: field.string({ label: "Mission", description: "the local mission to share (its local uuid id)" }),
@@ -698,7 +698,8 @@ export default defineActions(
     }),
     defineAction({
       id: "coordinate",
-      consent: "consequential",
+      consent: "write",
+      reaches: "others",
       label: "Coordinate",
       description: "Offer, accept, decline or hand off a mission to another agent.",
       agent: "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) requires proposedAssignee whose own accept confirms it (non-transitive) and logs proposedAssignee on both sides. Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent|not_assignee }.",
@@ -712,7 +713,6 @@ export default defineActions(
         { code: "not-assignee", means: "A handoff came from an agent that doesn't hold the mission's assignment, so nothing was sent.", fix: "Call get_coordination to see who holds it; accept the mission first, or ask its holder to hand it off." },
         { code: "tool-failed", means: "A store could not read or write the mission, records or grants; the message says why.", fix: "Check that the friends directory is writable, then coordinate again." },
       ],
-      confirm: "Prepare this coordination message about the mission for that agent?",
       openInput: true,
       input: {
         missionId: field.string({ label: "Mission", description: "the local mission to coordinate (its local uuid id)" }),
@@ -766,7 +766,8 @@ export default defineActions(
     }),
     defineAction({
       id: "send_result",
-      consent: "consequential",
+      consent: "write",
+      reaches: "others",
       label: "Send result",
       description: "Return your finished work for a mission to the agent that delegated it.",
       agent: "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent }.",
@@ -779,7 +780,6 @@ export default defineActions(
         { code: "no-consent", means: "The requesting agent is trusted below friend; a grant can't unlock the coordinate scope a result travels under.", fix: "Send results only to a friend or family agent, or ask the owner whether to raise that agent's trust to friend." },
         { code: "tool-failed", means: "A store could not read or write the mission, records or grants; the message says why.", fix: "Check that the friends directory is writable, then send the result again." },
       ],
-      confirm: "Record this result on the mission and prepare it for the agent that asked?",
       openInput: true,
       input: {
         missionId: field.string({ label: "Mission", description: "the local mission B is returning a result for (its local uuid id)" }),
