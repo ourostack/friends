@@ -18,7 +18,7 @@ export interface McpToolSchema {
   _meta?: Record<string, unknown>
 }
 
-/** Tools that change who the agent trusts, by the arguments that do it (true: every call). A harness that reads this
+/** Tools that change who the agent trusts or may share with, by the arguments that do it (true: every call). A harness that reads this
  * `_meta` key, as Ouro does, refuses the call unless the person asking has Family trust. */
 const NEEDS_FAMILY = "ouro.bot/needs-family"
 const TRUST_CHANGES = new Map<string, true | string[]>([
@@ -29,6 +29,7 @@ const TRUST_CHANGES = new Map<string, true | string[]>([
   // Whoever writes from an id gets the trust of the record that holds it.
   ["link_identity", true],
   ["unlink_identity", true],
+  ["grant_share", true],
 ])
 
 // Beside dist/ in the published package (`files` in package.json), and beside src/ in the repository.

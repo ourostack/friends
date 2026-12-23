@@ -103,20 +103,20 @@ public enum OuroActions {
         "forget": .write,
         "keep_up": .read,
         "reflect": .write,
-        "share_profile": .consequential,
+        "share_profile": .write,
         "import_profile": .write,
-        "grant_share": .consequential,
+        "grant_share": .write,
         "revoke_share": .write,
         "list_shares": .read,
         "record_mission": .write,
         "get_mission": .read,
         "list_missions": .read,
-        "share_mission": .consequential,
+        "share_mission": .write,
         "import_mission": .write,
-        "coordinate": .consequential,
+        "coordinate": .write,
         "import_coordination": .write,
         "get_coordination": .read,
-        "send_result": .consequential,
+        "send_result": .write,
         "import_result": .write,
     ]
 
@@ -3352,7 +3352,7 @@ extension ReflectButton where Label == Text {
     }
 }
 
-// MARK: share_profile (consequential)
+// MARK: share_profile (write)
 
 public enum ShareProfileScopeValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
     case name = "name"
@@ -3394,11 +3394,6 @@ public enum ShareProfileAction {
     public static let id = "share_profile"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (ShareProfileInput) async throws -> ShareProfileOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Prepare this scope of what you know about this person to send to that agent?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (ShareProfileInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -3460,16 +3455,6 @@ public struct ShareProfileIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = ShareProfileAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(ShareProfileAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(ShareProfileAction.confirmation)))
-        }
         let input = self.input
         let result: Result<ShareProfileOutput, any Error>
         do { result = .success(try await ShareProfileAction.run(input, door: .agent)) } catch { result = .failure(error) }
@@ -3626,7 +3611,7 @@ extension ImportProfileButton where Label == Text {
     }
 }
 
-// MARK: grant_share (consequential)
+// MARK: grant_share (write)
 
 public enum GrantShareScopeValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
     case name = "name"
@@ -3670,11 +3655,6 @@ public enum GrantShareAction {
     public static let id = "grant_share"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (GrantShareInput) async throws -> GrantShareOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Let that agent receive this scope from now on, until the grant expires or is revoked?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (GrantShareInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -3736,16 +3716,6 @@ public struct GrantShareIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = GrantShareAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(GrantShareAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(GrantShareAction.confirmation)))
-        }
         let input = self.input
         let result: Result<GrantShareOutput, any Error>
         do { result = .success(try await GrantShareAction.run(input, door: .agent)) } catch { result = .failure(error) }
@@ -4422,7 +4392,7 @@ extension ListMissionsButton where Label == Text {
     }
 }
 
-// MARK: share_mission (consequential)
+// MARK: share_mission (write)
 
 public enum ShareMissionScopeValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
     case mission = "mission"
@@ -4458,11 +4428,6 @@ public enum ShareMissionAction {
     public static let id = "share_mission"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (ShareMissionInput) async throws -> ShareMissionOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Prepare this scope of the mission to send to that agent?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (ShareMissionInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -4524,16 +4489,6 @@ public struct ShareMissionIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = ShareMissionAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(ShareMissionAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(ShareMissionAction.confirmation)))
-        }
         let input = self.input
         let result: Result<ShareMissionOutput, any Error>
         do { result = .success(try await ShareMissionAction.run(input, door: .agent)) } catch { result = .failure(error) }
@@ -4690,7 +4645,7 @@ extension ImportMissionButton where Label == Text {
     }
 }
 
-// MARK: coordinate (consequential)
+// MARK: coordinate (write)
 
 public enum CoordinateIntentValue: String, Codable, Sendable, Hashable, CaseIterable, AppEnum {
     case request = "request"
@@ -4734,11 +4689,6 @@ public enum CoordinateAction {
     public static let id = "coordinate"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (CoordinateInput) async throws -> CoordinateOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Prepare this coordination message about the mission for that agent?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (CoordinateInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -4803,16 +4753,6 @@ public struct CoordinateIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = CoordinateAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(CoordinateAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(CoordinateAction.confirmation)))
-        }
         let input = self.input
         let result: Result<CoordinateOutput, any Error>
         do { result = .success(try await CoordinateAction.run(input, door: .agent)) } catch { result = .failure(error) }
@@ -5086,7 +5026,7 @@ extension GetCoordinationButton where Label == Text {
     }
 }
 
-// MARK: send_result (consequential)
+// MARK: send_result (write)
 
 public struct SendResultInput: Codable, Sendable, Hashable {
     public var missionId: String
@@ -5112,11 +5052,6 @@ public enum SendResultAction {
     public static let id = "send_result"
     /// The app's handler; every door calls it, with the input alone.
     public static var perform: (@MainActor @Sendable (SendResultInput) async throws -> SendResultOutput)?
-    /// The question the person is asked, the declaration's confirm: the same words as the confirm sheet and the card.
-    public static let confirmation: LocalizedStringResource = "Record this result on the mission and prepare it for the agent that asked?"
-    /// How the intent asks the person before it acts. Unset, it asks `confirmation`. A test sets it: return to
-    /// confirm, or throw to cancel, and the handler never runs. The app can also set it to ask in its own way.
-    public static var confirm: (@MainActor @Sendable (SendResultInput) async throws -> Void)?
     /// Called with the error when the person's press fails, since a button has nowhere to show it.
     public static var failed: (@MainActor @Sendable (any Error) -> Void)?
     /// What Siri and Shortcuts say when the App Intent finishes or fails: the result in words, or an error turned into
@@ -5178,16 +5113,6 @@ public struct SendResultIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Consequential: the person says yes before it acts.
-        if let confirm = SendResultAction.confirm {
-            try await confirm(self.input)
-        } else if #available(iOS 18.0, macOS 15.0, watchOS 11.0, tvOS 18.0, visionOS 2.0, *) {
-            try await requestConfirmation(dialog: IntentDialog(SendResultAction.confirmation))
-        } else {
-            // Before iOS 18 and macOS 15, every form that asks in the app's words is deprecated (Xcode 27.2), so an
-            // app that supports those systems gets this one warning.
-            try await requestConfirmation(result: .result(dialog: IntentDialog(SendResultAction.confirmation)))
-        }
         let input = self.input
         let result: Result<SendResultOutput, any Error>
         do { result = .success(try await SendResultAction.run(input, door: .agent)) } catch { result = .failure(error) }
