@@ -1,5 +1,5 @@
 {
-  "generator": "ouro-actions 1.15.4",
+  "generator": "ouro-actions 1.16.0",
   "set": "friends",
   "tool": "friends-mcp",
   "actions": [
@@ -1228,7 +1228,8 @@
     },
     {
       "id": "share_profile",
-      "consent": "consequential",
+      "consent": "write",
+      "reaches": "others",
       "label": "Share profile",
       "description": "Prepare a profile to send to another agent, within your consent.",
       "agent": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving profile-share envelope for another agent (names the party by join key, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status }.",
@@ -1265,7 +1266,6 @@
           "fix": "Check the file or folder the message names in the friends directory, then share the profile again."
         }
       ],
-      "confirm": "Prepare this scope of what you know about this person to send to that agent?",
       "openInput": true,
       "input": {
         "friendId": {
@@ -1346,7 +1346,8 @@
     },
     {
       "id": "grant_share",
-      "consent": "consequential",
+      "consent": "write",
+      "reaches": "others",
       "label": "Grant share",
       "description": "Let another agent receive a scope of your data, revocably.",
       "agent": "Mint an explicit, revocable consent grant: an agent may receive a scope of a subject (a friend's profile, keyed by friend uuid; or a mission, keyed by its missionKey). The consent half of the moat.",
@@ -1368,7 +1369,6 @@
           "fix": "Check that the friends directory's _grants folder is writable, then grant again."
         }
       ],
-      "confirm": "Let that agent receive this scope from now on, until the grant expires or is revoked?",
       "openInput": true,
       "input": {
         "subjectKey": {
@@ -1629,7 +1629,8 @@
     },
     {
       "id": "share_mission",
-      "consent": "consequential",
+      "consent": "write",
+      "reaches": "others",
       "label": "Share mission",
       "description": "Prepare a mission to send to another agent, within your consent.",
       "agent": "Producer: prepare a consent-gated, scope-filtered, provenance-preserving mission-share envelope for another agent (names the mission by its missionKey, not the local uuid). Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. 'mission' carries the shareable learnings; 'outcomes' carries the mission's outcomes. Returns { ok, envelope } or { ok:false, status }.",
@@ -1666,7 +1667,6 @@
           "fix": "Check that the friends directory is readable, then share the mission again."
         }
       ],
-      "confirm": "Prepare this scope of the mission to send to that agent?",
       "openInput": true,
       "input": {
         "missionId": {
@@ -1749,7 +1749,8 @@
     },
     {
       "id": "coordinate",
-      "consent": "consequential",
+      "consent": "write",
+      "reaches": "others",
       "label": "Coordinate",
       "description": "Offer, accept, decline or hand off a mission to another agent.",
       "agent": "Producer (brick 5): prepare a coordination message that negotiates WHO does a mission — one of request/offer/accept/decline/handoff, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (trust ≥ friend suffices). 'accept' claims the assignment for self; 'handoff' (only by the agent holding the assignment) requires proposedAssignee whose own accept confirms it (non-transitive) and logs proposedAssignee on both sides. Self identity comes from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent|not_assignee }.",
@@ -1791,7 +1792,6 @@
           "fix": "Check that the friends directory is writable, then coordinate again."
         }
       ],
-      "confirm": "Prepare this coordination message about the mission for that agent?",
       "openInput": true,
       "input": {
         "missionId": {
@@ -1931,7 +1931,8 @@
     },
     {
       "id": "send_result",
-      "consent": "consequential",
+      "consent": "write",
+      "reaches": "others",
       "label": "Send result",
       "description": "Return your finished work for a mission to the agent that delegated it.",
       "agent": "Producer (gap-2 — the result-return): B returns its DELIVERABLE for a delegation, attributed to B (from FRIENDS_AGENT_ID / controlContext.selfAgentId or whoami) + correlated to A's task-spec by requestId, named by the mission's missionKey (not the local uuid). Consent-gated via the identity-tier 'coordinate' scope (a result is B answering A's own delegation — trust ≥ friend suffices; NO new scope). Records the result first-party on B's own mission. Returns { ok, envelope } or { ok:false, status: invalid|no_self|not_found|no_consent }.",
@@ -1968,7 +1969,6 @@
           "fix": "Check that the friends directory is writable, then send the result again."
         }
       ],
-      "confirm": "Record this result on the mission and prepare it for the agent that asked?",
       "openInput": true,
       "input": {
         "missionId": {

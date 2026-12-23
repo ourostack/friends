@@ -1,5 +1,5 @@
 {
-  "generator": "ouro-actions 1.15.4",
+  "generator": "ouro-actions 1.16.0",
   "set": "friends",
   "tools": [
     {
@@ -877,9 +877,6 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Prepare this scope of what you know about this person to send to that agent?"
       }
     },
     {
@@ -946,9 +943,6 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Let that agent receive this scope from now on, until the grant expires or is revoked?"
       }
     },
     {
@@ -1132,9 +1126,6 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Prepare this scope of the mission to send to that agent?"
       }
     },
     {
@@ -1212,9 +1203,6 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Prepare this coordination message about the mission for that agent?"
       }
     },
     {
@@ -1300,9 +1288,6 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "openWorldHint": true
-      },
-      "_meta": {
-        "ouro.bot/confirm": "Record this result on the mission and prepare it for the agent that asked?"
       }
     },
     {
