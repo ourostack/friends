@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.49"
+const expectedVersion = "0.1.0-alpha.50"
 const expectedChanges = [
-  "A departure or a place in transit (\"at the airport, flying out\", \"boarding\", \"on the way\") is where someone is for an hour, whatever end it was given. After that perceive shows it as last known, with its age, and says to ask or read their messages; the result carries it as lastKnown instead of where. It replaces the trip or home said before it, gives way to anything said since, and fades in about two days. Every whereabouts line says how long ago it was said for the first day, counted from when the person said it, not from when reflection learned it.",
+  "Reflection no longer fails when the model writes a long answer. Both passes now leave room for the model to think and answer (32,000 tokens, or the most its model can write), where a quick pass had 1,500. If an answer is still cut off, or isn't a JSON array, reflect changes nothing and returns needs_thought with the brief, so the agent can finish the job (#980).",
 ]
 
 describe("release metadata", () => {

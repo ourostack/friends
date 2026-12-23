@@ -23,7 +23,7 @@ interface JsonRpcRequest {
   id?: number | string | null
   method?: string
   params?: { name?: string; arguments?: Record<string, unknown>; capabilities?: { sampling?: unknown } }
-  result?: { content?: { type?: string; text?: string } }
+  result?: { content?: { type?: string; text?: string }; stopReason?: string }
   error?: { code?: number; message?: string }
 }
 
@@ -71,7 +71,7 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
   let buffer = ""
   let clientCanSample = false
   let samplingSeq = 0
-  const pending = new Map<string, { resolve: (text: string) => void; reject: (error: Error) => void }>()
+  const pending = new Map<string, { resolve: (text: string | null) => void; reject: (error: Error) => void }>()
   let running = false
   let useContentLengthFraming = true
   let framingDetected = false
@@ -146,12 +146,12 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
   }
 
   /** Ask the client's model, through MCP sampling: quick prefers cheap and fast, deep prefers capable. */
-  function sample(request: ThinkRequest): Promise<string> {
+  function sample(request: ThinkRequest): Promise<string | null> {
     samplingSeq += 1
     const id = `friends-sampling-${samplingSeq}`
     const quick = request.depth === "quick"
     const waitMs = quick ? timeouts.quick : timeouts.deep
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<string | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
         reject(new Error(`the client did not answer the ${request.depth} reflection within ${waitMs}ms`))
@@ -188,7 +188,7 @@ export function createFriendsMcpServer(options: FriendsMcpServerOptions): Friend
     if (!waiting) return
     pending.delete(String(reply.id))
     if (reply.error) waiting.reject(new Error(`the client refused sampling: ${reply.error.message ?? "no reason given"}`))
-    else waiting.resolve(reply.result?.content?.text ?? "")
+    else waiting.resolve(reply.result?.stopReason === "maxTokens" ? null : (reply.result?.content?.text ?? null))
   }
 
   async function handleRequest(request: JsonRpcRequest): Promise<void> {

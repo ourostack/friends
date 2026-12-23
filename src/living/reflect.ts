@@ -29,8 +29,8 @@ export interface ThinkRequest {
   maxTokens: number
 }
 
-/** The harness's model lane: quick is a cheap model, deep a stronger one. Returns the model's text. */
-export type Think = (request: ThinkRequest) => Promise<string>
+/** The harness's model lane: quick is a cheap model, deep a stronger one. Returns the model's text, or null when it was cut off. */
+export type Think = (request: ThinkRequest) => Promise<string | null>
 
 export type Proposal =
   | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; from?: string; until?: string; with?: string }
@@ -69,6 +69,11 @@ export type ReflectResult =
 const QUICK_OBSERVATIONS = 120
 const DEEP_OBSERVATIONS = 400
 const DEEP_IMPRESSIONS = 300
+
+/** Room for a pass's thinking and its answer; the harness lowers it to what its model can write. Measured 2026-12-23
+ * (#980): a real quick brief needed about 1,400 tokens for the answer alone, and thinking counts too. Set by an agent
+ * with plenty to spare, since only tokens the model writes cost anything. */
+const MAX_TOKENS = 32_000
 
 const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
@@ -110,23 +115,19 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   if ("status" in brief) return brief
   if (brief.observations === 0 && depth === "quick") return { ok: true, status: "nothing_new", depth, ...(brief.room ? { room: brief.room } : {}) }
 
-  let raw = input.proposals
-  if (raw === undefined) {
-    if (!think) {
-      return {
-        ok: true,
-        status: "needs_thought",
-        depth,
-        system: brief.system,
-        prompt: brief.prompt,
-        next: `No model is wired to friends. Think it through yourself, then call reflect again with${brief.room ? ` room "${brief.room}" and` : ""} depth "${depth}" and proposals: the JSON array.`,
-      }
+  const own = input.proposals === undefined
+  const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
+  if (!proposals) {
+    if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge or drop items" }
+    return {
+      ok: true,
+      status: "needs_thought",
+      depth,
+      system: brief.system,
+      prompt: brief.prompt,
+      next: `${think ? "The model's answer was cut off or wasn't a JSON array, so nothing was changed." : "No model is wired to friends."} Think it through yourself, then call reflect again with${brief.room ? ` room "${brief.room}" and` : ""} depth "${depth}" and proposals: the JSON array.`,
     }
-    raw = await think({ depth, system: brief.system, prompt: brief.prompt, maxTokens: depth === "quick" ? 1500 : 6000 })
   }
-
-  const proposals = parseProposals(raw)
-  if (!proposals) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge or drop items" }
 
   const outcome = await apply(friends, living, proposals, brief.logs, now)
 
