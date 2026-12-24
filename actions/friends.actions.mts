@@ -411,7 +411,7 @@ export default defineActions(
       errors: [
         { code: "invalid", means: "Something given is malformed or missing; the message names which (text, kind, time_zone, from/until, with, evidence, or person and room).", fix: "Pass person or room, and text in their words; kind is trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit or time_zone; a relation needs with." },
         { code: "not-found", means: "The person, the room or the impression named by replaces does not exist.", fix: "Call impressions to see the ids, then correct again." },
-        { code: "refused", means: "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them (or what is left out because of one), or set someone else's clock.", fix: "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said." },
+        { code: "refused", means: "askedBy may not say it: not the person, not trusted, never seen in the room; or what they would replace, or the clock, is not theirs to change.", fix: "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said." },
         { code: "unsupported", means: "This server was started without a rooms-and-impressions store.", fix: "Start friends-mcp with --dir, or pass living to createFriendsMcpServer." },
         { code: "tool-failed", means: "An impression file could not be written; the message names it.", fix: "Check the friends directory is writable, then correct again." },
       ],
@@ -435,7 +435,7 @@ export default defineActions(
       label: "Forget",
       description: "Forget an impression, or everything you have come to think about a person or room.",
       agent: "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
-      when: "Someone says forget that, or forget everything about me",
+      when: "Someone says forget that, or forget everything about me; or lifts a limit they set, such as you can tell Pia now",
       errors: [
         { code: "invalid", means: "Not exactly one of person and room was given.", fix: "Pass person (a friend id) or room (a room id)." },
         { code: "not-found", means: "No impression has that id for this subject.", fix: "Call impressions to see the ids, then forget again." },
