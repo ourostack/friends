@@ -84,7 +84,7 @@ describe("household relationship policy types", () => {
         },
       },
     }
-    const friend = record("ari", {
+    const friend = record("theo", {
       admissionState: "active",
       initiativePolicy: "proactive",
       relationshipPolicy,

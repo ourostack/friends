@@ -189,7 +189,7 @@ export function newImpression(input: {
 }
 
 /** What a correction can be about: an impression's kind, or their time zone (`time_zone`: an IANA zone
- * such as Europe/Lisbon). */
+ * such as Europe/Dublin). */
 export type CorrectKind = ImpressionKind | "time_zone"
 
 export interface CorrectInput {
@@ -242,7 +242,7 @@ async function teller(friends: FriendStore, living: LivingStore, subject: Subjec
 function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
   if (value === undefined) return undefined
   if (Number.isNaN(Date.parse(value))) return null
-  // "until the 22nd" means through the 22nd.
+  // "until the 9th" means through the 9th.
   const day = endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? 86_400_000 : 0
   return new Date(Date.parse(value) + day).toISOString()
 }
@@ -376,7 +376,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
 }
 
 async function correctClock(living: LivingStore, about: Subject, text: string, now: Date): Promise<CorrectResult> {
-  if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Lisbon` }
+  if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Dublin` }
   if ("room" in about) {
     let before: ClockCorrection = {}
     await living.updateRoom(about.room, (room) => {
@@ -410,7 +410,7 @@ export type ForgetResult =
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
   const current = await living.getImpressions(input.about)
-  // Whoever said something about someone else can take back that one thing: "you can text Mara now".
+  // Whoever said something about someone else can take back that one thing: "you can text Vera now".
   const may = await mayAccess(friends, living, input.about, input.askedBy, new Date(), input.impression ? "change" : "forget_all")
   if (typeof may !== "function") return may
   const asked = input.impression ? current.filter((impression) => impression.id === input.impression) : current

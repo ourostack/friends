@@ -180,7 +180,7 @@ describe("every FriendRecord field survives a store round-trip (#24)", () => {
       tenantMemberships: ["t1"],
       toolPreferences: { calendar: "work" },
       notes: { role: { value: "PM", savedAt: NOW, shareable: true, provenance: { origin: "first_party", assertedBy: { agentId: "a", agentName: "A" } } } },
-      importedNotes: { "did:key:z6Mkother": { city: { value: "Lisbon", importedAt: NOW, assertedBy: { agentId: "x" }, originallyAssertedBy: { agentName: "Y" } } } },
+      importedNotes: { "did:key:z6Mkother": { city: { value: "Dublin", importedAt: NOW, assertedBy: { agentId: "x" }, originallyAssertedBy: { agentName: "Y" } } } },
       importedExternalIds: [{ provider: "aad", externalId: "claimed", tenantId: "t2", assertedBy: { agentId: "x" }, importedAt: NOW }],
       importedOutcomes: { "did:key:z6Mkother": [{ missionId: "m-1", result: "partial", timestamp: NOW, note: "n", importedAt: NOW, assertedBy: { agentId: "x" } }] },
       trustReset: { at: NOW, reason: "did_changed", previousDid: "did:key:old", previousTrust: "friend" },

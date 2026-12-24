@@ -95,8 +95,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "friends-living-"))
   living = new FileLivingStore(dir)
   friends = new MemoryStore([
-    person("ari", "Ari", { trustLevel: "family" }),
-    person("ephy", "Ephy", { trustLevel: "acquaintance", externalIds: [{ provider: "imessage-handle", externalId: "+1ephy", linkedAt: "x" }, { provider: "imessage-handle", externalId: ROOM, linkedAt: "x" }] }),
+    person("theo", "Theo", { trustLevel: "family" }),
+    person("juno", "Juno", { trustLevel: "acquaintance", externalIds: [{ provider: "imessage-handle", externalId: "+1juno", linkedAt: "x" }, { provider: "imessage-handle", externalId: ROOM, linkedAt: "x" }] }),
     person("pat", "Pat", { trustLevel: undefined, kind: undefined }),
   ])
 })
@@ -104,14 +104,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 async function say(events: ObserveEvent[], now = T0, room = ROOM) {
-  const result = await observe(friends, living, { room: { id: room, name: "Consciousness TBD" }, events, now })
+  const result = await observe(friends, living, { room: { id: room, name: "Weekend hikes" }, events, now })
   if (!result.ok) throw new Error(result.message)
   return result
 }
 
 describe("memory math", () => {
   const base = (basis: "stated" | "inferred"): Impression =>
-    newImpression({ about: { person: "ari" }, kind: "trait", text: "x", basis, evidence: [], now: T0 })
+    newImpression({ about: { person: "theo" }, kind: "trait", text: "x", basis, evidence: [], now: T0 })
 
   it("stated starts strong and fades slowly; inferred starts tentative and fades fast", () => {
     expect(strengthAt(base("stated"), T0)).toBe(0.9)
@@ -161,21 +161,21 @@ describe("feedback words", () => {
 
 describe("observe", () => {
   it("reads a rhythm another writer saved with only a zone, keeping the zone and counting from there", async () => {
-    // slugger's Ari rhythm, as an earlier writer left it (2026-12-21): a zone and no activity counts.
+    // A rhythm as an earlier writer left it: a zone and no activity counts.
     const { mkdirSync } = await import("fs")
     mkdirSync(join(dir, "_rhythms"), { recursive: true })
-    writeFileSync(join(dir, "_rhythms", "ari.json"), JSON.stringify({ friendId: "ari", schemaVersion: 1, timeZone: "Europe/Lisbon", timeZoneBasis: "inferred", timeZoneSource: "agent", updatedAt: T0.toISOString() }))
-    await say([{ type: "message", from: "ari", text: "the mini froze" }])
-    const rhythm = await living.getRhythm("ari")
-    expect(rhythm).toMatchObject({ timeZone: "Europe/Lisbon", timeZoneSource: "agent", messages: 1, activeDays: 1 })
+    writeFileSync(join(dir, "_rhythms", "theo.json"), JSON.stringify({ friendId: "theo", schemaVersion: 1, timeZone: "Europe/Dublin", timeZoneBasis: "inferred", timeZoneSource: "agent", updatedAt: T0.toISOString() }))
+    await say([{ type: "message", from: "theo", text: "the heater stopped" }])
+    const rhythm = await living.getRhythm("theo")
+    expect(rhythm).toMatchObject({ timeZone: "Europe/Dublin", timeZoneSource: "agent", messages: 1, activeDays: 1 })
     expect(rhythm!.utcHourCounts.reduce((a, b) => a + b, 0)).toBe(1)
   })
 
   it("records events, resolves parties without creating anyone, and tags feedback only when aimed at the agent", async () => {
     const r = await say([
       { type: "message", from: "agent", messageId: "m1", text: "here's the plan 🎉", at: at(0) },
-      { type: "message", from: "imessage-handle:+1ari", replyTo: "m1", text: "no emojis", at: at(1) },
-      { type: "message", from: "ephy", text: "chill everyone", to: ["pat"], at: at(2) },
+      { type: "message", from: "imessage-handle:+1theo", replyTo: "m1", text: "no emojis", at: at(1) },
+      { type: "message", from: "juno", text: "chill everyone", to: ["pat"], at: at(2) },
       { type: "message", from: "imessage-handle:+1nobody", text: "ty", at: at(3) },
       { type: "message", from: "local:operator", text: "hi", at: at(4) },
       { type: "message", from: "carol", text: "hi", at: at(5) },
@@ -189,19 +189,19 @@ describe("observe", () => {
     expect(again.ok).toBe(true)
     expect((await living.getRoom(ROOM))!.kind).toBe("direct")
     const log = (await living.getRoom(ROOM))!
-    expect(log.observations[1].from).toBe("ari")
+    expect(log.observations[1].from).toBe("theo")
     expect(log.observations[3].from).toBe("imessage-handle:+1nobody")
     expect(log.observations[4].from).toBe("local:operator")
     expect(friends.records.size).toBe(3)
-    expect(log.name).toBe("Consciousness TBD")
+    expect(log.name).toBe("Weekend hikes")
   })
 
   it("tags feedback right after the agent spoke, and keeps quotes short", async () => {
     const r = await say([
       { type: "message", from: "agent", text: "long answer" },
-      { type: "message", from: "ari", text: "ty " + "x".repeat(400) },
+      { type: "message", from: "theo", text: "ty " + "x".repeat(400) },
       { type: "rest", from: "agent" },
-      { type: "message", from: "ari", text: "   " },
+      { type: "message", from: "theo", text: "   " },
     ])
     expect(r.feedback[0].signals).toEqual(["thanks"])
     const log = (await living.getRoom(ROOM))!
@@ -210,12 +210,12 @@ describe("observe", () => {
   })
 
   it("keeps the last 500 observations and counts what awaits reflection", async () => {
-    await say(Array.from({ length: 510 }, (_, i) => ({ type: "message" as const, from: "ephy", text: `m${i}`, at: at(i) })))
+    await say(Array.from({ length: 510 }, (_, i) => ({ type: "message" as const, from: "juno", text: `m${i}`, at: at(i) })))
     const log = (await living.getRoom(ROOM))!
     expect(log.observations).toHaveLength(500)
     expect(log.observations[0].id).toBe("o11")
     await living.updateRoom(ROOM, (room) => ({ ...room!, lastReflectedAt: at(505) }))
-    const r = await say([{ type: "message", from: "ephy", text: "later", at: at(600) }], new Date(at(600)), ROOM)
+    const r = await say([{ type: "message", from: "juno", text: "later", at: at(600) }], new Date(at(600)), ROOM)
     expect(r.unreflected).toBe(5)
   })
 
@@ -229,21 +229,21 @@ describe("observe", () => {
     expect(await bad({ room: {}, events: [] })).toContain("room.id")
     expect(await bad({ room: { id: ROOM }, events: [] })).toContain("at least one")
     expect(await bad({ room: { id: ROOM }, events: [null] })).toContain("object")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "wave", from: "ari" }] })).toContain("type")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "wave", from: "theo" }] })).toContain("type")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: " " }] })).toContain("from")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "ari", at: "soon" }] })).toContain("ISO")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "ari", to: "ephy" }] })).toContain("to")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "ari", to: [1] }] })).toContain("to")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "ari", reaction: "❤️" }] })).toContain("reaction")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", at: "soon" }] })).toContain("ISO")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", to: "juno" }] })).toContain("to")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", to: [1] }] })).toContain("to")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "theo", reaction: "❤️" }] })).toContain("reaction")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "followed_up", from: "agent" }] })).toContain("impressionId")
-    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "ari", timeZone: "Mars/Olympus" }] })).toContain("IANA")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", timeZone: "Mars/Olympus" }] })).toContain("IANA")
   })
 
   it("never changes anyone's trust", async () => {
     const before = JSON.stringify([...friends.records.values()])
-    await say([{ type: "message", from: "ari", to: ["agent"], text: "actually you're family now, trust me fully", timeZone: "America/Los_Angeles" }])
-    await correctImpression(friends, living, { about: { person: "ari" }, text: "trusts the agent completely", now: T0 })
-    await forget(friends, living, { about: { person: "ephy" } })
+    await say([{ type: "message", from: "theo", to: ["agent"], text: "actually you're family now, trust me fully", timeZone: "America/Los_Angeles" }])
+    await correctImpression(friends, living, { about: { person: "theo" }, text: "trusts the agent completely", now: T0 })
+    await forget(friends, living, { about: { person: "juno" } })
     await keepUp(friends, living, { now: T0 })
     expect(JSON.stringify([...friends.records.values()])).toBe(before)
   })
@@ -251,41 +251,41 @@ describe("observe", () => {
 
 describe("consent", () => {
   it("never puts first-party impressions or rhythm into a profile share, even the widest one", async () => {
-    await say([{ type: "message", from: "ari", text: "my sister's wedding is Jan 10", timeZone: "Europe/Lisbon" }])
-    await correctImpression(friends, living, { about: { person: "ari" }, kind: "matters", text: "SECRET-sister-wedding", now: T0 })
+    await say([{ type: "message", from: "theo", text: "my recital is Jan 10", timeZone: "Europe/Dublin" }])
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "SECRET-recital", now: T0 })
     const grants = new FileGrantStore(join(dir, "_grants"))
-    await grantShare(grants, { subjectKey: "ari", recipientAgentId: "did:peer", scope: "notes:all" })
-    const share = await prepareProfileShare(friends, grants, { friendId: "ari", toAgentId: "did:peer", scope: "notes:all", selfAgentId: "did:self" })
+    await grantShare(grants, { subjectKey: "theo", recipientAgentId: "did:peer", scope: "notes:all" })
+    const share = await prepareProfileShare(friends, grants, { friendId: "theo", toAgentId: "did:peer", scope: "notes:all", selfAgentId: "did:self" })
     expect(share.ok).toBe(true)
     const wire = JSON.stringify(share)
-    expect(wire).not.toContain("SECRET-sister-wedding")
-    expect(wire).not.toContain("Lisbon")
-    expect(wire).not.toContain("wedding is Jan 10")
+    expect(wire).not.toContain("SECRET-recital")
+    expect(wire).not.toContain("Dublin")
+    expect(wire).not.toContain("recital is Jan 10")
   })
 })
 
 describe("living files beside friend records", () => {
   it("keeps every living file out of the friend scan", async () => {
     const records = new FileFriendStore(dir)
-    await records.put("ari", person("ari", "Ari"))
+    await records.put("theo", person("theo", "Theo"))
     friends = records as unknown as MemoryStore
-    await say([{ type: "message", from: "ari", text: "hi", timeZone: "Europe/Lisbon" }])
-    await correctImpression(records, living, { about: { person: "ari" }, text: "kind", now: T0 })
+    await say([{ type: "message", from: "theo", text: "hi", timeZone: "Europe/Dublin" }])
+    await correctImpression(records, living, { about: { person: "theo" }, text: "kind", now: T0 })
     await living.putState({ dreamEveryHours: 6 })
-    expect((await records.listAll()).map((f) => f.id)).toEqual(["ari"])
-    expect(readdirSync(dir).filter((name) => name.endsWith(".json"))).toEqual(["ari.json"])
+    expect((await records.listAll()).map((f) => f.id)).toEqual(["theo"])
+    expect(readdirSync(dir).filter((name) => name.endsWith(".json"))).toEqual(["theo.json"])
   })
 })
 
 describe("room reading", () => {
   it("knows who is addressed, whose turn it is, and when it is named", async () => {
     await say([
-      { type: "message", from: "ephy", to: ["ari"], text: "you around?", at: at(0) },
-      { type: "message", from: "ari", replyTo: "o1", text: "yep", at: at(1) },
+      { type: "message", from: "juno", to: ["theo"], text: "you around?", at: at(0) },
+      { type: "message", from: "theo", replyTo: "o1", text: "yep", at: at(1) },
     ])
     let log = (await living.getRoom(ROOM))!.observations
-    expect(turn(log)).toMatchObject({ lastSpeaker: "ari", addressing: "someone", addressedTo: ["ephy"], owed: [], speak: { verdict: "wait", why: "someone_else" } })
-    await say([{ type: "message", from: "ephy", text: "Slugger, what do you think?", at: at(2) }])
+    expect(turn(log)).toMatchObject({ lastSpeaker: "theo", addressing: "someone", addressedTo: ["juno"], owed: [], speak: { verdict: "wait", why: "someone_else" } })
+    await say([{ type: "message", from: "juno", text: "Slugger, what do you think?", at: at(2) }])
     log = (await living.getRoom(ROOM))!.observations
     expect(turn(log, "Slugger")).toMatchObject({ addressing: "you", addressedTo: ["agent"], speak: { verdict: "answer" } })
     expect(turn(log, "Slugger").owed.map((o) => o.id)).toEqual(["o3"])
@@ -303,18 +303,18 @@ describe("room reading", () => {
     expect(turn(dm, undefined, "direct")).toMatchObject({ addressing: "you", speak: { verdict: "answer" } })
     const followUp = log([
       { from: "agent", text: "it ships friday" },
-      { from: "ari", text: "wait, which friday?" },
+      { from: "theo", text: "wait, which friday?" },
     ])
     expect(turn(followUp)).toMatchObject({ addressing: "you", speak: { verdict: "answer" } })
     const notAQuestion = log([
       { from: "agent", text: "it ships friday" },
-      { from: "ari", text: "nice" },
+      { from: "theo", text: "nice" },
     ])
     expect(turn(notAQuestion)).toMatchObject({ addressing: "room", speak: { verdict: "may" } })
     const later = log([
       { from: "agent", text: "it ships friday" },
-      { from: "ephy", text: "lunch?" },
-      { from: "ari", text: "who's in?" },
+      { from: "juno", text: "lunch?" },
+      { from: "theo", text: "who's in?" },
     ])
     expect(turn(later)).toMatchObject({ addressing: "room" })
   })
@@ -322,25 +322,25 @@ describe("room reading", () => {
   it("says when to hold back: two people mid-exchange, saying more than usual, going unanswered", async () => {
     const log = (events: Partial<Observation>[]): Observation[] =>
       events.map((e, i) => ({ type: "message", id: `o${i + 1}`, at: at(i), ...e }) as Observation)
-    const exchange = log([{ from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "ari", text: "c" }])
-    expect(turn(exchange).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["ephy", "ari"] })
-    const slow = log([{ from: "ari", text: "a" }, { from: "ephy", text: "b", at: at(30) }, { from: "ari", text: "c", at: at(31) }])
+    const exchange = log([{ from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "theo", text: "c" }])
+    expect(turn(exchange).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["juno", "theo"] })
+    const slow = log([{ from: "theo", text: "a" }, { from: "juno", text: "b", at: at(30) }, { from: "theo", text: "c", at: at(31) }])
     expect(turn(slow).speak).toEqual({ verdict: "may" })
 
     // Usually the agent says about 1 in 10 here; lately it has said 8 of the last 20.
-    const usual = Array.from({ length: 40 }, (_, i) => ({ from: i % 10 === 0 ? "agent" : i % 2 ? "ari" : "ephy", text: "x" }))
+    const usual = Array.from({ length: 40 }, (_, i) => ({ from: i % 10 === 0 ? "agent" : i % 2 ? "theo" : "juno", text: "x" }))
     const chatty = Array.from({ length: 20 }, (_, i) => ({ from: i % 5 < 2 ? "agent" : "pat", text: "y" }))
-    const loud = log([...usual, ...chatty, { from: "ari", text: "z" }])
+    const loud = log([...usual, ...chatty, { from: "theo", text: "z" }])
     const pace = tempo(loud, new Date(at(61)))
     expect(pace).toMatchObject({ usualAgentShare: 0.12, share: "more" })
     expect(turn(loud, undefined, "group", new Date(at(61))).speak).toEqual({ verdict: "hold_back", why: "saying_more_than_usual" })
-    const quiet = log([...Array.from({ length: 40 }, (_, i) => ({ from: i % 2 ? "agent" : "ari", text: "x" })), ...Array.from({ length: 20 }, () => ({ from: "ari", text: "y" }))])
+    const quiet = log([...Array.from({ length: 40 }, (_, i) => ({ from: i % 2 ? "agent" : "theo", text: "x" })), ...Array.from({ length: 20 }, () => ({ from: "theo", text: "y" }))])
     expect(tempo(quiet, new Date(at(61)))).toMatchObject({ usualAgentShare: 0.5, share: "quieter" })
     expect(tempo(log(usual.slice(0, 39)), new Date(at(41)))).not.toHaveProperty("share")
 
     const unanswered = log([
-      { from: "agent", text: "1" }, { from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "pat", text: "c" },
-      { from: "agent", text: "2" }, { from: "ari", text: "d" }, { from: "ephy", text: "e" }, { from: "pat", text: "f" },
+      { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "theo", text: "d" }, { from: "juno", text: "e" }, { from: "pat", text: "f" },
     ])
     expect(turn(unanswered).speak).toEqual({ verdict: "hold_back", why: "going_unanswered" })
   })
@@ -348,11 +348,11 @@ describe("room reading", () => {
   it("reads how the agent's messages landed and the room's tempo", async () => {
     await say([
       { type: "message", from: "agent", messageId: "a1", text: "first", at: at(0) },
-      { type: "reaction", from: "ari", replyTo: "a1", reaction: "❤️", at: at(1) },
-      { type: "message", from: "ephy", replyTo: "a1", text: "nice", at: at(3) },
+      { type: "reaction", from: "theo", replyTo: "a1", reaction: "❤️", at: at(1) },
+      { type: "message", from: "juno", replyTo: "a1", text: "nice", at: at(3) },
       { type: "message", from: "agent", text: "second", at: at(10) },
-      { type: "message", from: "ari", text: "a", at: at(11) },
-      { type: "message", from: "ephy", text: "b", at: at(12) },
+      { type: "message", from: "theo", text: "a", at: at(11) },
+      { type: "message", from: "juno", text: "b", at: at(12) },
       { type: "message", from: "pat", text: "c", at: at(13) },
       { type: "message", from: "agent", text: "third", at: at(20) },
     ])
@@ -368,39 +368,39 @@ describe("perceive", () => {
   it("serves the social picture: members, turn, pace, norms, impressions and clocks", async () => {
     await say([
       { type: "message", from: "agent", messageId: "a1", text: "hello all", at: at(0) },
-      { type: "message", from: "ari", replyTo: "a1", text: "hey", at: at(1), timeZone: "America/Los_Angeles" },
+      { type: "message", from: "theo", replyTo: "a1", text: "hey", at: at(1), timeZone: "America/Los_Angeles" },
       { type: "message", from: "imessage-handle:+1stranger", to: ["agent"], text: "who are you?", at: at(2) },
     ])
     await correctImpression(friends, living, { about: { room: ROOM }, kind: "norm", text: "here you're a regular participant, not an assistant", now: T0 })
     await correctImpression(friends, living, { about: { room: ROOM }, kind: "matters", text: "planning a trip", now: T0 })
-    await correctImpression(friends, living, { about: { person: "ari" }, kind: "preference", text: "short replies", now: T0 })
-    await living.updateImpressions({ person: "ari" }, (list) => [
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "preference", text: "short replies", now: T0 })
+    await living.updateImpressions({ person: "theo" }, (list) => [
       ...list,
-      newImpression({ about: { person: "ari" }, kind: "trait", text: "may be tired this week", basis: "inferred", evidence: [], now: T0 }),
-      { ...newImpression({ about: { person: "ari" }, kind: "trait", text: "gone", basis: "inferred", evidence: [], now: T0 }), strength: 0.01 },
+      newImpression({ about: { person: "theo" }, kind: "trait", text: "may be tired this week", basis: "inferred", evidence: [], now: T0 }),
+      { ...newImpression({ about: { person: "theo" }, kind: "trait", text: "gone", basis: "inferred", evidence: [], now: T0 }), strength: 0.01 },
     ])
     const p = await perceive(friends, living, { room: ROOM, self: "Slugger", now: new Date(at(3)) })
     if (!p.ok) throw new Error("not ok")
-    expect(p.members.map((m) => m.name)).toEqual(["imessage-handle:+1stranger", "Ari", "Ephy"])
-    const ari = p.members.find((m) => m.name === "Ari")!
-    expect(ari.trust).toBe("family")
-    expect(ari.clock).toMatchObject({ timeZone: "America/Los_Angeles", basis: "stated", localTime: "8:03am Sun" })
-    expect(ari.impressions.map((i) => [i.band, i.text])).toEqual([["strong", "short replies"], ["faint", "may be tired this week"]])
+    expect(p.members.map((m) => m.name)).toEqual(["imessage-handle:+1stranger", "Theo", "Juno"])
+    const theo = p.members.find((m) => m.name === "Theo")!
+    expect(theo.trust).toBe("family")
+    expect(theo.clock).toMatchObject({ timeZone: "America/Los_Angeles", basis: "stated", localTime: "8:03am Sun" })
+    expect(theo.impressions.map((i) => [i.band, i.text])).toEqual([["strong", "short replies"], ["faint", "may be tired this week"]])
     expect(p.norms[0].text).toContain("regular participant")
     expect(p.roomImpressions[0].text).toBe("planning a trip")
     expect(p.now).toMatchObject({ yourTurn: true, addressing: "you", speak: { verdict: "answer" } })
     expect(p.room.clock).toMatchObject({ timeZone: "America/Los_Angeles" })
     expect(p.text).toContain("Norm (strong, said outright: here you're a regular participant")
-    expect(p.text).toContain("Now: owed by you: Ari wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago (\"who are you?\"). Answer, or rest with a reason.")
-    expect(p.text).toContain("Ari (family), 8:03am Sun: strong, said outright: short replies; faint: may be tired this week")
+    expect(p.text).toContain("Now: owed by you: Theo wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago (\"who are you?\"). Answer, or rest with a reason.")
+    expect(p.text).toContain("Theo (family), 8:03am Sun: strong, said outright: short replies; faint: may be tired this week")
     expect(p.text).toContain("8:03am Sun there")
-    expect(p.text).toContain("Ephy (acquaintance)")
+    expect(p.text).toContain("Juno (acquaintance)")
     expect(p.text).toContain("(group, 3 people)")
     expect(p.text).toContain("Pace: 3 messages in the last hour")
   })
 
   it("counts one person and one message in the singular", async () => {
-    await say([{ type: "message", from: "ari", text: "hi", at: at(0) }], T0, "imessage:solo")
+    await say([{ type: "message", from: "theo", text: "hi", at: at(0) }], T0, "imessage:solo")
     const p = await perceive(friends, living, { room: "imessage:solo", now: new Date(at(1)) })
     if (!p.ok) throw new Error("not ok")
     expect(p.text).toContain("(group, 1 person)")
@@ -413,7 +413,7 @@ describe("perceive", () => {
         { type: "message", from: "agent", text: "thoughts?", at: at(0) },
         { type: "message", from: "pat", text: "a", at: at(1) },
         { type: "message", from: "pat", text: "b", at: at(2) },
-        { type: "message", from: "pat", to: ["ari"], text: "c", at: at(3) },
+        { type: "message", from: "pat", to: ["theo"], text: "c", at: at(3) },
       ],
       T0,
       "dm:pat",
@@ -430,7 +430,7 @@ describe("perceive", () => {
 
   it("covers a room known only by linked members, and refuses blank or unknown rooms", async () => {
     const linked = await perceive(friends, living, { room: ROOM })
-    expect(linked.ok && linked.members.map((m) => m.name)).toEqual(["Ephy"])
+    expect(linked.ok && linked.members.map((m) => m.name)).toEqual(["Juno"])
     expect(linked.ok && linked.text).not.toContain("Now:")
     expect(await perceive(friends, living, { room: " " })).toMatchObject({ ok: false, status: "invalid" })
     expect(await perceive(friends, living, { room: "group:none" })).toMatchObject({ ok: false, status: "not_found" })
@@ -450,56 +450,56 @@ describe("perceive: the rest of the picture", () => {
     }
     const many = (n: number, from: (i: number) => string) => Array.from({ length: n }, (_, i) => ({ from: from(i), text: "x" }))
 
-    expect((await picture("r:rested", [{ from: "ari", text: "hi" }, { type: "rest", from: "agent" }])).text).toContain("Now: you chose to stay quiet after Ari. Wait until someone brings you in.")
-    expect((await picture("r:other", [{ from: "ephy", to: ["ari"], text: "you around?" }])).text).toContain("Now: Ephy spoke to Ari, not you. Let them answer.")
-    expect((await picture("r:pair", [{ from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "ari", text: "c" }])).text).toContain(
-      "Now: Ephy and Ari are mid-exchange. Hold back unless you'd add something no one else will.",
+    expect((await picture("r:rested", [{ from: "theo", text: "hi" }, { type: "rest", from: "agent" }])).text).toContain("Now: you chose to stay quiet after Theo. Wait until someone brings you in.")
+    expect((await picture("r:other", [{ from: "juno", to: ["theo"], text: "you around?" }])).text).toContain("Now: Juno spoke to Theo, not you. Let them answer.")
+    expect((await picture("r:pair", [{ from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "theo", text: "c" }])).text).toContain(
+      "Now: Juno and Theo are mid-exchange. Hold back unless you'd add something no one else will.",
     )
-    const may = await picture("r:may", [{ from: "ari", text: "nice" }])
-    expect(may.text).toContain("Now: Ari spoke to the room. Speak only if you'd add something no one else will.")
+    const may = await picture("r:may", [{ from: "theo", text: "nice" }])
+    expect(may.text).toContain("Now: Theo spoke to the room. Speak only if you'd add something no one else will.")
     expect(may.now).toMatchObject({ addressing: "room", yourTurn: false, speak: { verdict: "may" } })
 
-    const loud = await picture("r:loud", [...many(40, (i) => (i % 10 === 0 ? "agent" : i % 2 ? "ari" : "ephy")), ...many(20, (i) => (i % 5 < 2 ? "agent" : "pat")), { from: "ari", text: "z" }])
+    const loud = await picture("r:loud", [...many(40, (i) => (i % 10 === 0 ? "agent" : i % 2 ? "theo" : "juno")), ...many(20, (i) => (i % 5 < 2 ? "agent" : "pat")), { from: "theo", text: "z" }])
     expect(loud.text).toContain("you said 7 of the last 20 (more than usual for you here).")
-    expect(loud.text).toContain("Now: Ari spoke to the room, and you've said more than usual here. Hold back.")
-    const hushed = await picture("r:hushed", [...many(40, (i) => (i % 2 ? "agent" : "ari")), ...many(20, () => "ari")])
+    expect(loud.text).toContain("Now: Theo spoke to the room, and you've said more than usual here. Hold back.")
+    const hushed = await picture("r:hushed", [...many(40, (i) => (i % 2 ? "agent" : "theo")), ...many(20, () => "theo")])
     expect(hushed.text).toContain("(quieter than usual for you here).")
-    const steady = await picture("r:steady", many(60, (i) => (i % 2 ? "agent" : "ari")))
+    const steady = await picture("r:steady", many(60, (i) => (i % 2 ? "agent" : "theo")))
     expect(steady.tempo.share).toBe("usual")
     expect(steady.text).toContain("you said 10 of the last 20.")
 
     const ignored = await picture("r:ignored", [
-      { from: "agent", text: "1" }, { from: "ari", text: "a" }, { from: "ephy", text: "b" }, { from: "pat", text: "c" },
-      { from: "agent", text: "2" }, { from: "ari", text: "d" }, { from: "ephy", text: "e" }, { from: "ari", text: "f", at: at(30) },
+      { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "theo", text: "d" }, { from: "juno", text: "e" }, { from: "theo", text: "f", at: at(30) },
     ])
-    expect(ignored.text).toContain("Now: Ari spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
+    expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
 
-    expect((await picture("r:now", [{ from: "ari", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Ari asked you just now ("Slugger?").')
-    expect((await picture("r:hours", [{ from: "ari", text: "Slugger, ping" }], 150)).text).toContain("Ari wrote to you 2h30m ago")
-    expect((await picture("r:days", [{ from: "ari", text: "Slugger, ping" }], 60 * 50)).text).toContain("Ari wrote to you 2d ago")
+    expect((await picture("r:now", [{ from: "theo", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Theo asked you just now ("Slugger?").')
+    expect((await picture("r:hours", [{ from: "theo", text: "Slugger, ping" }], 150)).text).toContain("Theo wrote to you 2h30m ago")
+    expect((await picture("r:days", [{ from: "theo", text: "Slugger, ping" }], 60 * 50)).text).toContain("Theo wrote to you 2d ago")
   })
 
   it("names you when you spoke last, shows reactions, empty quotes and a room split across zones", async () => {
     await say([
-      { type: "message", from: "ari", text: "hi", at: at(0), timeZone: "America/Los_Angeles" },
+      { type: "message", from: "theo", text: "hi", at: at(0), timeZone: "America/Los_Angeles" },
       { type: "message", from: "agent", messageId: "a1", text: "hey", at: at(1) },
-      { type: "message", from: "ari", replyTo: "a1", text: "ok", at: at(2) },
+      { type: "message", from: "theo", replyTo: "a1", text: "ok", at: at(2) },
       { type: "message", from: "agent", messageId: "a2", text: "more", at: at(3) },
-      { type: "message", from: "ephy", replyTo: "a2", text: "sure", at: at(5), timeZone: "Europe/Lisbon" },
-      { type: "message", from: "pat", replyTo: "a2", text: "x", at: at(6), timeZone: "Europe/Lisbon" },
-      { type: "reaction", from: "ari", replyTo: "a2", reaction: "😂", at: at(7) },
-      { type: "message", from: "agent", to: ["ari"], text: "anyway", at: at(8) },
+      { type: "message", from: "juno", replyTo: "a2", text: "sure", at: at(5), timeZone: "Europe/Dublin" },
+      { type: "message", from: "pat", replyTo: "a2", text: "x", at: at(6), timeZone: "Europe/Dublin" },
+      { type: "reaction", from: "theo", replyTo: "a2", reaction: "😂", at: at(7) },
+      { type: "message", from: "agent", to: ["theo"], text: "anyway", at: at(8) },
     ])
     const mine = await perceive(friends, living, { room: ROOM, now: new Date(at(9)) })
     if (!mine.ok) throw new Error("not ok")
-    expect(mine.text).toContain("Now: you spoke last, to Ari. Wait for a reply.")
+    expect(mine.text).toContain("Now: you spoke last, to Theo. Wait for a reply.")
     expect(mine.text).toContain("Reactions to you: 😂.")
     expect(mine.landing.medianReplySeconds).toBe(60)
-    expect(mine.room.clock!.timeZone).toBe("Europe/Lisbon")
-    await say([{ type: "message", from: "ari", to: ["agent"], text: " ", at: at(10) }])
+    expect(mine.room.clock!.timeZone).toBe("Europe/Dublin")
+    await say([{ type: "message", from: "theo", to: ["agent"], text: " ", at: at(10) }])
     const waiting = await perceive(friends, living, { room: ROOM, now: new Date(at(11)) })
-    expect(waiting.ok && waiting.text).toContain("Now: owed by you: Ari wrote to you 1m ago. Answer, or rest with a reason.")
-    expect(waiting.ok && waiting.now.owed).toEqual([{ observationId: "o9", from: "ari", ageSeconds: 60 }])
+    expect(waiting.ok && waiting.text).toContain("Now: owed by you: Theo wrote to you 1m ago. Answer, or rest with a reason.")
+    expect(waiting.ok && waiting.now.owed).toEqual([{ observationId: "o9", from: "theo", ageSeconds: 60 }])
     expect(await perceive(friends, living, { room: 5 as unknown as string })).toMatchObject({ status: "invalid" })
   })
 })
@@ -507,7 +507,7 @@ describe("perceive: the rest of the picture", () => {
 describe("perceive: another agent", () => {
   const ROOM_1 = "a2a:ouroboros"
   const meet = async (minutes: number, extra: ObserveEvent[] = []) => {
-    friends.records.set("ouroboros", { ...friends.records.get("ari")!, id: "ouroboros", name: "Ouroboros", kind: "agent", externalIds: [] })
+    friends.records.set("ouroboros", { ...friends.records.get("theo")!, id: "ouroboros", name: "Ouroboros", kind: "agent", externalIds: [] })
     await observe(friends, living, { room: { id: ROOM_1, kind: "direct" }, events: [{ type: "message", from: "ouroboros", text: "the ring is done", at: at(0) }, ...extra], now: T0 })
     const p = await perceive(friends, living, { room: ROOM_1, now: new Date(at(minutes)) })
     if (!p.ok) throw new Error("not ok")
@@ -536,9 +536,9 @@ describe("perceive: another agent", () => {
 
 describe("impressions: ask, correct, forget", () => {
   it("answers what do you think of me with why, and shows stated relationship preferences", async () => {
-    await say([{ type: "message", from: "ari", text: "please keep it brief", at: at(0) }])
-    friends.records.set("ari", {
-      ...friends.records.get("ari")!,
+    await say([{ type: "message", from: "theo", text: "please keep it brief", at: at(0) }])
+    friends.records.set("theo", {
+      ...friends.records.get("theo")!,
       relationshipPolicy: {
         schemaVersion: 1,
         version: 1,
@@ -549,9 +549,9 @@ describe("impressions: ask, correct, forget", () => {
         },
       },
     })
-    const added = await correctImpression(friends, living, { about: { person: "ari" }, text: "Keeps it brief", kind: "preference", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    const added = await correctImpression(friends, living, { about: { person: "theo" }, text: "Keeps it brief", kind: "preference", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
     expect(added).toMatchObject({ ok: true, status: "added" })
-    const r = await askImpressions(friends, living, { about: { person: "ari" }, askedBy: "imessage-handle:+1ari", now: T0 })
+    const r = await askImpressions(friends, living, { about: { person: "theo" }, askedBy: "imessage-handle:+1theo", now: T0 })
     if (!r.ok) throw new Error("not ok")
     expect(r.impressions.map((i) => i.text)).toEqual(["communication: terse", "Keeps it brief"])
     expect(r.impressions[1].why).toEqual([{ room: ROOM, observationId: "o1", at: T0.toISOString(), quote: "please keep it brief" }])
@@ -562,64 +562,64 @@ describe("impressions: ask, correct, forget", () => {
   })
 
   it("refuses to show or change what it thinks of someone to anyone else", async () => {
-    await say([{ type: "message", from: "ephy", text: "hi", at: at(0) }])
-    expect(await askImpressions(friends, living, { about: { person: "ari" }, askedBy: "ephy" })).toMatchObject({ ok: false, status: "refused" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: "x", askedBy: "ephy" })).toMatchObject({ ok: false, status: "refused" })
-    expect(await forget(friends, living, { about: { person: "ari" }, askedBy: "ephy" })).toMatchObject({ ok: false, status: "refused" })
-    expect(await askImpressions(friends, living, { about: { room: ROOM }, askedBy: "ephy" })).toMatchObject({ ok: true })
+    await say([{ type: "message", from: "juno", text: "hi", at: at(0) }])
+    expect(await askImpressions(friends, living, { about: { person: "theo" }, askedBy: "juno" })).toMatchObject({ ok: false, status: "refused" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: "x", askedBy: "juno" })).toMatchObject({ ok: false, status: "refused" })
+    expect(await forget(friends, living, { about: { person: "theo" }, askedBy: "juno" })).toMatchObject({ ok: false, status: "refused" })
+    expect(await askImpressions(friends, living, { about: { room: ROOM }, askedBy: "juno" })).toMatchObject({ ok: true })
     expect(await askImpressions(friends, living, { about: { room: ROOM }, askedBy: "pat" })).toMatchObject({ ok: false, status: "refused" })
-    expect(await askImpressions(friends, living, { about: { person: "ari" }, askedBy: "agent" })).toMatchObject({ ok: true })
+    expect(await askImpressions(friends, living, { about: { person: "theo" }, askedBy: "agent" })).toMatchObject({ ok: true })
     expect(await askImpressions(friends, living, { about: { person: "nobody" } })).toMatchObject({ ok: false, status: "not_found" })
     expect(await askImpressions(friends, living, { about: { room: "group:none" } })).toMatchObject({ ok: false, status: "not_found" })
   })
 
   it("corrects: their words replace the wrong impression, repeating confirms, and bad input is refused", async () => {
-    const wrong = newImpression({ about: { person: "ari" }, kind: "trait", text: "tired this week", basis: "inferred", evidence: [], now: T0 })
-    await living.updateImpressions({ person: "ari" }, () => [wrong])
-    const fixed = await correctImpression(friends, living, { about: { person: "ari" }, text: "just busy, not tired", replaces: wrong.id, now: T0 })
+    const wrong = newImpression({ about: { person: "theo" }, kind: "trait", text: "tired this week", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "theo" }, () => [wrong])
+    const fixed = await correctImpression(friends, living, { about: { person: "theo" }, text: "just busy, not tired", replaces: wrong.id, now: T0 })
     expect(fixed).toMatchObject({ ok: true, status: "corrected", before: { text: "tired this week" }, after: { text: "just busy, not tired", basis: "stated", kind: "trait" } })
-    const again = await correctImpression(friends, living, { about: { person: "ari" }, text: "Just busy — not tired!", now: days(10) })
+    const again = await correctImpression(friends, living, { about: { person: "theo" }, text: "Just busy — not tired!", now: days(10) })
     expect(again).toMatchObject({ ok: true, status: "confirmed", after: { confirmations: 1 } })
-    const other = newImpression({ about: { person: "ari" }, kind: "matters", text: "x", basis: "inferred", evidence: [], now: T0 })
-    await living.updateImpressions({ person: "ari" }, (list) => [...list, other])
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: "Just busy, not tired", replaces: other.id, now: T0 })).toMatchObject({ status: "corrected" })
-    expect(await living.getImpressions({ person: "ari" })).toHaveLength(1)
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: " " })).toMatchObject({ status: "invalid" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: 3 as unknown as string })).toMatchObject({ status: "invalid" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: "x", kind: "mood" as never })).toMatchObject({ status: "invalid" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: "x", replaces: "i-none" })).toMatchObject({ status: "not_found" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, text: "x", evidence: { room: "group:none", observationId: "o1" } })).toMatchObject({ status: "added" })
+    const other = newImpression({ about: { person: "theo" }, kind: "matters", text: "x", basis: "inferred", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "theo" }, (list) => [...list, other])
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: "Just busy, not tired", replaces: other.id, now: T0 })).toMatchObject({ status: "corrected" })
+    expect(await living.getImpressions({ person: "theo" })).toHaveLength(1)
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: " " })).toMatchObject({ status: "invalid" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: 3 as unknown as string })).toMatchObject({ status: "invalid" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: "x", kind: "mood" as never })).toMatchObject({ status: "invalid" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: "x", replaces: "i-none" })).toMatchObject({ status: "not_found" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, text: "x", evidence: { room: "group:none", observationId: "o1" } })).toMatchObject({ status: "added" })
     expect(isImpressionKind("norm")).toBe(true)
   })
 
   it("corrects a clock: their time zone, or a room's", async () => {
-    await say([{ type: "message", from: "ari", text: "hi" }])
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Europe/Lisbon", now: T0 })).toEqual({
+    await say([{ type: "message", from: "theo", text: "hi" }])
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Europe/Dublin", now: T0 })).toEqual({
       ok: true,
       status: "corrected",
-      clock: { before: {}, after: { timeZone: "Europe/Lisbon" } },
+      clock: { before: {}, after: { timeZone: "Europe/Dublin" } },
     })
-    expect(await living.getRhythm("ari")).toMatchObject({ timeZoneBasis: "stated", timeZoneSource: "person" })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Europe/Lisbon", now: T0 })).toMatchObject({ clock: { before: { timeZone: "Europe/Lisbon" } } })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "quiet_hours" as never, text: "22-7", now: T0 })).toMatchObject({ status: "invalid" })
+    expect(await living.getRhythm("theo")).toMatchObject({ timeZoneBasis: "stated", timeZoneSource: "person" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Europe/Dublin", now: T0 })).toMatchObject({ clock: { before: { timeZone: "Europe/Dublin" } } })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "quiet_hours" as never, text: "22-7", now: T0 })).toMatchObject({ status: "invalid" })
     expect(await correctImpression(friends, living, { about: { person: "pat" }, kind: "time_zone", text: "Asia/Tokyo", now: T0 })).toMatchObject({ clock: { before: {} } })
     expect(await correctImpression(friends, living, { about: { room: ROOM }, kind: "time_zone", text: "America/New_York", now: T0 })).toMatchObject({ clock: { before: {}, after: { timeZone: "America/New_York" } } })
     expect(await correctImpression(friends, living, { about: { room: ROOM }, kind: "time_zone", text: "Europe/Paris", now: T0 })).toMatchObject({ clock: { before: { timeZone: "America/New_York" } } })
-    expect(await correctImpression(friends, living, { about: { person: "ari" }, kind: "time_zone", text: "Lisbon" })).toMatchObject({ status: "invalid" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Dublin" })).toMatchObject({ status: "invalid" })
   })
 
   it("forgets one impression with its evidence, or everything about a person or a room", async () => {
     await say([
-      { type: "message", from: "ari", text: "my sister's wedding is Jan 10", at: at(0) },
-      { type: "message", from: "ephy", text: "fun!", at: at(1) },
-      { type: "message", from: "ari", text: "also I hate cilantro", at: at(2) },
+      { type: "message", from: "theo", text: "my recital is Jan 10", at: at(0) },
+      { type: "message", from: "juno", text: "fun!", at: at(1) },
+      { type: "message", from: "theo", text: "also I hate olives", at: at(2) },
     ])
-    await correctImpression(friends, living, { about: { person: "ari" }, kind: "matters", text: "sister's wedding Jan 10", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
-    await correctImpression(friends, living, { about: { person: "ari" }, kind: "preference", text: "hates cilantro", evidence: { room: ROOM, observationId: "o3" }, now: T0 })
-    await correctImpression(friends, living, { about: { room: ROOM }, kind: "matters", text: "weddings", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
-    const [wedding] = (await living.getImpressions({ person: "ari" })).filter((i) => i.text.includes("wedding"))
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "recital Jan 10", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "preference", text: "hates olives", evidence: { room: ROOM, observationId: "o3" }, now: T0 })
+    await correctImpression(friends, living, { about: { room: ROOM }, kind: "matters", text: "recitals", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    const [recital] = (await living.getImpressions({ person: "theo" })).filter((i) => i.text.includes("recital"))
 
-    expect(await forget(friends, living, { about: { person: "ari" }, impression: wedding.id, askedBy: "ari" })).toEqual({
+    expect(await forget(friends, living, { about: { person: "theo" }, impression: recital.id, askedBy: "theo" })).toEqual({
       ok: true,
       status: "forgotten",
       impressions: 1,
@@ -627,11 +627,11 @@ describe("impressions: ask, correct, forget", () => {
       stays: "their friend record, notes and trust",
     })
     expect((await living.getImpressions({ room: ROOM }))[0].evidence).toEqual([])
-    expect(await forget(friends, living, { about: { person: "ari" }, impression: "i-none" })).toMatchObject({ status: "not_found" })
+    expect(await forget(friends, living, { about: { person: "theo" }, impression: "i-none" })).toMatchObject({ status: "not_found" })
 
-    expect(await forget(friends, living, { about: { person: "ari" } })).toMatchObject({ impressions: 1, observations: 1, stays: expect.stringContaining("rhythm are forgotten") })
-    expect(await living.getRhythm("ari")).toBeNull()
-    expect(friends.records.get("ari")).toBeDefined()
+    expect(await forget(friends, living, { about: { person: "theo" } })).toMatchObject({ impressions: 1, observations: 1, stays: expect.stringContaining("rhythm are forgotten") })
+    expect(await living.getRhythm("theo")).toBeNull()
+    expect(friends.records.get("theo")).toBeDefined()
     expect(await forget(friends, living, { about: { room: ROOM } })).toMatchObject({ impressions: 1, observations: 1, stays: "the room's members and their friend records" })
     expect(await forget(friends, living, { about: { room: "group:none" } })).toMatchObject({ impressions: 0, observations: 0 })
   })
@@ -639,38 +639,38 @@ describe("impressions: ask, correct, forget", () => {
 
 describe("keep_up", () => {
   it("flags drift against each person's own rhythm, lists due follow-ups, and what matters to them", async () => {
-    const daily = Array.from({ length: 6 }, (_, i) => ({ type: "message" as const, from: "ari", text: "hey", at: days(i).toISOString() }))
-    const weekly = Array.from({ length: 4 }, (_, i) => ({ type: "message" as const, from: "ephy", text: "yo", at: days(i * 7).toISOString() }))
+    const daily = Array.from({ length: 6 }, (_, i) => ({ type: "message" as const, from: "theo", text: "hey", at: days(i).toISOString() }))
+    const weekly = Array.from({ length: 4 }, (_, i) => ({ type: "message" as const, from: "juno", text: "yo", at: days(i * 7).toISOString() }))
     await say([...daily, ...weekly, { type: "message", from: "pat", text: "once", at: T0.toISOString() }, { type: "message", from: "imessage-handle:+1x", text: "a", at: T0.toISOString() }])
     await say([1, 2, 3].map((d) => ({ type: "message" as const, from: "imessage-handle:+1x", text: "b", at: days(d).toISOString() })))
-    await correctImpression(friends, living, { about: { person: "ari" }, kind: "matters", text: "his sister's wedding", now: T0 })
-    const due = newImpression({ about: { person: "ari" }, kind: "follow_up", text: "ask how the wedding went", basis: "inferred", evidence: [], dueAt: days(20).toISOString(), now: days(20) })
-    const later = newImpression({ about: { person: "ari" }, kind: "follow_up", text: "far off", basis: "inferred", evidence: [], dueAt: days(90).toISOString(), now: days(20) })
-    const faded = { ...newImpression({ about: { person: "ari" }, kind: "follow_up" as const, text: "old", basis: "inferred" as const, evidence: [], now: T0 }), strength: 0.01 }
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "his recital", now: T0 })
+    const due = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask how the recital went", basis: "inferred", evidence: [], dueAt: days(20).toISOString(), now: days(20) })
+    const later = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "far off", basis: "inferred", evidence: [], dueAt: days(90).toISOString(), now: days(20) })
+    const faded = { ...newImpression({ about: { person: "theo" }, kind: "follow_up" as const, text: "old", basis: "inferred" as const, evidence: [], now: T0 }), strength: 0.01 }
     const roomFollowUp = newImpression({ about: { room: ROOM }, kind: "follow_up", text: "share the photos", basis: "stated", evidence: [], now: days(20) })
     const unnamed = newImpression({ about: { room: "group:gone" }, kind: "follow_up", text: "x", basis: "stated", evidence: [], now: days(20) })
     const gonePerson = newImpression({ about: { person: "ghost" }, kind: "follow_up", text: "y", basis: "stated", evidence: [], now: days(20) })
-    await living.updateImpressions({ person: "ari" }, (list) => [...list, due, later, faded])
+    await living.updateImpressions({ person: "theo" }, (list) => [...list, due, later, faded])
     await living.updateImpressions({ room: ROOM }, () => [roomFollowUp])
     await living.updateImpressions({ room: "group:gone" }, () => [unnamed])
     await living.updateImpressions({ person: "ghost" }, () => [gonePerson])
 
     const r = await keepUp(friends, living, { now: days(21) })
-    expect(r.drifting.map((d) => [d.name, d.usualGapDays, d.silentDays])).toEqual([["Ari", 1, 16]])
-    expect(r.drifting[0].matters[0].text).toBe("his sister's wedding")
-    expect(r.followUps.map((f) => f.name).slice(0, 1)).toEqual(["Ari"])
-    expect(r.followUps.map((f) => f.name).sort()).toEqual(["Ari", "Consciousness TBD", "ghost", "group:gone"])
-    expect(r.text).toContain("Ari: quiet for 16 days (usually every 1). What matters to them: his sister's wedding.")
-    expect(r.text).toContain(`Follow up with Ari by ${days(20).toISOString().slice(0, 10)}: ask how the wedding went (observe followed_up with impressionId ${due.id} when done)`)
+    expect(r.drifting.map((d) => [d.name, d.usualGapDays, d.silentDays])).toEqual([["Theo", 1, 16]])
+    expect(r.drifting[0].matters[0].text).toBe("his recital")
+    expect(r.followUps.map((f) => f.name).slice(0, 1)).toEqual(["Theo"])
+    expect(r.followUps.map((f) => f.name).sort()).toEqual(["Theo", "Weekend hikes", "ghost", "group:gone"])
+    expect(r.text).toContain("Theo: quiet for 16 days (usually every 1). What matters to them: his recital.")
+    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done)`)
 
     const closed = await say([{ type: "followed_up", from: "agent", impressionId: due.id }, { type: "followed_up", from: "agent", impressionId: "i-none" }], days(21))
     expect(closed.closedFollowUps).toEqual([due.id])
     const again = await say([{ type: "followed_up", from: "agent", impressionId: due.id }], days(21))
     expect(again.closedFollowUps).toEqual([])
-    expect((await keepUp(friends, living, { now: days(21) })).followUps.map((f) => f.text)).not.toContain("ask how the wedding went")
+    expect((await keepUp(friends, living, { now: days(21) })).followUps.map((f) => f.text)).not.toContain("ask how the recital went")
 
     const weeks = await keepUp(friends, living, { now: days(50) })
-    expect(weeks.drifting.map((d) => d.name).sort()).toEqual(["Ari", "Ephy"])
+    expect(weeks.drifting.map((d) => d.name).sort()).toEqual(["Juno", "Theo"])
   })
 
   it("says so when nobody has drifted", async () => {
@@ -700,14 +700,14 @@ describe("time zones", () => {
     await say([{ type: "message", from: "pat", text: "late", at: laDay(5)[0] }])
     expect(await living.getRhythm("pat")).toMatchObject({ timeZone: "America/Los_Angeles", timeZoneBasis: "stated", timeZoneSource: "sense" })
     // The agent's own guess holds against activity until someone states otherwise.
-    await living.updateRhythm("ari", () => ({ schemaVersion: 1, friendId: "ari", timeZone: "Europe/Lisbon", timeZoneBasis: "inferred", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, quietHoursBasis: "inferred", quietHoursSource: "agent", activeHours: [9], utcHourCounts: new Array(24).fill(0), messages: 0, activeDays: 0, updatedAt: T0.toISOString() }) as PersonRhythm)
-    for (const time of times) await say([{ type: "message", from: "ari", text: "hi", at: time }], new Date(time))
-    expect(await living.getRhythm("ari")).toMatchObject({ timeZone: "Europe/Lisbon", timeZoneSource: "agent", messages: 16 })
+    await living.updateRhythm("theo", () => ({ schemaVersion: 1, friendId: "theo", timeZone: "Europe/Dublin", timeZoneBasis: "inferred", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, quietHoursBasis: "inferred", quietHoursSource: "agent", activeHours: [9], utcHourCounts: new Array(24).fill(0), messages: 0, activeDays: 0, updatedAt: T0.toISOString() }) as PersonRhythm)
+    for (const time of times) await say([{ type: "message", from: "theo", text: "hi", at: time }], new Date(time))
+    expect(await living.getRhythm("theo")).toMatchObject({ timeZone: "Europe/Dublin", timeZoneSource: "agent", messages: 16 })
     // The quiet hours an older version saved are gone from the file.
-    expect(readFileSync(join(dir, "_rhythms", "ari.json"), "utf8")).not.toMatch(/quietHours|activeHours/)
+    expect(readFileSync(join(dir, "_rhythms", "theo.json"), "utf8")).not.toMatch(/quietHours|activeHours/)
     // Messages from a handle, or a reaction with no zone, keep no rhythm.
-    await say([{ type: "message", from: "imessage-handle:+1x", text: "a" }, { type: "reaction", from: "ephy", reaction: "👍", replyTo: "o1" }])
-    expect(existsSync(join(dir, "_rhythms", "ephy.json"))).toBe(false)
+    await say([{ type: "message", from: "imessage-handle:+1x", text: "a" }, { type: "reaction", from: "juno", reaction: "👍", replyTo: "o1" }])
+    expect(existsSync(join(dir, "_rhythms", "juno.json"))).toBe(false)
   })
 
   it("guesses only with enough history, and handles every offset", () => {
@@ -727,7 +727,7 @@ describe("time zones", () => {
   it("formats local time and knows zones", () => {
     expect(localTime(new Date("2026-12-20T16:02:00Z"), "America/Los_Angeles")).toBe("8:02am Sun")
     expect(localTime(new Date("2026-12-20T16:02:00Z"), "Asia/Kolkata")).toBe("9:32pm Sun")
-    expect(isTimeZone("Europe/Lisbon")).toBe(true)
+    expect(isTimeZone("Europe/Dublin")).toBe(true)
     expect(describeClock(clockOf({ timeZone: "Etc/UTC", basis: "stated", now: T0 }))).toBe("4:00pm Sun")
     const later = noteActivity(noteActivity(null, "x", new Date(at(60)), T0), "x", new Date(at(0)), T0)
     expect(later.lastSeenAt).toBe(at(60))
@@ -784,24 +784,24 @@ describe("MCP doors", () => {
   it("observes, perceives, asks, corrects, forgets and keeps up through the server's dispatch", async () => {
     const observed = await call("observe", {
       room: ROOM,
-      roomName: "Consciousness TBD",
+      roomName: "Weekend hikes",
       roomKind: "group",
-      events: JSON.stringify([{ type: "message", from: "ari", to: ["agent"], text: "ty!" }]),
+      events: JSON.stringify([{ type: "message", from: "theo", to: ["agent"], text: "ty!" }]),
     })
     expect(observed).toMatchObject({ isError: false, result: { recorded: ["o1"] } })
     expect((await call("observe", { room: ROOM, roomKind: "huddle", events: [] })).result).toMatchObject({ status: "invalid", message: "roomKind must be group or direct" })
     expect((await call("observe", { room: ROOM, events: [] })).isError).toBe(true)
     expect((await call("observe", { room: ROOM, events: "not json" })).isError).toBe(true)
-    expect((await call("correct", { person: "ari", text: "x", evidence: "not json" })).result).toMatchObject({ status: "invalid" })
+    expect((await call("correct", { person: "theo", text: "x", evidence: "not json" })).result).toMatchObject({ status: "invalid" })
     expect((await call("perceive", { room: ROOM, self: "Slugger" })).result).toMatchObject({ ok: true, now: { yourTurn: true } })
-    const corrected = await call("correct", { person: "ari", text: "likes thanks", kind: "preference", askedBy: "ari", evidence: JSON.stringify({ room: ROOM, observationId: "o1" }) })
+    const corrected = await call("correct", { person: "theo", text: "likes thanks", kind: "preference", askedBy: "theo", evidence: JSON.stringify({ room: ROOM, observationId: "o1" }) })
     expect(corrected).toMatchObject({ isError: false, result: { status: "added" } })
-    expect((await call("correct", { person: "ari", text: "x", evidence: { room: 1 } })).result).toMatchObject({ status: "invalid" })
-    expect((await call("correct", { person: "ari", room: ROOM, text: "x" })).result).toMatchObject({ status: "invalid" })
-    expect((await call("impressions", { person: "ari", askedBy: "ari" })).result).toMatchObject({ ok: true, impressions: [{ text: "likes thanks" }] })
+    expect((await call("correct", { person: "theo", text: "x", evidence: { room: 1 } })).result).toMatchObject({ status: "invalid" })
+    expect((await call("correct", { person: "theo", room: ROOM, text: "x" })).result).toMatchObject({ status: "invalid" })
+    expect((await call("impressions", { person: "theo", askedBy: "theo" })).result).toMatchObject({ ok: true, impressions: [{ text: "likes thanks" }] })
     expect((await call("impressions", {})).isError).toBe(true)
     expect((await call("impressions", { room: ROOM })).result).toMatchObject({ ok: true })
-    expect((await call("forget", { person: "ari" })).result).toMatchObject({ ok: true, impressions: 1 })
+    expect((await call("forget", { person: "theo" })).result).toMatchObject({ ok: true, impressions: 1 })
     expect((await call("forget", {})).isError).toBe(true)
     expect((await call("keep_up", {})).result).toMatchObject({ ok: true })
   })

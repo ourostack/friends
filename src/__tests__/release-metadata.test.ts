@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.55"
+const expectedVersion = "0.1.0-alpha.56"
 const expectedChanges = [
-  "A limit that is only how to treat someone (\"don't text her\") no longer hides everything else from them, or has the agent tell them something is being kept back. They can see it; only whoever set it can change or lift it. A limit now records whether it is secret: reflection says which, and correct takes secret. A secret one (\"don't tell her, it's a surprise\") works as before, and so does any not yet marked, such as those already saved, until the next deep pass marks them. A limit said again is judged anew, since a secret can come with it (#1018).",
+  "Reflect applies the proposals it is given for a room with nothing new, instead of answering nothing_new and leaving them out. Examples in the action text, the reflection prompt, the README and the tests use made-up people.",
 ]
 
 describe("release metadata", () => {

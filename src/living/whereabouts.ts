@@ -87,7 +87,7 @@ export async function whereaboutsAround(
   const named = new Set<string>()
   const everyone: FriendRecord[] = (await friends.listAll?.()) ?? []
   const recent = input.observations.filter((o) => o.type === "message" && o.text).slice(-10).map((o) => o.text!).join("\n")
-  // A name can sit on several records (a stray "ari" beside Ari): it names the one trusted most.
+  // A name can sit on several records (a stray "theo" beside Theo): it names the one trusted most.
   const byName = new Map<string, FriendRecord>()
   for (const friend of everyone) {
     if (isAgent(friend) || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue

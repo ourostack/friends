@@ -86,8 +86,8 @@ const SYSTEM = [
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
-  "whereabouts is where someone said a person is (\"I'm in Portugal till the 22nd\": from/until when they gave dates; \"home in Denver\" with no until is their home base).",
-  "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",
+  "whereabouts is where someone said a person is (\"I'm in Ireland till the 9th\": from/until when they gave dates; \"home in Leeds\" with no until is their home base).",
+  "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Theo's sister; has his spare key\").",
   "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. If a current limit is about the wrong person, add it again about the right one, citing where it was said. Every limit you add says secret: true when it keeps something from that person (\"don't tell her\"), false when it is only how to treat them and nothing in it or its evidence is to be kept from them (\"don't text her\"), and true when you can't tell; mark every current limit that says secret unknown. Never turn a limit into where someone is or whether they can be reached.",
   "Return [] when nothing is worth remembering and no limit says secret unknown.",
 ].join(" ")
@@ -117,7 +117,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 
   const brief = await buildBrief(friends, living, depth, input.room?.trim(), now)
   if ("status" in brief) return brief
-  if (brief.observations === 0 && depth === "quick") return { ok: true, status: "nothing_new", depth, ...(brief.room ? { room: brief.room } : {}) }
+  if (brief.observations === 0 && depth === "quick" && input.proposals === undefined) return { ok: true, status: "nothing_new", depth, ...(brief.room ? { room: brief.room } : {}) }
 
   const own = input.proposals === undefined
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
