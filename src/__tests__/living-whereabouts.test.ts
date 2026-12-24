@@ -562,7 +562,7 @@ describe("don't tell Mara, it's a surprise (#1013, #1015)", () => {
     const refused = { ok: false, status: "refused", message: expect.stringContaining("it stays") }
     expect(await forget(friends, living, { about: mara, impression: limit.id, askedBy: "mara" })).toMatchObject(refused)
     expect(await correctImpression(friends, living, { about: mara, text: "tell me", replaces: limit.id, askedBy: "mara" })).toMatchObject(refused)
-    expect(await forget(friends, living, { about: mara, askedBy: "mara" })).toMatchObject({ ok: true, impressions: 3, stays: expect.stringContaining("and limits someone else set: 1.") })
+    expect(await forget(friends, living, { about: mara, askedBy: "mara" })).toMatchObject({ ok: true, impressions: 3, stays: expect.stringContaining("and limits someone else set: 1;") })
     expect(await living.getImpressions(mara)).toMatchObject([{ id: limit.id, evidence: [{ observationId: "o2" }] }])
     expect((await living.getRoom(DM))!.observations.map((o) => o.id)).toEqual(["o2"])
   })
@@ -588,6 +588,82 @@ describe("don't tell Mara, it's a surprise (#1013, #1015)", () => {
       return JSON.stringify(about("mara", `Mara is getting a bike. ${words}`))
     })
     expect(await living.getImpressions(mara)).toMatchObject([{ kind: "limit", saidBy: "ari" }])
+  })
+})
+
+describe("don't text Mara: a limit that isn't secret (#1018)", () => {
+  const mara = { person: "mara" }
+  const ask = (askedBy = "mara") => askImpressions(friends, living, { about: mara, askedBy, now: NOW })
+  const limits = async () => (await living.getImpressions(mara)).filter((i) => i.kind === "limit")
+
+  it("is hidden until known not to be secret, then marked by a dream with nothing said again", async () => {
+    const { after: limit } = (await seedFamily()) as { after: { id: string } }
+    expect(await ask()).toMatchObject({ impressions: [], summary: expect.stringContaining("Left out: 3") })
+    const mark = (secret: unknown, impression = limit.id) => ({ op: "mark", impression, secret })
+    const r = await reflect(friends, living, { depth: "deep", now: NOW }, async ({ prompt }) => {
+      expect(prompt).toContain("secret unknown")
+      return JSON.stringify([mark("no"), mark(false, "i-gone"), { op: "mark" }, mark("false"), mark(true)])
+    })
+    expect(r).toMatchObject({ applied: { marked: 1 }, rejected: [{ index: 0 }, { index: 1 }, { index: 2 }, { index: 4 }] })
+    const seen = await ask()
+    expect(seen.ok && seen.impressions).toHaveLength(3)
+    expect(seen.ok && seen.summary).toContain(`"don't message Mara directly"`)
+    expect(seen.ok && seen.summary).not.toContain("Left out")
+  })
+
+  it("stays when she asks to forget or replace it, without a word about anything being kept back", async () => {
+    await dispatchTool(friends, "correct", { person: "mara", kind: "limit", text: "don't text Mara", askedBy: "ari", secret: false }, undefined, undefined, undefined, undefined, { store: living })
+    const [limit] = await limits()
+    const stays = "only whoever said it can change or lift it"
+    expect(await forget(friends, living, { about: mara, impression: limit.id, askedBy: "mara" })).toEqual({ ok: false, status: "refused", message: `it stays: ${stays}` })
+    expect(await correctImpression(friends, living, { about: mara, text: "text me", replaces: limit.id, askedBy: "mara" })).toMatchObject({ message: `it stays: ${stays}` })
+    const all = await forget(friends, living, { about: mara, askedBy: "mara" })
+    expect(all.ok && all.stays).toMatch(new RegExp(`limits someone else set: 1; ${stays}$`))
+    expect(await limits()).toHaveLength(1)
+  })
+
+  it("doesn't loosen a secret one beside it, and a limit once secret stays so", async () => {
+    await say(DM, "direct", [{ type: "message", from: "ari", text: "don't text Mara. don't tell Mara about the bike", at: NOW.toISOString() }])
+    const add = (text: string, secret?: boolean) => ({ op: "add", about: mara, kind: "limit", text, secret, evidence: [{ room: DM, observationId: "o1" }] })
+    const pass = (...proposals: unknown[]) => reflect(friends, living, { room: DM, now: NOW, depth: "deep", proposals })
+    await pass(add("don't text Mara", false), add("don't tell Mara about the bike", true))
+    await pass(add("don't tell Mara about the bike", false), add("don't text Mara", false))
+    expect((await limits()).map((i) => i.secret)).toEqual([false, true])
+    expect(await ask()).toMatchObject({ impressions: [], summary: expect.stringContaining("Left out: 2") })
+    const [open] = await limits()
+    expect(await forget(friends, living, { about: mara, impression: open.id, askedBy: "mara" })).toMatchObject({ message: expect.stringContaining("kept back") })
+  })
+
+  it("is judged anew when it is said again, since a secret can come with it, and stays secret in new words", async () => {
+    await say(DM, "direct", [{ type: "message", from: "ari", text: "don't text Mara. we're planning her party", at: NOW.toISOString() }])
+    const evidence = [{ room: DM, observationId: "o1" }]
+    const tell = async (text: string, more: object = {}) => {
+      const r = await correctImpression(friends, living, { about: mara, text, askedBy: "ari", now: NOW, ...more })
+      if (!r.ok || !("after" in r)) throw new Error("not saved")
+      return r.after
+    }
+    const again: ((id: string) => Promise<unknown>)[] = [
+      () => tell("don't text Mara", { kind: "limit" }),
+      (id) => reflect(friends, living, { depth: "deep", now: NOW, proposals: [{ op: "confirm", impression: id, evidence }] }),
+      () => reflect(friends, living, { depth: "deep", now: NOW, proposals: [{ op: "add", about: mara, kind: "limit", text: "don't text Mara", evidence }] }),
+    ]
+    for (const repeat of again) {
+      const open = await tell("don't text Mara", { secret: false })
+      expect(open).toMatchObject({ kind: "limit", secret: false })
+      await repeat(open.id)
+      expect(await ask()).toMatchObject({ impressions: [], summary: expect.stringContaining("kept back") })
+    }
+    const secret = await tell("don't tell Mara", { secret: true })
+    expect(await tell("don't tell her a thing", { replaces: secret.id })).toMatchObject({ kind: "limit", secret: true })
+  })
+
+  it("says nothing is kept back when someone else asks about her and no limit is secret", async () => {
+    await seedFamily()
+    await correctImpression(friends, living, { about: mara, text: "funny", askedBy: "oren", now: NOW })
+    await living.updateImpressions(mara, (list) => list.filter((i) => i.kind !== "limit"))
+    const r = await ask("oren")
+    expect(r.ok && r.summary).toContain("Left out: 2 they may not see.")
+    expect(r.ok && r.summary).not.toContain("kept back")
   })
 })
 

@@ -653,7 +653,7 @@
     {
       "name": "impressions",
       "title": "Impressions",
-      "description": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
+      "description": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. A limit someone else set about them shows, unless it is secret: while a secret one holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -682,7 +682,7 @@
     {
       "name": "correct",
       "title": "Correct impression",
-      "description": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Portugal\" with from/until for a trip; \"home in Denver\" with no until is their home base, which a trip covers only while it lasts; a departure or a place in transit, such as \"at the airport, flying out\", counts as current for an hour, whatever until says). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Mara directly\"): keep their exact words and their span, about the person it is to be kept to with (\"don't tell Pia, it's a surprise\", said by Mum, is about Pia, askedBy Mum); it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) sets the person's own time zone instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
+      "description": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Portugal\" with from/until for a trip; \"home in Denver\" with no until is their home base, which a trip covers only while it lasts; a departure or a place in transit, such as \"at the airport, flying out\", counts as current for an hour, whatever until says). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Mara directly\"): keep their exact words and their span, about the person it is to be kept to with (\"don't tell Pia, it's a surprise\", said by Mum, is about Pia, askedBy Mum), and pass secret false when it is only how to treat them (\"don't text her\"); it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) sets the person's own time zone instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -725,6 +725,10 @@
           "with": {
             "type": "string",
             "description": "relation only: the other person's friend id"
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "limit only: false when nothing is kept from the person it is about; leave it out when unsure, which counts as secret"
           },
           "from": {
             "type": "string",
@@ -802,7 +806,7 @@
     {
       "name": "reflect",
       "title": "Reflect",
-      "description": "Quick reads one room's new observations (room given), or every room's (no room, depth quick) with a cheap model and proposes impressions with evidence. Deep (no room) is dreaming: a stronger model reads everything, merges duplicates, contradicts what newer observations disprove, adds follow-ups, and faded impressions are let go. The model comes from the harness: a think callback, or MCP sampling when the client offers it. With neither, the result is needs_thought with the brief: think it through yourself and call reflect again with proposals. friends checks every proposal (known subject, real evidence; said outright only when the person themselves said it) and trust stays as it is. every sets how often to dream (6h, 1d, 90m, off); observe and perceive report dreamDue. Returns what was added, confirmed, contradicted, merged, dropped and let go, what was rejected and why, and how many observations still wait (unreflected): a pass reads the oldest first, and the next one goes on from there.",
+      "description": "Quick reads one room's new observations (room given), or every room's (no room, depth quick) with a cheap model and proposes impressions with evidence. Deep (no room) is dreaming: a stronger model reads everything, merges duplicates, contradicts what newer observations disprove, adds follow-ups, marks whether each limit is secret, and faded impressions are let go. The model comes from the harness: a think callback, or MCP sampling when the client offers it. With neither, the result is needs_thought with the brief: think it through yourself and call reflect again with proposals. friends checks every proposal (known subject, real evidence; said outright only when the person themselves said it) and trust stays as it is. every sets how often to dream (6h, 1d, 90m, off); observe and perceive report dreamDue. Returns what was added, confirmed, contradicted, merged, dropped, marked and let go, what was rejected and why, and how many observations still wait (unreflected): a pass reads the oldest first, and the next one goes on from there.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -824,7 +828,7 @@
           },
           "proposals": {
             "type": "array",
-            "description": "your answer to a needs_thought brief: the JSON array of add, confirm, contradict, merge and drop items"
+            "description": "your answer to a needs_thought brief: the JSON array of add, confirm, contradict, merge, drop and mark items"
           }
         },
         "required": [],

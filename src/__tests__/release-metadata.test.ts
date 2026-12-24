@@ -3,10 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.54"
+const expectedVersion = "0.1.0-alpha.55"
 const expectedChanges = [
-  "A limit one person sets about another (\"don't tell Pia, it's a surprise\") is saved about the person it is to be kept from or to, so perceive shows it in their chats. Reflection's brief now lists the ids of people who are only named, by first name too, and a limit is no longer refused for a curly apostrophe or for being quoted with the sentence beside it (#1015). A limit already saved about whoever said it stays there, and a later pass can add it about the right person while the message is still in the room's log.",
-  "That person can't read, replace or forget the limit by asking. While it holds, they see only what they said themselves and what was learned in rooms they spoke in, impressions says how many were left out, and forget and correct leave the limit in place and say so. Whoever set it can now read what they said, besides changing and lifting it (#1013).",
+  "A limit that is only how to treat someone (\"don't text her\") no longer hides everything else from them, or has the agent tell them something is being kept back. They can see it; only whoever set it can change or lift it. A limit now records whether it is secret: reflection says which, and correct takes secret. A secret one (\"don't tell her, it's a surprise\") works as before, and so does any not yet marked, such as those already saved, until the next deep pass marks them. A limit said again is judged anew, since a secret can come with it (#1018).",
 ]
 
 describe("release metadata", () => {

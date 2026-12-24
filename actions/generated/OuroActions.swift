@@ -2825,9 +2825,10 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var replaces: String?
     public var askedBy: String?
     public var with: String?
+    public var secret: Bool?
     public var from: String?
     public var until: String?
-    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil, with: String? = nil, from: String? = nil, until: String? = nil) {
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
         self.person = person
         self.room = room
         self.text = text
@@ -2835,6 +2836,7 @@ public struct CorrectInput: Codable, Sendable, Hashable {
         self.replaces = replaces
         self.askedBy = askedBy
         self.with = with
+        self.secret = secret
         self.from = from
         self.until = until
     }
@@ -2901,6 +2903,8 @@ public struct CorrectIntent: AppIntent {
     public var askedBy: String?
     @Parameter(title: "With", description: "relation only: the other person's friend id")
     public var with: String?
+    @Parameter(title: "Secret", description: "limit only: false when nothing is kept from the person it is about; leave it out when unsure, which counts as secret")
+    public var secret: Bool?
     @Parameter(title: "From", description: "when it starts holding, ISO (a trip's first day)")
     public var from: String?
     @Parameter(title: "Until", description: "when it stops holding, ISO (a trip's end, a limit for a while)")
@@ -2917,12 +2921,13 @@ public struct CorrectIntent: AppIntent {
         self.replaces = input.replaces
         self.askedBy = input.askedBy
         self.with = input.with
+        self.secret = input.secret
         self.from = input.from
         self.until = input.until
     }
 
     public var input: CorrectInput {
-        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy, with: with, from: from, until: until)
+        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
     }
 
     @MainActor

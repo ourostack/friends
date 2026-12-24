@@ -90,6 +90,9 @@ export interface Impression {
   doneAt?: string
   /** Who told the agent: a friend id, or the person themselves for something a sense passed on. */
   saidBy?: PartyRef
+  /** A limit: false when it is only how to treat the person ("don't text her"). True, or not known yet, it keeps
+   * something from them ("don't tell her"). */
+  secret?: boolean
   /** The span it holds for (whereabouts, limits). Outside it, it has no strength. */
   validFrom?: string
   validUntil?: string
