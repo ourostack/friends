@@ -293,7 +293,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
       subject: { externalIds: [{ provider: "aad", externalId: "jordan-aad", linkedAt: new Date().toISOString() }], displayName: "Jordan" },
       fromAgentId: peer.did,
       scope: "notes:all",
-      notes: [{ key: "city", value: "Denver", originallyAssertedBy: { agentId: peer.did, trustLevel: "friend" } }],
+      notes: [{ key: "city", value: "Leeds", originallyAssertedBy: { agentId: peer.did, trustLevel: "friend" } }],
       issuedAt: new Date().toISOString(),
     }
     const envelope = { ...unsigned, proof: serializeProof(signEnvelope({ sodium, envelope: unsigned, signerEd25519Priv: peer.ed25519Priv, signerDid: peer.did, signerKeyId: peer.keyId })) }
@@ -304,7 +304,7 @@ describe("standalone harness-agnosticism proof (spawned child)", () => {
     const imported = await child.tool("import_profile", { envelope })
     expect(imported.payload.status).toBe("imported")
     const after = await child.tool("get_friend", { friendId: jordanId })
-    expect(after.payload.importedNotes[peer.did].city.value).toBe("Denver")
+    expect(after.payload.importedNotes[peer.did].city.value).toBe("Leeds")
     expect(after.payload.notes.role.value).toBe("PM") // first-party untouched
     expect(after.payload.trustLevel).toBe(trustBeforeImport) // trust unchanged by import
 

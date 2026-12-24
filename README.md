@@ -91,15 +91,15 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   sees the same strengths.
 - **Everyone has a clock.** Each person's time zone is learned from when they write, or taken as
   stated when a sense reports the device's zone or they say it. The picture shows
-  `Ari (family), 4:02pm Sun` and `Ephy, 1:00am Mon`, so the agent never does UTC math in its head.
+  `Theo (family), 4:02pm Sun` and `Juno, 1:00am Mon`, so the agent never does UTC math in its head.
   Local time is for getting times right, never a reason to hold a message: friends doesn't guess
   who is asleep. Kept in `_rhythms/<friendId>.json`.
 - **Who is where, and who they are to each other.** People tell the agent where they are ("in
-  Portugal until the 22nd", "home in Denver"), and a Find My share in a message does too. Each is a
+  Ireland until the 9th", "home in Leeds"), and a Find My share in a message does too. Each is a
   dated impression with who said it: a trip covers the home base only while it lasts, and a shared
   location fades over a day. The agent also keeps people it never talks to directly and how people
-  relate ("Mara: Ari's wife; reach her through Ari"), each edge with who said it and when. A limit
-  someone sets ("don't message Mara directly") is kept in their exact words and span, and is only
+  relate ("Vera: Theo's sister; has his spare key"), each edge with who said it and when. A limit
+  someone sets ("don't call Vera at work") is kept in their exact words and span, and is only
   ever shown as that quote, never as where someone is or whether they can be reached. In a 1:1, and
   in a group when the talk turns physical or names someone, the picture adds "Who is where now",
   with a line for everyone around, unknowns included ("isn't known; ask"). Something one person

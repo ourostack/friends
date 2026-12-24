@@ -20,11 +20,11 @@ function fullRecord(): FriendRecord {
     relationshipPolicy: {
       schemaVersion: 1,
       version: 3,
-      preferences: { tone: { value: "brief", provenance: "stated", version: 1, source: "ari", expiresAt: "2027-01-01T00:00:00.000Z" } },
+      preferences: { tone: { value: "brief", provenance: "stated", version: 1, source: "theo", expiresAt: "2027-01-01T00:00:00.000Z" } },
     },
     capabilityProfileId: "sanctuary-owner",
     delegationGrant: { scope: "principal_commands", grantedAt: T, source: "operator" },
-    connections: [{ name: "Ari", relationship: "principal" }],
+    connections: [{ name: "Theo", relationship: "principal" }],
     externalIds: [
       { provider: "a2a-agent", externalId: "peer-1", linkedAt: T },
       { provider: "aad", externalId: "aad-1", tenantId: "t1", linkedAt: T },

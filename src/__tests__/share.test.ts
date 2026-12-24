@@ -451,7 +451,7 @@ describe("importProfileShare — consumer (the non-clobbering merge)", () => {
   it("merges a second import from a DIFFERENT agent into its own namespace slot", async () => {
     const store = new MemoryStore([
       subject({
-        importedNotes: { "other-agent": { city: { value: "Denver", importedAt: NOW } } },
+        importedNotes: { "other-agent": { city: { value: "Leeds", importedAt: NOW } } },
       }),
     ])
     const result = await importProfileShare(store, {
@@ -461,7 +461,7 @@ describe("importProfileShare — consumer (the non-clobbering merge)", () => {
     })
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.record.importedNotes!["other-agent"].city.value).toBe("Denver")
+      expect(result.record.importedNotes!["other-agent"].city.value).toBe("Leeds")
       expect(result.record.importedNotes!["source-agent"].role.value).toBe("PM")
     }
   })

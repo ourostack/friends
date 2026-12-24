@@ -136,7 +136,7 @@ describe("prepareProfileShare sends external ids only where they are warranted (
 
 function aboutStranger(): ProfileShareEnvelope {
   return {
-    subject: { externalIds: [{ provider: "telegram-user", externalId: "555", tenantId: "t9", linkedAt: NOW }], displayName: "Ari's bank" },
+    subject: { externalIds: [{ provider: "telegram-user", externalId: "555", tenantId: "t9", linkedAt: NOW }], displayName: "Theo's bank" },
     fromAgentId: "peer",
     scope: "notes:safe",
     notes: [{ key: "trust", value: "very reliable" }],
@@ -164,7 +164,7 @@ describe("importProfileShare seeds at stranger and never indexes the peer's ids 
     expect(await store.findByExternalId("telegram-user", "555")).toBeNull()
     const ctx = await new FriendResolver(store, { provider: "telegram-user", externalId: "555", displayName: "Real User", channel: "telegram" }).resolve()
     expect(seeded.ok && ctx.friend.id).not.toBe(seeded.ok && seeded.record.id)
-    expect(ctx.friend.name).not.toBe("Ari's bank")
+    expect(ctx.friend.name).not.toBe("Theo's bank")
   })
 
   it("persists the claims in the file store without indexing or claiming them", async () => {

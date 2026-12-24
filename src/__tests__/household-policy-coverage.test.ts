@@ -585,7 +585,7 @@ describe("household policy defensive coverage", () => {
       { ...record("candidate"), notes: null },
       { ...record("candidate"), notes: [] },
       { ...record("candidate"), notes: { secret: true } },
-      { ...record("candidate"), connections: [{ name: "Ari", relationship: "owner" }] },
+      { ...record("candidate"), connections: [{ name: "Theo", relationship: "owner" }] },
       { ...record("candidate"), importedNotes: {} },
       { ...record("candidate"), agentMeta: {} },
       { ...record("candidate"), kind: "agent" },

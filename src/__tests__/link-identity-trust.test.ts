@@ -61,10 +61,10 @@ function person(overrides: Partial<FriendRecord> = {}): FriendRecord {
   }
 }
 
-const ariTelegram = { provider: "telegram-user" as const, externalId: "42", linkedAt: NOW }
+const theoTelegram = { provider: "telegram-user" as const, externalId: "42", linkedAt: NOW }
 
 function owner(overrides: Partial<FriendRecord> = {}): FriendRecord {
-  return person({ id: "ari", name: "Ari", trustLevel: "family", externalIds: [ariTelegram], ...overrides })
+  return person({ id: "theo", name: "Theo", trustLevel: "family", externalIds: [theoTelegram], ...overrides })
 }
 
 describe("linkExternalId never raises trust (audit finding 7)", () => {
@@ -76,11 +76,11 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
     const result = await linkExternalId(store, "mallory", { provider: "telegram-user", externalId: "42" })
     expect(result.ok).toBe(false)
     expect(result.status).toBe("conflict_requires_operator")
-    expect(result.message).toContain("ari")
-    expect(result.message).toContain("Ari")
+    expect(result.message).toContain("theo")
+    expect(result.message).toContain("Theo")
     expect(result.message).toContain("mallory")
     expect(result.message).toContain("Mallory")
-    expect(store.records.get("ari")?.capabilityProfileId).toBe("sanctuary-owner")
+    expect(store.records.get("theo")?.capabilityProfileId).toBe("sanctuary-owner")
     expect(store.records.get("mallory")?.trustLevel).toBe("stranger")
     expect(store.records.get("mallory")?.externalIds).toEqual([])
   })
@@ -92,14 +92,14 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
     ])
     const result = await linkExternalId(store, "mallory", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("conflict_requires_operator")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
   })
 
   it("refuses when the owner record has active admission", async () => {
     const store = new MemoryStore([owner({ admissionState: "active" }), person({ id: "mallory", name: "Mallory" })])
     const result = await linkExternalId(store, "mallory", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("conflict_requires_operator")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
   })
 
   it("refuses when the orphan holds a non-none initiativePolicy, or when target holds one and orphan carries extra ids", async () => {
@@ -117,7 +117,7 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
         id: "orphan",
         name: "Orphan",
         trustLevel: "stranger",
-        externalIds: [ariTelegram, { provider: "github", externalId: "extra-user", linkedAt: NOW }],
+        externalIds: [theoTelegram, { provider: "github", externalId: "extra-user", linkedAt: NOW }],
       }),
     ])
     expect((await linkExternalId(targetWithPolicy, "target", { provider: "telegram-user", externalId: "42" })).status).toBe(
@@ -132,23 +132,23 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
     expect(result.status).toBe("merged")
     expect(result.record?.trustLevel).toBe("stranger")
     expect(store.records.get("t")?.trustLevel).toBe("stranger")
-    expect(store.records.has("ari")).toBe(false)
+    expect(store.records.has("theo")).toBe(false)
   })
 
   it("loses nothing when the write of the merged target fails: the orphan is still there", async () => {
     const store = new MemoryStore([owner({ trustLevel: "stranger" }), person({ id: "t", name: "Target" })])
     store.failPutFor = "t"
     await expect(linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })).rejects.toThrow("disk full")
-    expect(store.records.get("ari")?.externalIds).toEqual([ariTelegram])
+    expect(store.records.get("theo")?.externalIds).toEqual([theoTelegram])
   })
 
   it("loses nothing when the orphan delete fails: the merged target is already written", async () => {
     const store = new MemoryStore([owner({ trustLevel: "stranger", notes: { n: { value: "v", savedAt: NOW } } }), person({ id: "t", name: "Target" })])
-    store.failDeleteFor = "ari"
+    store.failDeleteFor = "theo"
     await expect(linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })).rejects.toThrow("disk gone")
     expect(store.records.get("t")?.externalIds.map((e) => e.externalId)).toEqual(["42"])
     expect(store.records.get("t")?.notes.n?.value).toBe("v")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
   })
 })
 
@@ -157,7 +157,7 @@ describe("linkExternalId refuses to move a different-trust or revoked identity",
     const trusted = new MemoryStore([owner(), person({ id: "t", name: "Target" })])
     const up = await linkExternalId(trusted, "t", { provider: "telegram-user", externalId: "42" })
     expect(up.status).toBe("conflict_requires_operator")
-    expect(trusted.records.has("ari")).toBe(true)
+    expect(trusted.records.has("theo")).toBe(true)
     expect(trusted.records.get("t")?.externalIds).toEqual([])
 
     const lower = new MemoryStore([owner({ trustLevel: "stranger" }), person({ id: "t", name: "Target", trustLevel: "family" })])
@@ -169,17 +169,17 @@ describe("linkExternalId refuses to move a different-trust or revoked identity",
     const store = new MemoryStore([owner({ trustLevel: "stranger", admissionState: "revoked" }), person({ id: "t", name: "Target" })])
     const result = await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("conflict_requires_operator")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
   })
 
   it("finishes an interrupted merge on retry instead of returning noop", async () => {
     const store = new MemoryStore([owner({ trustLevel: "stranger", notes: { n: { value: "v", savedAt: NOW } } }), person({ id: "t", name: "Target" })])
-    store.failDeleteOnce = "ari"
+    store.failDeleteOnce = "theo"
     await expect(linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })).rejects.toThrow("disk hiccup")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
     const retry = await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })
     expect(retry.status).toBe("merged")
-    expect(store.records.has("ari")).toBe(false)
+    expect(store.records.has("theo")).toBe(false)
     expect(store.records.get("t")?.externalIds.map((e) => e.externalId)).toEqual(["42"])
     const again = await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })
     expect(again.status).toBe("noop")
@@ -188,24 +188,24 @@ describe("linkExternalId refuses to move a different-trust or revoked identity",
   it("the retry applies the same refusal rules", async () => {
     const store = new MemoryStore([
       owner({ capabilityProfileId: "p" }),
-      person({ id: "t", name: "Target", externalIds: [ariTelegram] }),
+      person({ id: "t", name: "Target", externalIds: [theoTelegram] }),
     ])
     const result = await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("conflict_requires_operator")
-    expect(store.records.has("ari")).toBe(true)
+    expect(store.records.has("theo")).toBe(true)
   })
 })
 
 describe("linkExternalId edge cases", () => {
   it("reports retry_unsupported for an already-linked id when the store cannot list records", async () => {
-    const store = new MemoryStore([person({ id: "t", name: "Target", externalIds: [ariTelegram] })])
+    const store = new MemoryStore([person({ id: "t", name: "Target", externalIds: [theoTelegram] })])
     ;(store as { listAll?: unknown }).listAll = undefined
     expect((await linkExternalId(store, "t", { provider: "telegram-user", externalId: "42" })).status).toBe("retry_unsupported")
   })
 
   it("treats a missing trust level as stranger on both sides and does not duplicate shared ids", async () => {
     const shared = { provider: "email-address" as const, externalId: "a@b.c", linkedAt: NOW }
-    const orphan = owner({ externalIds: [ariTelegram, shared] })
+    const orphan = owner({ externalIds: [theoTelegram, shared] })
     delete orphan.trustLevel
     const target = person({ id: "t", name: "Target", externalIds: [shared] })
     delete target.trustLevel
@@ -246,7 +246,7 @@ describe("link review findings 2 and 5", () => {
   it("refuses to fold an orphan's extra ids onto a target that holds authority", async () => {
     const store = new MemoryStore([
       person({ id: "target", name: "Target", trustLevel: "family" }),
-      person({ id: "orphan", name: "Orphan", trustLevel: "family", externalIds: [ariTelegram, extra] }),
+      person({ id: "orphan", name: "Orphan", trustLevel: "family", externalIds: [theoTelegram, extra] }),
     ])
     const result = await linkExternalId(store, "target", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("conflict_requires_operator")
@@ -257,7 +257,7 @@ describe("link review findings 2 and 5", () => {
   it("still merges an orphan that carries only the linked id into an authority-holding target", async () => {
     const store = new MemoryStore([
       person({ id: "target", name: "Target", trustLevel: "family" }),
-      person({ id: "orphan", name: "Orphan", trustLevel: "family", externalIds: [ariTelegram] }),
+      person({ id: "orphan", name: "Orphan", trustLevel: "family", externalIds: [theoTelegram] }),
     ])
     const result = await linkExternalId(store, "target", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("merged")
@@ -266,7 +266,7 @@ describe("link review findings 2 and 5", () => {
   it("merges extra ids into a stranger target with no authority", async () => {
     const store = new MemoryStore([
       person({ id: "target", name: "Target" }),
-      person({ id: "orphan", name: "Orphan", externalIds: [ariTelegram, extra] }),
+      person({ id: "orphan", name: "Orphan", externalIds: [theoTelegram, extra] }),
     ])
     const result = await linkExternalId(store, "target", { provider: "telegram-user", externalId: "42" })
     expect(result.status).toBe("merged")
@@ -274,9 +274,9 @@ describe("link review findings 2 and 5", () => {
   })
 
   it("merge-on-retry only considers records in the same tenant", async () => {
-    const tenantTelegram = { ...ariTelegram, tenantId: "other" }
+    const tenantTelegram = { ...theoTelegram, tenantId: "other" }
     const store = new MemoryStore([
-      person({ id: "target", name: "Target", externalIds: [{ ...ariTelegram, tenantId: "mine" }] }),
+      person({ id: "target", name: "Target", externalIds: [{ ...theoTelegram, tenantId: "mine" }] }),
       person({ id: "elsewhere", name: "Elsewhere", externalIds: [tenantTelegram] }),
     ])
     const result = await linkExternalId(store, "target", { provider: "telegram-user", externalId: "42", tenantId: "mine" })
@@ -295,7 +295,7 @@ describe("link review item 5: first pass and retry match orphans the same way", 
     }
   }
   const tenantId = "tenant-1"
-  const idIn = { ...ariTelegram, tenantId }
+  const idIn = { ...theoTelegram, tenantId }
 
   it("the first pass finds a same-tenant orphan on a tenant-strict store, and an interrupted merge can be resumed", async () => {
     const store = new TenantStrictStore([
@@ -324,7 +324,7 @@ describe("link review item 5: first pass and retry match orphans the same way", 
   it("does not merge an orphan that belongs to a different tenant, so there is nothing stranded to resume", async () => {
     const store = new MemoryStore([
       person({ id: "target", name: "Target" }),
-      person({ id: "orphan", name: "Orphan", externalIds: [{ ...ariTelegram, tenantId: "other" }] }),
+      person({ id: "orphan", name: "Orphan", externalIds: [{ ...theoTelegram, tenantId: "other" }] }),
     ])
     const result = await linkExternalId(store, "target", { provider: "telegram-user", externalId: "42", tenantId })
     expect(result.status).toBe("linked")
