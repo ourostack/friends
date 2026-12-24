@@ -37,6 +37,7 @@ import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
 import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, resolveParty } from "../living"
+import { secretOf } from "../living/kinds"
 import type { LivingStore, ObserveEvent, RoomKind, Subject, Think, ThinkDepth } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
@@ -708,6 +709,7 @@ export async function dispatchTool(
           replaces: coerceOptionalString(args.replaces),
           askedBy: coerceOptionalString(args.askedBy),
           with: coerceOptionalString(args.with),
+          secret: secretOf(args.secret),
           from: coerceOptionalString(args.from),
           until: coerceOptionalString(args.until),
           evidence,

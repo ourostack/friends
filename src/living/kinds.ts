@@ -6,6 +6,11 @@ export function isWhereKind(kind: string): boolean {
   return WHERE_KINDS.has(kind)
 }
 
+/** Whether a limit is secret, as a model or a tool call says it; anything but a plain true or false isn't known. */
+export function secretOf(value: unknown): boolean | undefined {
+  return ({ true: true, false: false } as Record<string, boolean | undefined>)[String(value)]
+}
+
 /** Said of a later day ("leaving Friday"), setting off is a plan, not a departure. */
 const LATER = String.raw`(?![^,;.]*\b(?:tomorrow|next|weekend|days|weeks|(?:mon|tue|wed|thu|fri|sat|sun)(?:\w*day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d+|\d+(?:st|nd|rd|th))\b)`
 /** Words for setting off, being under way, or a place people only pass through. */

@@ -12,6 +12,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { IMPRESSION_KINDS, isImpressionKind, newImpression, TELLS_ABOUT_OTHERS } from "./impressions"
+import { secretOf } from "./kinds"
 import { isWhereKind, names as mentions } from "./whereabouts"
 import { confirm, contradict, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
@@ -33,7 +34,8 @@ export interface ThinkRequest {
 export type Think = (request: ThinkRequest) => Promise<string | null>
 
 export type Proposal =
-  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; from?: string; until?: string; with?: string }
+  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; from?: string; until?: string; with?: string; secret?: boolean }
+  | { op: "mark"; impression: string; secret: boolean }
   | { op: "confirm" | "contradict"; impression: string; evidence: Array<{ room: string; observationId: string }> }
   | { op: "merge"; impressions: string[]; text?: string }
   | { op: "drop"; impression: string }
@@ -58,7 +60,7 @@ export type ReflectResult =
       status: "reflected"
       depth: ThinkDepth
       room?: string
-      applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number }
+      applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number; marked: number }
       letGo: number
       rejected: Array<{ index: number; reason: string }>
       /** Observations no pass has read yet, in the rooms this one covered. */
@@ -80,14 +82,14 @@ const MAX_TOKENS = 32_000
 const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
   "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
-  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only"}',
-  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}.',
+  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only","secret":true|false (limit only)}',
+  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
   "whereabouts is where someone said a person is (\"I'm in Portugal till the 22nd\": from/until when they gave dates; \"home in Denver\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",
-  "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. If a current limit is about the wrong person, add it again about the right one, citing where it was said. Never turn a limit into where someone is or whether they can be reached.",
-  "Return [] when nothing is worth remembering.",
+  "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. If a current limit is about the wrong person, add it again about the right one, citing where it was said. Every limit you add says secret: true when it keeps something from that person (\"don't tell her\"), false when it is only how to treat them and nothing in it or its evidence is to be kept from them (\"don't text her\"), and true when you can't tell; mark every current limit that says secret unknown. Never turn a limit into where someone is or whether they can be reached.",
+  "Return [] when nothing is worth remembering and no limit says secret unknown.",
 ].join(" ")
 
 const DEEP_EXTRA =
@@ -120,7 +122,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   const own = input.proposals === undefined
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
   if (!proposals) {
-    if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge or drop items" }
+    if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop or mark items" }
     for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil })
     return {
       ok: true,
@@ -238,13 +240,13 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   for (const { id } of namedIn(lines)) if (!subjects.some((s) => "person" in s && s.person === id)) subjects.push({ person: id })
 
   const impressions: Impression[] = []
-  if (depth === "deep") impressions.push(...(await living.listImpressions()).slice(0, DEEP_IMPRESSIONS))
+  if (depth === "deep") impressions.push(...(await living.listImpressions()).sort((a, b) => Number(b.kind === "limit") - Number(a.kind === "limit")).slice(0, DEEP_IMPRESSIONS))
   else for (const subject of subjects) impressions.push(...(await living.getImpressions(subject)))
   const known: string[] = []
   for (const impression of impressions) {
     if (impression.doneAt) continue
     const who = "person" in impression.about ? `person ${JSON.stringify(impression.about.person)} (${await nameOf(impression.about.person)})` : `room ${JSON.stringify(impression.about.room)}`
-    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (said in ${JSON.stringify(impression.evidence)})` : ""}`)
+    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (secret ${impression.secret ?? "unknown"}, said in ${JSON.stringify(impression.evidence)})` : ""}`)
   }
   for (const { id } of namedIn([...known, ...lines])) await nameOf(id)
 
@@ -304,7 +306,7 @@ export function parseProposals(raw: unknown): unknown[] | null {
 }
 
 async function apply(friends: FriendStore, living: LivingStore, proposals: unknown[], logs: Map<string, RoomLog>, now: Date) {
-  const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0 }
+  const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0 }
   const rejected: Array<{ index: number; reason: string }> = []
   const all = new Map((await living.listImpressions()).map((impression) => [impression.id, impression]))
 
@@ -373,10 +375,12 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const said = wholeSentence(text, evidence)
         if (!said) { reject("a limit must be a whole sentence someone said, in their exact words, quoted from the evidence"); continue }
         finalText = said
+        const secret = secretOf(p.secret)
+        if (secret !== undefined) extra.secret = secret
       }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && item.saidBy === extra.saidBy)
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
         return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
       })
       applied.added += 1
@@ -389,7 +393,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const op = p.op
       const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
-        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now)) : contradict(item, now), evidence))),
+        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now)), secret: secretAgain(item) } : contradict(item, now), evidence))),
       )
       applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
     } else if (p.op === "merge") {
@@ -413,6 +417,12 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       await update(keep.about, (list) => list.filter((item) => !gone.has(item.id)).map((item) => (item.id === keep.id ? merged : item)))
       for (const id of gone) all.delete(id)
       applied.merged += 1
+    } else if (p.op === "mark") {
+      const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
+      const secret = secretOf(p.secret)
+      if (target?.kind !== "limit" || target.secret !== undefined || secret === undefined) { reject("mark needs a limit whose secret is unknown, and secret: true or false"); continue }
+      await update(target.about, (list) => list.map((item) => (item.id === target.id ? { ...item, secret } : item)))
+      applied.marked += 1
     } else if (p.op === "drop") {
       const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
       if (!target) { reject("impression is not one of the ids in the brief"); continue }
@@ -421,7 +431,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       all.delete(target.id)
       applied.dropped += 1
     } else {
-      reject("op must be add, confirm, contradict, merge or drop")
+      reject("op must be add, confirm, contradict, merge, drop or mark")
     }
   }
   return { applied, rejected }
@@ -431,6 +441,12 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
  * from this reflection, and never from before they were last confirmed. */
 function saidAt(kind: string, sources: readonly (Evidence | Impression)[], now: Date): Date {
   return isWhereKind(kind) ? new Date(Math.max(...sources.map((s) => Date.parse("at" in s ? s.at : s.lastConfirmedAt)))) : now
+}
+
+/** Whether a limit is secret once more is cited for it: what came with it can be a secret, so only one judged not secret
+ * both times stays so, and the rest wait to be marked with all of it in view. */
+function secretAgain(item: Impression, again?: boolean): boolean | undefined {
+  return item.secret || again || (item.secret === false && again === false ? false : undefined)
 }
 
 function withEvidence(impression: Impression, evidence: Evidence[]): Impression {

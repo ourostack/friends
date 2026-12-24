@@ -173,7 +173,7 @@ describe("quick pass", () => {
     ])
     const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
     if (r.status !== "reflected") throw new Error(r.status)
-    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0 })
+    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0 })
     expect(r.rejected.map((x) => x.reason)).toEqual([
       "no person zed is known",
       "no room group:nowhere is known",
@@ -187,8 +187,8 @@ describe("quick pass", () => {
       "merge needs two or more impression ids from the brief",
       "something said outright stays until they correct it or ask to forget it",
       "impression is not one of the ids in the brief",
-      "op must be add, confirm, contradict, merge or drop",
-      "op must be add, confirm, contradict, merge or drop",
+      "op must be add, confirm, contradict, merge, drop or mark",
+      "op must be add, confirm, contradict, merge, drop or mark",
     ])
     expect(await living.getImpressions({ person: "ari" })).toEqual([stated])
   })
