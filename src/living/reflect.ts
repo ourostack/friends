@@ -234,7 +234,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
 
   // Someone can be told about without speaking: "don't tell Pia" needs Pia's id.
   const everyone = (await friends.listAll?.()) ?? []
-  const namedIn = (text: string[]) => everyone.filter((f) => [f.name, f.name.split(" ")[0]].some((name) => mentions(text.join("\n"), name)))
+  const namedIn = (text: string[]) => everyone.filter((f) => f.name && [f.name, f.name.split(" ")[0]].some((name) => mentions(text.join("\n"), name)))
   for (const { id } of namedIn(lines)) if (!subjects.some((s) => "person" in s && s.person === id)) subjects.push({ person: id })
 
   const impressions: Impression[] = []
@@ -334,7 +334,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
     if (p.op === "add") {
       const about = p.about as Record<string, unknown> | undefined
       const subject: Subject | null =
-        typeof about?.person === "string" ? { person: about.person } : typeof about?.room === "string" ? { room: about.room } : null
+        typeof about?.person === "string" ? { person: (await friends.get(about.person))?.id ?? about.person } : typeof about?.room === "string" ? { room: about.room } : null
       if (!subject) { reject("about must be { person } or { room }"); continue }
       if ("person" in subject ? !(await friends.get(subject.person)) : !(logs.has(subject.room) || (await living.getRoom(subject.room)))) {
         reject(`no ${subjectKey(subject).replace(":", " ")} is known`)
@@ -444,18 +444,19 @@ function isoTime(value: unknown): string | undefined {
 
 const LIMIT_STAYS = "a limit stays in the words it was set in until whoever set it lifts it"
 
-/** The sentence of a quote (or several in a row) that is exactly `text`, ignoring case, quotation marks and end
- * punctuation, as it was said; null when `text` is only part of a sentence, or a quote cut short. */
+/** The sentence of a quote (or several in a row) that is exactly `text`, ignoring case, quotation marks, curly
+ * or straight apostrophes and end punctuation, as it was said; null when `text` is only part of a sentence, or a quote cut short. */
 function wholeSentence(text: string, evidence: readonly Evidence[]): string | null {
   const bare = (sentence: string) => sentence.replace(/^[\s"“”]+|[\s"“”.!?;]+$/g, "")
   const sentences = (words: string) => words.split(/(?<=[.!?;])\s+|\n+/)
-  const wanted = bare(sentences(text).join(" ")).toLowerCase()
+  const plain = (words: string) => words.normalize("NFC").replace(/[‘’]/g, "'").toLowerCase()
+  const wanted = plain(bare(sentences(text).join(" ")))
   for (const quote of evidence.map((e) => e.quote).filter((q): q is string => q !== undefined)) {
     if (quote.length >= QUOTE_LIMIT) continue
     const said = sentences(quote)
     for (const i of said.keys()) {
       const run = bare(said.slice(i, i + sentences(text).length).join(" "))
-      if (run.toLowerCase() === wanted) return run
+      if (plain(run) === wanted) return run
     }
   }
   return null

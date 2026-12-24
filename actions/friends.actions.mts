@@ -385,7 +385,7 @@ export default defineActions(
       consent: "read",
       label: "Impressions",
       description: "What you think of a person or a room, and why.",
-      agent: "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, its words and whatever could give it away are left out, and summary says how many were held back: tell them neither what it is nor that there is nothing.",
+      agent: "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
       when: "Someone asks what do you think of me, or why; or you want the whole of what you think of someone beyond perceive's top lines",
       errors: [
         { code: "invalid", means: "Not exactly one of person and room was given.", fix: "Pass person (a friend id) or room (a room id), not both." },
@@ -411,7 +411,7 @@ export default defineActions(
       errors: [
         { code: "invalid", means: "Something given is malformed or missing; the message names which (text, kind, time_zone, from/until, with, evidence, or person and room).", fix: "Pass person or room, and text in their words; kind is trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit or time_zone; a relation needs with." },
         { code: "not-found", means: "The person, the room or the impression named by replaces does not exist.", fix: "Call impressions to see the ids, then correct again." },
-        { code: "refused", means: "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them, or set someone else's clock.", fix: "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said." },
+        { code: "refused", means: "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them (or what is left out because of one), or set someone else's clock.", fix: "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said." },
         { code: "unsupported", means: "This server was started without a rooms-and-impressions store.", fix: "Start friends-mcp with --dir, or pass living to createFriendsMcpServer." },
         { code: "tool-failed", means: "An impression file could not be written; the message names it.", fix: "Check the friends directory is writable, then correct again." },
       ],
@@ -421,7 +421,7 @@ export default defineActions(
         text: field.string({ label: "Text", description: "what is true, in their words" }),
         kind: field.enum({ label: "Kind", description: "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)", values: ["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit", "time_zone"], optional: true }),
         replaces: field.string({ label: "Replaces", description: "the id of the impression they are correcting", optional: true }),
-        askedBy: field.string({ label: "Said by", description: "who said it, when it is a person (friend id or provider:externalId); omit when it is your own", optional: true }),
+        askedBy: field.string({ label: "Said by", description: "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own", optional: true }),
         with: field.string({ label: "With", description: "relation only: the other person's friend id", optional: true }),
         from: field.string({ label: "From", description: "when it starts holding, ISO (a trip's first day)", optional: true }),
         until: field.string({ label: "Until", description: "when it stops holding, ISO (a trip's end, a limit for a while)", optional: true }),
@@ -439,7 +439,7 @@ export default defineActions(
       errors: [
         { code: "invalid", means: "Not exactly one of person and room was given.", fix: "Pass person (a friend id) or room (a room id)." },
         { code: "not-found", means: "No impression has that id for this subject.", fix: "Call impressions to see the ids, then forget again." },
-        { code: "refused", means: "askedBy is not the person, did not say the impression named, or is not in the room; or the impression is a limit someone else set about them.", fix: "Only the person themselves, whoever said that one impression, or someone in the room can have it forgotten." },
+        { code: "refused", means: "askedBy is not the person, did not say the impression named, or is not in the room; or the impression is a limit someone else set about them, or left out because of one.", fix: "Only the person themselves, whoever said that one impression, or someone in the room can have it forgotten." },
         { code: "unsupported", means: "This server was started without a rooms-and-impressions store.", fix: "Start friends-mcp with --dir, or pass living to createFriendsMcpServer." },
         { code: "tool-failed", means: "A room or impression file could not be written; the message names it, and part may be forgotten already.", fix: "Check the friends directory is writable, then forget the same thing again." },
       ],

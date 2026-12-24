@@ -46,9 +46,11 @@ export interface PersonWhereabouts {
 const PHYSICAL =
   /\b(home|house|apartment|physically|in person|unplug|plug(?:ged)? in|restart|reboot|power(?:ed)?|froze|frozen|freez\w*|stuck|unresponsive|mini|router|wi-?fi|modem|cable|door|doorbell|package|deliver\w*|pick(?:ed)? up|drop(?:ped)? off|keys?|lock(?:ed)?|leak\w*|heater|thermostat|plumber|electrician|feed|walk the dog|water the|garage|mail(?:box)?|button|screen)\b/i
 
-/** Whether a text names someone, as a whole word. */
+/** Whether a text names someone, as a whole word; anywhere in it for scripts that don't set words apart. */
 export function names(text: string, name: string): boolean {
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu").test(text)
+  const edge = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u.test(name) ? "" : "[\\p{L}\\p{N}_]"
+  const word = name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(edge ? `(?<!${edge})${word}(?!${edge})` : word, "iu").test(text.normalize("NFC"))
 }
 
 /** Whether the room's recent messages touch something physical. */

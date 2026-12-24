@@ -653,7 +653,7 @@
     {
       "name": "impressions",
       "title": "Impressions",
-      "description": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, its words and whatever could give it away are left out, and summary says how many were held back: tell them neither what it is nor that there is nothing.",
+      "description": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -720,7 +720,7 @@
           },
           "askedBy": {
             "type": "string",
-            "description": "who said it, when it is a person (friend id or provider:externalId); omit when it is your own"
+            "description": "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own"
           },
           "with": {
             "type": "string",

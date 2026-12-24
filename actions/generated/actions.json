@@ -919,7 +919,7 @@
       "consent": "read",
       "label": "Impressions",
       "description": "What you think of a person or a room, and why.",
-      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, its words and whatever could give it away are left out, and summary says how many were held back: tell them neither what it is nor that there is nothing.",
+      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
       "when": "Someone asks what do you think of me, or why; or you want the whole of what you think of someone beyond perceive's top lines",
       "errors": [
         {
@@ -990,7 +990,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them, or set someone else's clock.",
+          "means": "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them (or what is left out because of one), or set someone else's clock.",
           "fix": "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said."
         },
         {
@@ -1048,7 +1048,7 @@
         },
         "askedBy": {
           "label": "Said by",
-          "description": "who said it, when it is a person (friend id or provider:externalId); omit when it is your own",
+          "description": "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own",
           "optional": true,
           "kind": "string"
         },
@@ -1100,7 +1100,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy is not the person, did not say the impression named, or is not in the room; or the impression is a limit someone else set about them.",
+          "means": "askedBy is not the person, did not say the impression named, or is not in the room; or the impression is a limit someone else set about them, or left out because of one.",
           "fix": "Only the person themselves, whoever said that one impression, or someone in the room can have it forgotten."
         },
         {

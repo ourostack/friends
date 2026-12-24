@@ -101,31 +101,28 @@ export async function liveImpressions(friends: FriendStore, living: LivingStore,
   return views.sort((a, b) => b.strength - a.strength)
 }
 
-/** Which impressions of a subject someone may see or change. The agent: all of them. The person: all but a limit
- * someone else set about them, while it holds; until then they also don't see what others said about them, or what you
- * learned in rooms they never spoke in, since that can give away what the limit keeps. Whoever said something about
- * someone else: that. For a room, someone who has been in it: all of them. Anyone else is refused. */
-async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, act: "see" | "change" | "forget_all"): Promise<Refusal | ((item: { id: string; saidBy?: PartyRef }) => boolean)> {
+/** Which impressions of a subject someone may see or change. The agent: all of them. The person, or for a room someone
+ * who has been in it: all, except while a limit someone else set about them holds. Then only what they said themselves
+ * and what you learned in rooms they spoke in, since the rest can give away what the limit keeps; forgetting everything
+ * (`forgetAll`) leaves just the limits. Whoever said something about someone else: that. Anyone else is refused. */
+async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, forgetAll = false): Promise<Refusal | ((item: { id: string; saidBy?: PartyRef }) => boolean)> {
   const asker = askedBy === undefined ? AGENT : await resolveParty(friends, askedBy)
   if (asker === AGENT) return () => true
-  if ("person" in subject) {
-    const all = await living.getImpressions(subject)
-    if (asker === subject.person) {
-      const byOther = (item: Impression) => item.saidBy !== undefined && item.saidBy !== asker
-      const limits = all.filter((item) => item.kind === "limit" && byOther(item) && (inSpan(item, now) || upcoming(item, now)))
-      const theirRooms = new Set((await living.listRooms()).filter((room) => room.observations.some((o) => o.from === asker)).map((room) => room.id))
-      const held = act === "see" && limits.length > 0 ? all.filter((item) => byOther(item) || item.evidence.some((e) => !theirRooms.has(e.room))) : limits
-      return (item) => !held.some((other) => other.id === item.id)
-    }
-    if (act !== "forget_all" && all.some((item) => item.saidBy === asker)) return (item) => item.saidBy === asker
+  const all = await living.getImpressions(subject)
+  if ("person" in subject && asker !== subject.person) {
+    if (!forgetAll && all.some((item) => item.saidBy === asker)) return (item) => item.saidBy === asker
     return { ok: false, status: "refused", message: "what the agent thinks of someone is theirs to ask about: only that person can see or change it" }
   }
-  const room = await living.getRoom(subject.room)
-  if (room?.observations.some((o) => o.from === asker)) return () => true
-  return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
+  const theirRooms = new Set((await living.listRooms()).filter((room) => room.observations.some((o) => o.from === asker)).map((room) => room.id))
+  if ("room" in subject && !theirRooms.has(subject.room)) return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
+  const limits = (await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker && (inSpan(item, now) || upcoming(item, now)))
+  const safe = (item: Impression) => item.saidBy === asker || (!item.saidBy && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
+  const held = new Set((forgetAll || limits.length === 0 ? limits : all.filter((item) => !safe(item))).map((item) => item.id))
+  return (item) => !held.has(item.id)
 }
 
-const HELD = "it is someone else's, or could give away a limit someone else set. Don't say what it is, and don't say there is nothing"
+const KEPT = "Tell them something is being kept back, not what it is, and never that there is nothing"
+const STAYS = `it stays: only whoever said it can change or lift it. ${KEPT}`
 
 async function checkSubject(friends: FriendStore, living: LivingStore, subject: Subject): Promise<Refusal | null> {
   if ("person" in subject) {
@@ -142,14 +139,13 @@ export async function askImpressions(
   input: { about: Subject; askedBy?: string; now?: Date },
 ): Promise<{ ok: true; about: Subject; impressions: ImpressionView[]; summary: string } | Refusal> {
   const now = input.now ?? new Date()
-  const may = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy, now, "see"))
+  const may = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy, now))
   if (typeof may !== "function") return may
-  const live = await liveImpressions(friends, living, input.about, now)
-  const impressions = live.filter(may)
-  const held = live.length - impressions.length
+  const impressions = (await liveImpressions(friends, living, input.about, now)).filter(may)
+  const held = (await living.getImpressions(input.about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")).length
   const names = await nameLookup(friends)
   const lines = await Promise.all(impressions.map(async (item) => (isWhereKind(item.kind) ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`)))
-  if (held > 0) lines.push(`Held back from them: ${held}, because ${HELD}.`)
+  if (held > 0) lines.push(`Left out: ${held} they may not see. ${KEPT}.`)
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
 }
 
@@ -229,7 +225,7 @@ async function teller(friends: FriendStore, living: LivingStore, subject: Subjec
     if (trust && TELLS_ABOUT_OTHERS.has(trust)) return { saidBy: asker, aboutOther: true }
     return { ok: false, status: "refused", message: "only the person themselves, or someone you trust as a friend or family, can tell you about them" }
   }
-  const may = await mayAccess(friends, living, subject, askedBy, new Date(), "change")
+  const may = await mayAccess(friends, living, subject, askedBy, new Date())
   return typeof may === "function" ? { saidBy: asker, aboutOther: false } : may
 }
 
@@ -270,8 +266,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const current = await living.getImpressions(input.about)
   const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
   if (input.replaces && !replaced) return { ok: false, status: "not_found", message: `no impression '${input.replaces}' about this subject; call impressions to see their ids` }
-  const may = await mayAccess(friends, living, input.about, input.askedBy, now, "change")
-  if (replaced && !(typeof may === "function" && may(replaced))) return { ok: false, status: "refused", message: `it isn't theirs to replace, so it stays: ${HELD}` }
+  const may = await mayAccess(friends, living, input.about, input.askedBy, now)
+  if (replaced && !(typeof may === "function" && may(replaced))) return { ok: false, status: "refused", message: STAYS }
   const kind = input.kind ?? replaced?.kind ?? "trait"
   let withId: string | undefined
   if (kind === "relation") {
@@ -402,13 +398,13 @@ export type ForgetResult =
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
   const current = await living.getImpressions(input.about)
   // Whoever said something about someone else can take back that one thing: "you can text Mara now".
-  const may = await mayAccess(friends, living, input.about, input.askedBy, new Date(), input.impression ? "change" : "forget_all")
+  const may = await mayAccess(friends, living, input.about, input.askedBy, new Date(), !input.impression)
   if (typeof may !== "function") return may
   const asked = input.impression ? current.filter((impression) => impression.id === input.impression) : current
   if (input.impression && asked.length === 0) return { ok: false, status: "not_found", message: `no impression '${input.impression}' about this subject; call impressions to see their ids` }
   const doomed = asked.filter(may)
-  const held = asked.filter((impression) => !may(impression))
-  if (input.impression && held.length > 0) return { ok: false, status: "refused", message: `it isn't theirs to forget, so it stays: ${HELD}` }
+  const held = current.filter((impression) => !may(impression))
+  if (input.impression && doomed.length === 0) return { ok: false, status: "refused", message: STAYS }
 
   // The observations to drop, by room.
   const drop = new Map<string, Set<string>>()
@@ -449,7 +445,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (held.length > 0 ? `; and ${held.length} held back from them, because ${HELD}` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}. ${KEPT}` : "") : "the room's members and their friend records",
   }
 }
 
