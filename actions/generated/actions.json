@@ -919,7 +919,7 @@
       "consent": "read",
       "label": "Impressions",
       "description": "What you think of a person or a room, and why.",
-      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in.",
+      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Stated relationship preferences appear as stated lines. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. While a limit someone else set about them holds, its words and whatever could give it away are left out, and summary says how many were held back: tell them neither what it is nor that there is nothing.",
       "when": "Someone asks what do you think of me, or why; or you want the whole of what you think of someone beyond perceive's top lines",
       "errors": [
         {
@@ -934,7 +934,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy is someone other than the person asked about, or someone never seen in the room.",
+          "means": "askedBy is someone other than the person asked about and has said nothing about them, or was never seen in the room.",
           "fix": "Answer only for the person asking: pass their own id as person."
         },
         {
@@ -975,7 +975,7 @@
       "consent": "write",
       "label": "Correct impression",
       "description": "Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.",
-      "agent": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Portugal\" with from/until for a trip; \"home in Denver\" with no until is their home base, which a trip covers only while it lasts; a departure or a place in transit, such as \"at the airport, flying out\", counts as current for an hour, whatever until says). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Mara directly\"): keep their exact words and their span; it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) sets the person's own time zone instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
+      "agent": "Their own words become a stated impression: strong and slow to fade. Pass replaces to drop the impression they are correcting. kind whereabouts is where someone is (\"in Portugal\" with from/until for a trip; \"home in Denver\" with no until is their home base, which a trip covers only while it lasts; a departure or a place in transit, such as \"at the airport, flying out\", counts as current for an hour, whatever until says). kind relation is who a person is to another, in the teller's words, with the other's friend id (\"Ari's wife; reach her through Ari\"); for someone you don't talk to, resolve_party with provider local creates their record. kind limit is a limit someone set (\"don't message Mara directly\"): keep their exact words and their span, about the person it is to be kept to with (\"don't tell Pia, it's a surprise\", said by Mum, is about Pia, askedBy Mum); it is shown only as their quote, separate from where someone is and whether they can be reached. Relations and limits hold until lifted; anything with until ends then. askedBy is who said it: the person themselves, or someone you trust as friend or family telling you about another person (recorded as said by them; they can replace only what they said). kind time_zone (an IANA zone like Europe/Lisbon) sets the person's own time zone instead. A room norm someone states is kind norm about the room. Returns saved (the line as you'll see it, with who said it), before (when replacing) and after. Trust stays as it is.",
       "when": "Someone says that's wrong, actually..., tells you how they are or what they like, where they or someone else is (a trip, home), who someone is to them, a limit (don't message X), or how a room works",
       "errors": [
         {
@@ -990,7 +990,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said, or set someone else's clock.",
+          "means": "askedBy is not the person, not trusted as friend or family, or never seen in the room; or they tried to replace what someone else said about another person, or a limit someone else set about them, or set someone else's clock.",
           "fix": "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said."
         },
         {
@@ -1085,7 +1085,7 @@
       "consent": "write",
       "label": "Forget",
       "description": "Forget an impression, or everything you have come to think about a person or room.",
-      "agent": "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "agent": "Forget one impression and the observations behind it, or with no impression, everything about the person (their impressions and every message they sent) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
       "when": "Someone says forget that, or forget everything about me",
       "errors": [
         {
@@ -1100,7 +1100,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy is not the person, did not say the impression named, or is not in the room.",
+          "means": "askedBy is not the person, did not say the impression named, or is not in the room; or the impression is a limit someone else set about them.",
           "fix": "Only the person themselves, whoever said that one impression, or someone in the room can have it forgotten."
         },
         {

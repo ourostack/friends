@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.53"
+const expectedVersion = "0.1.0-alpha.54"
 const expectedChanges = [
   "Sharing no longer stops for a yes/no question nobody asked for: `share_profile`, `share_mission`, `coordinate` and `send_result` are ordinary writes that reach another agent, still held to the grants and trust they always checked. `grant_share`, which decides who may receive a person's data, now needs Family trust in a harness that reads `ouro.bot/needs-family`, as Ouro does from v2-alpha.70.",
 ]
