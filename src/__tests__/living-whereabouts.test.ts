@@ -8,6 +8,7 @@ import { tmpdir } from "os"
 import { join } from "path"
 
 import {
+  FileFriendStore,
   FileLivingStore,
   correctImpression,
   forget,
@@ -280,8 +281,10 @@ describe("telling the agent about someone else", () => {
     if (!his.ok || !("after" in his)) throw new Error("not saved")
     const fixed = await correctImpression(friends, living, { about: { person: "mara" }, text: "home in Denver", replaces: his.after.id, askedBy: "ari", now: NOW })
     expect(fixed).toMatchObject({ ok: true, status: "corrected", after: { kind: "whereabouts", saidBy: "ari", source: "said" } })
-    // Ari still can't read what the agent thinks of Mara.
-    expect(await askImpressions(friends, living, { about: { person: "mara" }, askedBy: "ari" })).toMatchObject({ ok: false, status: "refused" })
+    // Ari can read what he said about Mara, and not what she said or what the agent thinks of her.
+    const asked = await askImpressions(friends, living, { about: { person: "mara" }, askedBy: "ari", now: NOW })
+    expect(asked.ok && asked.impressions.map((i) => i.text)).toEqual(["home in Denver"])
+    expect(await askImpressions(friends, living, { about: { person: "mara" }, askedBy: "ephy" })).toMatchObject({ ok: false, status: "refused" })
   })
 
   it("checks relations, spans and the agent's own word", async () => {
@@ -460,10 +463,131 @@ describe("what the review caught", () => {
     expect(older.whereabouts).toEqual([])
   })
 
-  it("answers a person about themselves with who said what, limits as quotes", async () => {
-    await seedFamily()
+  it("answers a person about themselves with the limits they set, as quotes", async () => {
+    await correctImpression(friends, living, { about: { person: "mara" }, kind: "limit", text: "don't call before 9", askedBy: "mara", now: day("2026-12-20") })
     const r = await askImpressions(friends, living, { about: { person: "mara" }, askedBy: "mara", now: NOW })
-    expect(r.ok && r.summary).toContain(`limit, in Ari's words: "don't message Mara directly" (Ari said, Dec 20)`)
+    expect(r.ok && r.summary).toBe(`limit, in Mara's words: "don't call before 9" (Mara said, Dec 20)`)
+  })
+})
+
+describe("don't tell Mara, it's a surprise (#1013, #1015)", () => {
+  const MARA = "imessage:mara"
+  const mara = { person: "mara" }
+  const words = "don't tell her, it's a surprise"
+  const ev = (id: string, room = DM) => [{ room, observationId: id }]
+  /** Ari's chat and Mara's, read by a model that files the limit about Mara. Returns the brief it read. */
+  async function learn(name = "Mara") {
+    await friends.put("mara", person("mara", name, "family"))
+    await say(DM, "direct", [
+      { type: "message", from: "ari", text: `${name.split(" ")[0]} is getting a red bike.`, at: NOW.toISOString() },
+      { type: "message", from: "ari", text: `It's in the garage. ${words}`, at: NOW.toISOString() },
+    ])
+    let prompt = ""
+    await reflect(friends, living, { room: DM, now: NOW }, async (request) => {
+      prompt = request.prompt
+      return JSON.stringify([
+        { op: "add", about: mara, kind: "limit", text: `"${words}"`, evidence: ev("o2") },
+        { op: "add", about: mara, kind: "follow_up", text: "ask how she likes the red bike", evidence: ev("o1") },
+        { op: "add", about: mara, kind: "matters", text: "the garage", evidence: ev("o2") },
+      ])
+    })
+    await say(MARA, "direct", [{ type: "message", from: "mara", text: "I love cycling", at: NOW.toISOString() }])
+    await reflect(friends, living, { room: MARA, now: NOW, proposals: [{ op: "add", about: mara, kind: "matters", text: "cycling", evidence: ev("o1", MARA) }] })
+    const limit = (await living.getImpressions(mara)).find((i) => i.kind === "limit")!
+    return { prompt, limit }
+  }
+
+  it("gives the brief the id of someone only named, by first name too, and shows the limit in her chat", async () => {
+    const { prompt, limit } = await learn("Mara Lopez")
+    expect(prompt).toContain('Mara Lopez = "mara"')
+    expect(prompt).not.toContain("Oren")
+    expect(limit).toMatchObject({ about: mara, saidBy: "ari", text: words })
+    expect((await picture(MARA)).text).toContain(`About Mara Lopez, limit, in Ari's words: "${words}"`)
+  })
+
+  it("holds back its words, and what could give it away, when she asks, and says so", async () => {
+    await learn()
+    const r = await askImpressions(friends, living, { about: mara, askedBy: "mara", now: NOW })
+    expect(r.ok && r.impressions.map((i) => i.text)).toEqual(["cycling"])
+    expect(r.ok && r.summary).toContain("Left out: 3 they may not see.")
+    expect(JSON.stringify(r)).not.toMatch(/red bike|surprise|garage/)
+  })
+
+  it("keeps it out of a room's impressions and the agent's own notes too, but not what she said herself", async () => {
+    await learn()
+    await reflect(friends, living, { room: MARA, now: NOW, proposals: [{ op: "add", about: { room: MARA }, kind: "norm", text: "no red bike talk", evidence: ev("o1") }, { op: "add", about: { room: MARA }, kind: "norm", text: "be brief", evidence: ev("o1", MARA) }] })
+    const room = await askImpressions(friends, living, { about: { room: MARA }, askedBy: "mara", now: NOW })
+    expect(room.ok && room.impressions.map((i) => i.text)).toEqual(["be brief"])
+    const note = await correctImpression(friends, living, { about: mara, text: "will love the red bike", now: NOW })
+    if (!note.ok || !("after" in note)) throw new Error("no note")
+    expect(await correctImpression(friends, living, { about: mara, text: "what?", replaces: note.after.id, askedBy: "mara" })).toMatchObject({ status: "refused" })
+    await correctImpression(friends, living, { about: mara, kind: "limit", text: "don't call before 9", askedBy: "mara", now: NOW })
+    const r = await askImpressions(friends, living, { about: mara, askedBy: "mara", now: NOW })
+    expect(r.ok && r.impressions.map((i) => i.text).sort()).toEqual(["cycling", "don't call before 9"])
+  })
+
+  it("holds one that starts later, and lets go of one that has ended", async () => {
+    const set = (from: string, until: string) => correctImpression(friends, living, { about: mara, kind: "limit", text: words, from, until, askedBy: "ari", now: NOW })
+    await set("2026-12-01", "2026-12-05")
+    expect(await askImpressions(friends, living, { about: mara, askedBy: "mara", now: NOW })).toMatchObject({ summary: "No impressions yet." })
+    await set("2026-12-23", "2026-12-25")
+    expect(await askImpressions(friends, living, { about: mara, askedBy: "mara", now: NOW })).toMatchObject({ summary: expect.stringContaining("Left out: 1") })
+  })
+
+  it("takes a curly apostrophe for a straight one, finds names in scripts without spaces, and survives a record with no name", async () => {
+    await friends.put("ming", person("ming", "小明", "family"))
+    await friends.put("blank", person("blank", "", "stranger"))
+    await say(DM, "direct", [{ type: "message", from: "ari", text: "别告诉小明. Don’t tell Mara", at: NOW.toISOString() }])
+    await reflect(friends, living, { room: DM, now: NOW }, async ({ prompt }) => {
+      expect(prompt).toContain('小明 = "ming"')
+      expect(prompt).not.toContain('"blank"')
+      return JSON.stringify([{ op: "add", about: mara, kind: "limit", text: "Don't tell Mara", evidence: ev("o1") }])
+    })
+    expect(await living.getImpressions(mara)).toMatchObject([{ kind: "limit", text: "Don’t tell Mara" }])
+    ;(friends as { listAll?: unknown }).listAll = undefined
+    await say(DM, "direct", [{ type: "message", from: "ari", text: "hi Mara", at: after(NOW, 1).toISOString() }])
+    expect(await reflect(friends, living, { room: DM, now: after(NOW, 1) })).toMatchObject({ prompt: expect.not.stringContaining('"mara"') })
+  })
+
+  it("goes by her id when it is given her name", async () => {
+    const store = new FileFriendStore(join(dir, "people"))
+    await store.put("m1", person("m1", "Mara Lopez", "family"))
+    await store.put("a1", person("a1", "Ari", "family"))
+    await dispatchTool(store, "correct", { person: "Mara Lopez", kind: "limit", text: words, askedBy: "a1" }, undefined, undefined, undefined, undefined, { store: living })
+    expect(await living.getImpressions({ person: "m1" })).toMatchObject([{ saidBy: "a1", text: words }])
+  })
+
+  it("stays, with the message that set it, when she asks to forget or replace it", async () => {
+    const { limit } = await learn()
+    const refused = { ok: false, status: "refused", message: expect.stringContaining("it stays") }
+    expect(await forget(friends, living, { about: mara, impression: limit.id, askedBy: "mara" })).toMatchObject(refused)
+    expect(await correctImpression(friends, living, { about: mara, text: "tell me", replaces: limit.id, askedBy: "mara" })).toMatchObject(refused)
+    expect(await forget(friends, living, { about: mara, askedBy: "mara" })).toMatchObject({ ok: true, impressions: 3, stays: expect.stringContaining("and limits someone else set: 1.") })
+    expect(await living.getImpressions(mara)).toMatchObject([{ id: limit.id, evidence: [{ observationId: "o2" }] }])
+    expect((await living.getRoom(DM))!.observations.map((o) => o.id)).toEqual(["o2"])
+  })
+
+  it("is whoever set it's to read, change and lift", async () => {
+    const { limit } = await learn()
+    const r = await askImpressions(friends, living, { about: mara, askedBy: "ari", now: NOW })
+    expect(r.ok && r.impressions.map((i) => i.text)).toEqual([words])
+    const changed = await correctImpression(friends, living, { about: mara, text: "don't tell her until Sunday", replaces: limit.id, askedBy: "ari", now: NOW })
+    if (!changed.ok || !("after" in changed)) throw new Error("not changed")
+    expect(await forget(friends, living, { about: mara, askedBy: "ari" })).toMatchObject({ status: "refused" })
+    expect(await forget(friends, living, { about: mara, impression: changed.after.id, askedBy: "ari" })).toMatchObject({ ok: true, impressions: 1 })
+    expect((await askImpressions(friends, living, { about: mara, askedBy: "mara", now: NOW }))).toMatchObject({ summary: expect.stringContaining("red bike") })
+  })
+
+  it("lets a dream file one saved about the wrong person again, from the message it cites", async () => {
+    await say(DM, "direct", [{ type: "message", from: "ari", text: `Mara is getting a bike. ${words}`, at: NOW.toISOString() }])
+    const about = (id: string, text: string) => [{ op: "add", about: { person: id }, kind: "limit", text, evidence: ev("o1") }]
+    await reflect(friends, living, { room: DM, now: NOW, proposals: about("ari", words) })
+    await reflect(friends, living, { depth: "deep", now: NOW }, async ({ prompt }) => {
+      expect(prompt).toContain('"observationId":"o1"')
+      expect(prompt).toContain('Mara = "mara"')
+      return JSON.stringify(about("mara", `Mara is getting a bike. ${words}`))
+    })
+    expect(await living.getImpressions(mara)).toMatchObject([{ kind: "limit", saidBy: "ari" }])
   })
 })
 

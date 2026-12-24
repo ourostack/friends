@@ -36,7 +36,7 @@ import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
-import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect } from "../living"
+import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, resolveParty } from "../living"
 import type { LivingStore, ObserveEvent, RoomKind, Subject, Think, ThinkDepth } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
 import type { ProfileShareEnvelope } from "../share"
@@ -64,10 +64,10 @@ export interface LivingContext {
 }
 
 /** A person (`person`, a friend id) or a room (`room`, its id): the subject of an impression door. */
-function subjectArg(args: Args): Subject | DispatchResult {
+async function subjectArg(store: FriendStore, args: Args): Promise<Subject | DispatchResult> {
   const person = coerceOptionalString(args.person)?.trim()
   const room = coerceOptionalString(args.room)?.trim()
-  if (person && !room) return { person }
+  if (person && !room) return { person: await resolveParty(store, person) }
   if (room && !person) return { room }
   return { result: { ok: false, status: "invalid", message: "name exactly one subject: person (a friend id) or room (a room id)" }, isError: true }
 }
@@ -687,14 +687,14 @@ export async function dispatchTool(
 
     case "impressions": {
       if (!living) return NO_LIVING
-      const about = subjectArg(args)
+      const about = await subjectArg(store, args)
       if (isDispatchResult(about)) return about
       return outcome(await askImpressions(store, living.store, { about, askedBy: coerceOptionalString(args.askedBy) }))
     }
 
     case "correct": {
       if (!living) return NO_LIVING
-      const about = subjectArg(args)
+      const about = await subjectArg(store, args)
       if (isDispatchResult(about)) return about
       const evidence = parseMaybeJson<{ room: string; observationId: string }>(args.evidence) ?? (args.evidence as { room: string; observationId: string } | undefined)
       if (evidence !== undefined && (typeof evidence.room !== "string" || typeof evidence.observationId !== "string")) {
@@ -717,7 +717,7 @@ export async function dispatchTool(
 
     case "forget": {
       if (!living) return NO_LIVING
-      const about = subjectArg(args)
+      const about = await subjectArg(store, args)
       if (isDispatchResult(about)) return about
       return outcome(await forget(store, living.store, { about, impression: coerceOptionalString(args.impression), askedBy: coerceOptionalString(args.askedBy) }))
     }

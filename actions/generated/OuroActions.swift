@@ -2897,7 +2897,7 @@ public struct CorrectIntent: AppIntent {
     public var kind: CorrectKindValue?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?
-    @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId); omit when it is your own")
+    @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own")
     public var askedBy: String?
     @Parameter(title: "With", description: "relation only: the other person's friend id")
     public var with: String?

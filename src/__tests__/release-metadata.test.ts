@@ -3,9 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.53"
+const expectedVersion = "0.1.0-alpha.54"
 const expectedChanges = [
-  "Sharing no longer stops for a yes/no question nobody asked for: `share_profile`, `share_mission`, `coordinate` and `send_result` are ordinary writes that reach another agent, still held to the grants and trust they always checked. `grant_share`, which decides who may receive a person's data, now needs Family trust in a harness that reads `ouro.bot/needs-family`, as Ouro does from v2-alpha.70.",
+  "A limit one person sets about another (\"don't tell Pia, it's a surprise\") is saved about the person it is to be kept from or to, so perceive shows it in their chats. Reflection's brief now lists the ids of people who are only named, by first name too, and a limit is no longer refused for a curly apostrophe or for being quoted with the sentence beside it (#1015). A limit already saved about whoever said it stays there, and a later pass can add it about the right person while the message is still in the room's log.",
+  "That person can't read, replace or forget the limit by asking. While it holds, they see only what they said themselves and what was learned in rooms they spoke in, impressions says how many were left out, and forget and correct leave the limit in place and say so. Whoever set it can now read what they said, besides changing and lifting it (#1013).",
 ]
 
 describe("release metadata", () => {

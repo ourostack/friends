@@ -11,8 +11,8 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { IMPRESSION_KINDS, isImpressionKind, newImpression } from "./impressions"
-import { isWhereKind } from "./whereabouts"
+import { IMPRESSION_KINDS, isImpressionKind, newImpression, TELLS_ABOUT_OTHERS } from "./impressions"
+import { isWhereKind, names as mentions } from "./whereabouts"
 import { confirm, contradict, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
@@ -86,7 +86,7 @@ const SYSTEM = [
   "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
   "whereabouts is where someone said a person is (\"I'm in Portugal till the 22nd\": from/until when they gave dates; \"home in Denver\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Ari's wife; reach her through Ari\").",
-  "limit is a limit someone set, and its text must be their exact words, quoted from the evidence. Never turn a limit into where someone is or whether they can be reached.",
+  "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. If a current limit is about the wrong person, add it again about the right one, citing where it was said. Never turn a limit into where someone is or whether they can be reached.",
   "Return [] when nothing is worth remembering.",
 ].join(" ")
 
@@ -232,6 +232,11 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     }
   }
 
+  // Someone can be told about without speaking: "don't tell Pia" needs Pia's id.
+  const everyone = (await friends.listAll?.()) ?? []
+  const namedIn = (text: string[]) => everyone.filter((f) => f.name && [f.name, f.name.split(" ")[0]].some((name) => mentions(text.join("\n"), name)))
+  for (const { id } of namedIn(lines)) if (!subjects.some((s) => "person" in s && s.person === id)) subjects.push({ person: id })
+
   const impressions: Impression[] = []
   if (depth === "deep") impressions.push(...(await living.listImpressions()).slice(0, DEEP_IMPRESSIONS))
   else for (const subject of subjects) impressions.push(...(await living.getImpressions(subject)))
@@ -239,8 +244,9 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   for (const impression of impressions) {
     if (impression.doneAt) continue
     const who = "person" in impression.about ? `person ${JSON.stringify(impression.about.person)} (${await nameOf(impression.about.person)})` : `room ${JSON.stringify(impression.about.room)}`
-    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}`)
+    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (said in ${JSON.stringify(impression.evidence)})` : ""}`)
   }
+  for (const { id } of namedIn([...known, ...lines])) await nameOf(id)
 
   const people = [...names.entries()].filter(([id]) => id !== AGENT).map(([id, name]) => `${name} = ${JSON.stringify(id)}`)
   const prompt = [
@@ -328,7 +334,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
     if (p.op === "add") {
       const about = p.about as Record<string, unknown> | undefined
       const subject: Subject | null =
-        typeof about?.person === "string" ? { person: about.person } : typeof about?.room === "string" ? { room: about.room } : null
+        typeof about?.person === "string" ? { person: (await friends.get(about.person))?.id ?? about.person } : typeof about?.room === "string" ? { room: about.room } : null
       if (!subject) { reject("about must be { person } or { room }"); continue }
       if ("person" in subject ? !(await friends.get(subject.person)) : !(logs.has(subject.room) || (await living.getRoom(subject.room)))) {
         reject(`no ${subjectKey(subject).replace(":", " ")} is known`)
@@ -437,16 +443,21 @@ function isoTime(value: unknown): string | undefined {
 }
 
 const LIMIT_STAYS = "a limit stays in the words it was set in until whoever set it lifts it"
-const TELLS_ABOUT_OTHERS: ReadonlySet<string> = new Set(["friend", "family"])
 
-/** The sentence of a quote that is exactly `text` (ignoring case and end punctuation), as it was said; null when `text`
- * is only part of a sentence, or a quote cut short. */
+/** The sentence of a quote (or several in a row) that is exactly `text`, ignoring case, quotation marks, curly
+ * or straight apostrophes and end punctuation, as it was said; null when `text` is only part of a sentence, or a quote cut short. */
 function wholeSentence(text: string, evidence: readonly Evidence[]): string | null {
-  const bare = (sentence: string) => sentence.trim().replace(/[.!?;]+$/, "").trim()
-  const wanted = bare(text).toLowerCase()
+  const bare = (sentence: string) => sentence.replace(/^[\s"“”]+|[\s"“”.!?;]+$/g, "")
+  const sentences = (words: string) => words.split(/(?<=[.!?;])\s+|\n+/)
+  const plain = (words: string) => words.normalize("NFC").replace(/[‘’]/g, "'").toLowerCase()
+  const wanted = plain(bare(sentences(text).join(" ")))
   for (const quote of evidence.map((e) => e.quote).filter((q): q is string => q !== undefined)) {
     if (quote.length >= QUOTE_LIMIT) continue
-    for (const sentence of quote.split(/(?<=[.!?;])\s+|\n+/)) if (bare(sentence).toLowerCase() === wanted) return bare(sentence)
+    const said = sentences(quote)
+    for (const i of said.keys()) {
+      const run = bare(said.slice(i, i + sentences(text).length).join(" "))
+      if (plain(run) === wanted) return run
+    }
   }
   return null
 }

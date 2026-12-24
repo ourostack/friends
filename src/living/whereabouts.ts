@@ -46,6 +46,13 @@ export interface PersonWhereabouts {
 const PHYSICAL =
   /\b(home|house|apartment|physically|in person|unplug|plug(?:ged)? in|restart|reboot|power(?:ed)?|froze|frozen|freez\w*|stuck|unresponsive|mini|router|wi-?fi|modem|cable|door|doorbell|package|deliver\w*|pick(?:ed)? up|drop(?:ped)? off|keys?|lock(?:ed)?|leak\w*|heater|thermostat|plumber|electrician|feed|walk the dog|water the|garage|mail(?:box)?|button|screen)\b/i
 
+/** Whether a text names someone, as a whole word; anywhere in it for scripts that don't set words apart. */
+export function names(text: string, name: string): boolean {
+  const edge = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u.test(name) ? "" : "[\\p{L}\\p{N}_]"
+  const word = name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(edge ? `(?<!${edge})${word}(?!${edge})` : word, "iu").test(text.normalize("NFC"))
+}
+
 /** Whether the room's recent messages touch something physical. */
 export function touchesPhysical(observations: readonly Observation[], window = 10): boolean {
   return observations
@@ -84,7 +91,7 @@ export async function whereaboutsAround(
   const byName = new Map<string, FriendRecord>()
   for (const friend of everyone) {
     if (isAgent(friend) || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue
-    if (!new RegExp(`\\b${friend.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(recent)) continue
+    if (!names(recent, friend.name)) continue
     const key = friend.name.toLowerCase()
     const seen = byName.get(key)
     if (!seen || (TRUST_RANK[friend.trustLevel ?? ""] ?? 0) > (TRUST_RANK[seen.trustLevel ?? ""] ?? 0) || members.has(friend.id)) byName.set(key, friend)

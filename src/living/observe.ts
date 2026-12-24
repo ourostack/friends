@@ -58,7 +58,9 @@ const TYPES: ReadonlySet<string> = new Set<ObservationType>(["message", "reactio
 export async function resolveParty(store: FriendStore, raw: string): Promise<PartyRef> {
   const party = raw.trim()
   if (party === AGENT) return AGENT
-  if (await store.get(party)) return party
+  // A store may find someone by name; what is kept about them goes by their id.
+  const known = await store.get(party)
+  if (known) return known.id
   const colon = party.indexOf(":")
   if (colon > 0) {
     const provider = party.slice(0, colon)
