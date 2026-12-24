@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.56"
+const expectedVersion = "0.1.0-alpha.57"
 const expectedChanges = [
-  "Reflect applies the proposals it is given for a room with nothing new, instead of answering nothing_new and leaving them out. Examples in the action text, the reflection prompt, the README and the tests use made-up people.",
+  "Observe keeps a message once. One the room already has (same sender and messageId) changes nothing when it is told of again, as by an agent that restarted while answering it, so perceive no longer says a person asked twice (#1022).",
 ]
 
 describe("release metadata", () => {

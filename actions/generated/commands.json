@@ -424,7 +424,7 @@
     },
     {
       "name": "observe",
-      "summary": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone from when they write; a timeZone a sense reports is taken as stated. A Find My share in a message ([shared location: lat,lon ...]) becomes where the sender is, kept to about a kilometre and fading over a day. Looks senders up without creating them, and leaves trust as it is. Returns the observation ids, feedback found, follow-ups closed, whereabouts recorded from location shares, how many events await reflection (unreflected) and dreamDue.",
+      "summary": "Record room events, cheap and model-free: who spoke to whom, reactions, the agent choosing silence (rest), a follow-up done (followed_up). Tags feedback to the agent (thanks, calm_down, style_request, correction) by word list. Learns each known sender's time zone from when they write; a timeZone a sense reports is taken as stated. A Find My share in a message ([shared location: lat,lon ...]) becomes where the sender is, kept to about a kilometre and fading over a day. Looks senders up without creating them, and leaves trust as it is. A message told of again (same sender and messageId) changes nothing. Returns the new observation ids, feedback found, follow-ups closed, whereabouts recorded from location shares, how many events await reflection (unreflected) and dreamDue.",
       "effect": "private",
       "flags": {
         "room": {
