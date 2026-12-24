@@ -209,6 +209,18 @@ describe("observe", () => {
     expect(log.observations[3].text).toBeUndefined()
   })
 
+  it("keeps a message once, however often it is told of", async () => {
+    const asked: ObserveEvent = { type: "message", from: "theo", to: ["agent"], messageId: "m1", text: "thanks! still on for Sunday?" }
+    expect((await say([asked, asked])).recorded).toEqual(["o1"])
+    const before = [await living.getRoom(ROOM), await living.getRhythm("theo")]
+    const again = await say([asked], new Date(at(3)))
+    expect(again).toMatchObject({ recorded: [], feedback: [], closedFollowUps: [], unreflected: 1 })
+    expect([await living.getRoom(ROOM), await living.getRhythm("theo")]).toEqual(before)
+    // Someone else's message, a reaction to it and words with no id of their own are news.
+    const news = await say([{ ...asked, from: "pat" }, { type: "reaction", from: "theo", reaction: "heart", replyTo: "m1", messageId: "m1" }, { type: "message", from: "theo", text: "hi" }], new Date(at(4)))
+    expect(news.recorded).toEqual(["o2", "o3", "o4"])
+  })
+
   it("keeps the last 500 observations and counts what awaits reflection", async () => {
     await say(Array.from({ length: 510 }, (_, i) => ({ type: "message" as const, from: "juno", text: `m${i}`, at: at(i) })))
     const log = (await living.getRoom(ROOM))!

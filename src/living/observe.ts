@@ -108,7 +108,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     })),
   )
 
-  const recorded: Observation[] = []
+  let kept: { event: ObserveEvent; from: PartyRef; observation: Observation }[] = []
   const room = (await living.updateRoom(roomId, (current) => {
     const log: RoomLog = current ?? {
       id: roomId,
@@ -120,7 +120,10 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     }
     const observations = [...log.observations]
     let seq = log.seq
+    kept = []
     for (const { event, from, to } of resolved) {
+      // Told of again, as by a harness that restarted in the middle of answering it.
+      if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
       seq += 1
       const observation: Observation = {
         id: `o${seq}`,
@@ -141,8 +144,9 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
         if (signals.length > 0) observation.signals = signals
       }
       observations.push(observation)
-      recorded.push(observation)
+      kept.push({ event, from, observation })
     }
+    if (kept.length === 0) return log
     return {
       ...log,
       name: input.room.name ?? log.name,
@@ -152,13 +156,14 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       updatedAt: now.toISOString(),
     }
   }))!
+  const recorded = kept.map(({ observation }) => observation)
 
   // Each person's clock: their message times, and the zone their device reported. One write per person.
   const byPerson = new Map<string, Array<{ event: ObserveEvent; at: Date }>>()
-  for (const [index, { event, from }] of resolved.entries()) {
+  for (const { event, from, observation } of kept) {
     if (event.type !== "message" && !event.timeZone) continue
     const list = byPerson.get(from) ?? []
-    list.push({ event, at: new Date(recorded[index].at) })
+    list.push({ event, at: new Date(observation.at) })
     byPerson.set(from, list)
   }
   for (const [from, events] of byPerson) {
@@ -173,7 +178,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
   }
 
   const closedFollowUps = await closeFollowUps(living, recorded, now)
-  const whereabouts = await noteLocationShares(friends, living, roomId, resolved.map(({ event, from }, index) => ({ event, from, observation: recorded[index] })))
+  const whereabouts = await noteLocationShares(friends, living, roomId, kept)
   const lastReflected = room.lastReflectedAt ? Date.parse(room.lastReflectedAt) : -Infinity
   const unreflected = room.observations.filter((observation) => Date.parse(observation.at) > lastReflected).length
 
