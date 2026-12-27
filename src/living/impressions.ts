@@ -11,8 +11,8 @@ import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, shortHash, subjectKey } from "./join"
 import type { LivingStore } from "./store"
-import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
-import { AGENT } from "./types"
+import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
+import { AGENT, QUOTE_LIMIT } from "./types"
 import { isWhereKind } from "./kinds"
 
 export interface ImpressionView {
@@ -172,6 +172,17 @@ function impressionId({ about, kind, text, evidence }: { about: Subject; kind: I
   const quoted = evidence.filter((e) => e.quote?.includes(text))
   const from = (quoted.length > 0 ? quoted : evidence).map((e) => `${e.room} ${e.observationId}`).sort()
   return `i-${shortHash(JSON.stringify([subjectKey(about), kind, text, from]), 32)}`
+}
+
+/** An observation as the reason for an impression. */
+export function evidenceOf(room: string, { id, at, text }: Observation): Evidence {
+  return { room, observationId: id, at, ...(text ? { quote: text.slice(0, QUOTE_LIMIT) } : {}) }
+}
+
+/** An impression with more evidence, each observation once. */
+export function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
+  const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
+  return { ...impression, evidence: latest([...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))]) }
 }
 
 export function newImpression(input: {

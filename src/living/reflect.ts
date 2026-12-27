@@ -11,7 +11,7 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { IMPRESSION_KINDS, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS } from "./impressions"
+import { evidenceOf, IMPRESSION_KINDS, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, withEvidence } from "./impressions"
 import { secretOf } from "./kinds"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
@@ -93,6 +93,7 @@ const SYSTEM = [
   "Some of what you know rests on something temporary (a repair, a visit, a pause). When you add one of those, say in its text what it rests on (\"no deliveries while the lift is repaired\"), and when it stops if they gave a day. When observations say something temporary is over, go through every current impression, one by one, with the words it came from and when they were said, and end in one item all that rested on it, citing where they said so. Many never name it: something stopped, switched off, skipped, held back or done differently, said in the same talk as it began, rested on it too. Leave alone what holds for another reason, what would hold anyway even if it was first said in that time, and what rests on another part that goes on; when they say only that some of it is over, end only that. Never end something because it may be over or was due to be: someone has to have said it is.",
   "A follow_up keeps to every limit under Current limits and in these observations. Before you add one, check it against each: never one to tell, ask or hint at what a limit keeps back, to the person it is kept from or in a room they are in, and never one to do what a limit asks you not to. That stands even when they asked for it or you promised it: a promise a limit rules out isn't kept, and isn't a follow_up. When part of it is allowed, write only that part and leave the rest unmentioned; when none is, write none. A follow_up a limit only delays gets a dueAt after the limit's end. A limit about one person never stops a follow_up with anyone else, such as asking whoever set it about their own news.",
   "rule_out closes a current follow_up that a current limit doesn't allow; add the allowed part, if any, as a new one. Never write a follow_up listed as ruled out again, in any words.",
+  "end also closes a current follow_up that was overtaken: a newer observation shows that what it was to ask about or do was called off, settled or answered some other way, whoever said so. Cite that observation. Leave one that nobody has settled: not hearing about it, or its day having passed, settles nothing.",
   "Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
   "whereabouts is where someone said a person is (\"I'm in Ireland till the 9th\": from/until when they gave dates; \"home in Leeds\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Theo's sister; has his spare key\").",
@@ -338,6 +339,8 @@ async function describe(o: Observation, nameOf: (party: string) => Promise<strin
       return `${o.id} ${o.at} you followed up on ${o.impressionId}`
     case "ruled_out":
       return `${o.id} ${o.at} you closed ${o.impressionId}, ruled out by ${o.limitId}`
+    case "overtaken":
+      return `${o.id} ${o.at} you closed ${o.impressionId}, settled some other way${reply}${said}`
     default:
       return `${o.id} ${o.at} ${from}${to}${reply}${said}${signals}`
   }
@@ -374,7 +377,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const o = log?.observations.find((x) => x.id === observationId)
       if (!o) continue
       speakers.add(o.from)
-      evidence.push({ room, observationId, at: o.at, ...(o.text ? { quote: o.text.slice(0, QUOTE_LIMIT) } : {}) })
+      evidence.push(evidenceOf(room, o))
     }
     return { evidence: evidence.sort((a, b) => a.at.localeCompare(b.at)), speakers }
   }
@@ -503,10 +506,16 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       // One "it's over" ends all that rested on it, so each is judged by itself: one that has to stay keeps none of the rest.
       for (const id of ids) {
         const target = typeof id === "string" ? all.get(id) : undefined
-        if (!target || ended(target, now)) { reject(`${String(id)} is not one of the ids in the brief`); continue }
-        if (!canEnd(target)) { reject(target.kind === "limit" ? LIMIT_STAYS : `end is not for a ${target.kind}: ${id}`); continue }
-        // Said outright, it is theirs to end.
+        if (!target || target.doneAt || ended(target, now)) { reject(`${String(id)} is not one of the ids in the brief`); continue }
+        if (isWhereKind(target.kind)) { reject(target.kind === "limit" ? LIMIT_STAYS : `end is not for a ${target.kind}: ${id}`); continue }
         if (over <= began(target)) { reject(`${id} began after those words, so they can't end it`); continue }
+        // What the agent meant to do is its own to close, whoever settled it.
+        if (target.kind === "follow_up") {
+          await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, doneAt: now.toISOString(), overtakenBy: evidence.at(-1)!.observationId }, evidence) : item)))
+          applied.ended += 1
+          continue
+        }
+        // Said outright, it is theirs to end.
         const whose = target.saidBy ?? ("person" in target.about ? target.about.person : AGENT)
         if (target.basis === "stated" && !speakers.has(whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
         await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over, over }, evidence) : item)))
@@ -530,11 +539,6 @@ function saidAt(kind: string, sources: readonly (Evidence | Impression)[], now: 
  * both times stays so, and the rest wait to be marked with all of it in view. */
 function secretAgain(item: Impression, again?: boolean): boolean | undefined {
   return item.secret || again || (item.secret === false && again === false ? false : undefined)
-}
-
-function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
-  const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
-  return { ...impression, evidence: latest([...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))]) }
 }
 
 function isoTime(value: unknown): string | undefined {

@@ -9,7 +9,7 @@ export const AGENT: PartyRef = "agent"
 
 export type RoomKind = "group" | "direct"
 
-export type ObservationType = "message" | "reaction" | "rest" | "followed_up" | "ruled_out"
+export type ObservationType = "message" | "reaction" | "rest" | "followed_up" | "ruled_out" | "overtaken"
 
 /** Feedback a message carries, found by a small word list (no model). */
 export type FeedbackSignal = "thanks" | "calm_down" | "style_request" | "correction"
@@ -33,7 +33,7 @@ export interface Observation {
   text?: string
   reaction?: string
   signals?: FeedbackSignal[]
-  /** For `followed_up` and `ruled_out`: the follow-up impression it closes. */
+  /** For `followed_up`, `ruled_out` and `overtaken`: the follow-up impression it closes. */
   impressionId?: string
   /** For `ruled_out`: the limit that doesn't allow the follow-up. */
   limitId?: string
@@ -98,11 +98,13 @@ export interface Impression {
   saidAt?: string
   /** A follow-up's due time. */
   dueAt?: string
-  /** When a follow-up was closed: it was done, or `ruledOutBy` says a limit didn't allow it. */
+  /** When a follow-up was closed: it was done, or `ruledOutBy` or `overtakenBy` says why it wasn't. */
   doneAt?: string
   /** The limit (an impression id) a follow-up would have broken, so it was closed without being done. Kept while that
    * limit holds, so reflection doesn't write it again. */
   ruledOutBy?: string
+  /** For a follow-up closed because what it was about was settled some other way: the observation that says so. */
+  overtakenBy?: string
   /** Who told the agent: a friend id, or the person themselves for something a sense passed on. */
   saidBy?: PartyRef
   /** A limit: false when it is only how to treat the person ("don't text her"). True, or not known yet, it keeps

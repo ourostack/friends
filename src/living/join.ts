@@ -117,6 +117,8 @@ const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item
 /** Names a version of one impression among all of them. */
 const keyOf = (item: Impression) => `${rootOf(item)} ${versionOf(item)}`
 const pastOf = (item: Impression) => (item.past ?? []).map((version) => `${rootOf(item)} ${version}`)
+/** When a follow-up was closed, and why when it wasn't done. */
+const closingOf = ({ doneAt, ruledOutBy, overtakenBy }: Impression) => ({ doneAt, ruledOutBy, overtakenBy })
 const firstClosed = (a: Impression, b: Impression) => order(a.doneAt!, b.doneAt!) || byText(a, b)
 /** After any time. */
 const FOREVER = "~"
@@ -141,7 +143,7 @@ function joinCopies(all: readonly Impression[]): Impression {
   const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
   const closed = sorted.filter((item) => item.doneAt).sort(firstClosed)[0]
-  if (closed) Object.assign(joined, { doneAt: closed.doneAt, ruledOutBy: closed.ruledOutBy })
+  if (closed) Object.assign(joined, closingOf(closed))
   const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
   const since = sorted.map((item) => item.since).reduce(later, undefined)
   if (since) joined.since = since
@@ -239,7 +241,7 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
     if (unwanted.has(key) || lastTouched(item) <= (letGo.get(key) ?? "")) continue
     if (isShare(item) && lastForgottenShare !== undefined && item.lastConfirmedAt <= lastForgottenShare) continue
     const shut = closing(item)
-    versions.set(key, [...(versions.get(key) ?? []), shut ? { ...item, doneAt: shut.doneAt, ruledOutBy: shut.ruledOutBy } : item])
+    versions.set(key, [...(versions.get(key) ?? []), shut ? { ...item, ...closingOf(shut) } : item])
   }
   const joined = [...versions.values()].map(joinCopies)
     .filter((item) => lastSaid(item) > (replaced.get(keyOf(item)) ?? "") && !isOver(item))
