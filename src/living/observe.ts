@@ -7,7 +7,7 @@ import { isIdentityProvider } from "../types"
 import type { LivingStore } from "./store"
 import { feedbackSignals, isToAgent } from "./room-read"
 import type { FeedbackSignal, Observation, ObservationType, PartyRef, PersonRhythm, RoomKind, RoomLog } from "./types"
-import { AGENT, QUOTE_LIMIT, ROOM_LOG_LIMIT } from "./types"
+import { AGENT, QUOTE_LIMIT } from "./types"
 import { dreamDue } from "./rhythm"
 import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
@@ -15,11 +15,12 @@ import { isSafeRecordId } from "../util/safe-id"
 import { newImpression } from "./impressions"
 import { limitHolds } from "./math"
 import { observationId } from "./observation-id"
-import { waitingIn } from "./unread"
+import { newestObservations } from "./join"
+import { toldAfter, waitingIn } from "./unread"
 
 export interface ObserveEvent {
   type: ObservationType
-  /** ISO time it happened; defaults to now. */
+  /** ISO time it happened; defaults to now. Give the real time of one told late: it still counts as unread until now. */
   at?: string
   /** `agent`, a friend id, or `provider:externalId`. */
   from: string
@@ -127,9 +128,11 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     for (const { event, from, to } of resolved) {
       // Told of again, as by a harness that restarted in the middle of answering it.
       if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
+      const at = new Date(event.at ?? now).toISOString()
       const observation: Observation = {
         id: observationId(from, event, observations),
-        at: new Date(event.at ?? now).toISOString(),
+        at,
+        ...toldAfter(at, now, observations, log),
         type: event.type,
         from,
         ...(to && to.length > 0 ? { to } : {}),
@@ -154,7 +157,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       ...log,
       name: input.room.name ?? log.name,
       kind: input.room.kind ?? log.kind,
-      observations: observations.slice(-ROOM_LOG_LIMIT),
+      observations: newestObservations(observations),
     }
   }))!
   const recorded = kept.map(({ observation }) => observation)

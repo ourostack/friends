@@ -21,7 +21,7 @@ import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Evidence, Impression, ImpressionKind, Observation, RoomLog, Subject } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
-import { markRead, readUpTo, waitingIn } from "./unread"
+import { markRead, readUpTo, toldAt, waitingIn } from "./unread"
 
 export type ThinkDepth = "quick" | "deep"
 
@@ -217,7 +217,7 @@ interface Brief {
   room?: string
   observations: number
   logs: Map<string, RoomLog>
-  /** Per room, the time of the last observation the pass read. */
+  /** Per room, the last observation the pass read, by when it was told. */
   cutoff: Map<string, string>
 }
 
@@ -246,9 +246,9 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   const waiting = [...logs.values()].map((log) => ({ log, all: waitingIn(log) })).filter(({ all }) => all.length > 0)
   const share = Math.max(1, Math.floor(budget / waiting.length))
   for (const { log, all } of waiting) {
-    // Oldest first, and every observation of the last moment read, so what's left is all after the mark.
-    const until = all[Math.min(share, all.length) - 1].at
-    const fresh = all.filter((o) => o.at <= until)
+    // Those told first, and every one of the last moment read, so what's left is all after the mark.
+    const until = toldAt(all[Math.min(share, all.length) - 1])
+    const fresh = all.filter((o) => toldAt(o) <= until).sort((a, b) => a.at.localeCompare(b.at))
     observations += fresh.length
     cutoff.set(log.id, until)
     subjects.push({ room: log.id })

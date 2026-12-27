@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import type { Evidence, Impression, LivingState, Observation, PersonRhythm, RoomLog, Subject } from "./types"
 import { lastSaid } from "./math"
 import { DEFAULT_DREAM_EVERY_HOURS, EVIDENCE_LIMIT, ROOM_LOG_LIMIT } from "./types"
+import { toldAt } from "./unread"
 
 /** The last line of every file. It never changes, so what is added always goes before it. */
 const END = '{"id":"end"}]'
@@ -337,7 +338,8 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
     // Marked by its id as well, so that what quotes it can tell.
     if (over && !gone.has(line.id)) gone.set(line.id, over.forgotten)
     const known = observations.get(line.id)
-    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || byText(x, y))[0] : line)
+    // The copy that heard it first can have answered it, even when the other was given an earlier time for it.
+    observations.set(line.id, known ? [known, line].sort((x, y) => order(toldAt(x), toldAt(y)) || order(x.at, y.at) || byText(x, y))[0] : line)
   }
   const kept = [...observations.values()].filter((o) => !gone.has(o.id))
   return {
@@ -350,7 +352,8 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
 /** What covers an observation of a room, when everything about someone or the room was forgotten. */
 const wipes = (o: Observation, room: string, wiped: readonly Wiped[]) => newTo(o, wiped).find((all) => o.at <= all.forgotten && (all.id === `person:${o.from}` || all.id === `room:${room}`))
 
-const newestObservations = (all: readonly Observation[]) => [...all].sort((a, b) => order(a.at, b.at)).slice(-ROOM_LOG_LIMIT)
+/** The ones told last, in the order they happened. */
+export const newestObservations = (all: readonly Observation[]) => [...all].sort((a, b) => order(toldAt(a), toldAt(b))).slice(-ROOM_LOG_LIMIT).sort((a, b) => order(a.at, b.at))
 
 export function roomLines({ room: { id, observations, ...head }, timeZoneAt, forgotten }: StoredRoom): RoomLine[] {
   return [{ room: id, ...head, ...(timeZoneAt ? { timeZoneAt } : {}) }, SPACER, ...newestObservations(observations), ...forgotten]
