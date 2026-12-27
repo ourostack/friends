@@ -95,7 +95,7 @@ type GoneLine = ForgottenImpression | LetGoImpression
 
 const isImpression = (line: ImpressionLine): line is Impression => "text" in line
 const isShare = (item: Impression) => item.source === "shared_location"
-const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
+export const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
 const lastTouched = (item: Impression) => later(item.lastConfirmedAt, item.lastContradictedAt)!
 const newestFirst = (a: Impression, b: Impression) => order(lastTouched(b), lastTouched(a)) || byText(a, b)
 
@@ -112,7 +112,20 @@ const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source,
   JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other])
 
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
-const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
+export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
+
+/** A competing wording can go before the first sync, so it never got an id of its own. Restating
+ * from the same evidence puts every retired version in past, even when two were concurrent. Only
+ * a single retired version can safely be recognised as the current wording or its predecessor. */
+export function hadOtherWording(item: Impression, gone: readonly GoneLine[]): boolean {
+  const retired = new Set<string>()
+  for (const line of gone) {
+    if (line.of === item.id) return true
+    if (line.id === item.id && "letGo" in line) for (const version of line.versions) retired.add(version)
+  }
+  const [only] = retired
+  return retired.size > 1 || (only !== undefined && only !== versionOf(item) && !item.past?.includes(only))
+}
 
 /** Names a version of one impression among all of them. */
 const keyOf = (item: Impression) => `${rootOf(item)} ${versionOf(item)}`
