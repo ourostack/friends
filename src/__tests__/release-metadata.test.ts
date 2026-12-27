@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.59"
 const expectedChanges = [
   "Reflection ends what rested on something temporary once someone says it is over (#1059). One \"we're back to normal\" now ends every norm that came out of a pause, in the quick pass too, and they are no longer shown. What would hold anyway stays, and so does what rests on another part that goes on. Something said outright ends only when whoever said it says it is over.",
-  "Briefs show the words each impression came from and when they were said, and list what is already over until the next deep pass, so that pass can end what an earlier one missed. reflect's proposals take end, with impressions and evidence, and its result counts ended. A norm can have a from and until, for one with a stated last day.",
+  "Briefs show the words each impression came from and when they were said, and list what a quick pass ended until the next deep pass, which can then end what it missed. Words from a room the pass isn't reading are left out. reflect's proposals take end, with impressions and evidence, and its result counts ended. An impression keeps the first words it came from however often it is confirmed, and a merge keeps who said it.",
 ]
 
 describe("release metadata", () => {

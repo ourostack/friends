@@ -88,7 +88,7 @@ const SYSTEM = [
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}, {"op":"rule_out","impression":follow_up id,"limit":limit id}, {"op":"end","impressions":[ids],"evidence":[...]}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "follow_up is something to ask about later (a trip, an interview, a hard week).",
-  "Some of what you know rests on something temporary (a repair, a visit, a pause). When you add one of those, say in its text what it rests on (\"no deliveries while the lift is repaired\"), and give until only when they gave the day it stops. When observations say something temporary is over, go through every current impression, one by one, with the words it came from and when they were said, and end in one item all that rested on it, citing where they said so. Many never name it: something stopped, switched off, skipped, held back or done differently, said in the same talk as it began, rested on it too. Leave alone what holds for another reason, what would hold anyway even if it was first said in that time, and what rests on another part that goes on; when they say only that some of it is over, end only that. Never end something because it may be over or was due to be: someone has to have said it is.",
+  "Some of what you know rests on something temporary (a repair, a visit, a pause). When you add one of those, say in its text what it rests on (\"no deliveries while the lift is repaired\"), and when it stops if they gave a day. When observations say something temporary is over, go through every current impression, one by one, with the words it came from and when they were said, and end in one item all that rested on it, citing where they said so. Many never name it: something stopped, switched off, skipped, held back or done differently, said in the same talk as it began, rested on it too. Leave alone what holds for another reason, what would hold anyway even if it was first said in that time, and what rests on another part that goes on; when they say only that some of it is over, end only that. Never end something because it may be over or was due to be: someone has to have said it is.",
   "A follow_up keeps to every limit under Current limits and in these observations. Before you add one, check it against each: never one to tell, ask or hint at what a limit keeps back, to the person it is kept from or in a room they are in, and never one to do what a limit asks you not to. That stands even when they asked for it or you promised it: a promise a limit rules out isn't kept, and isn't a follow_up. When part of it is allowed, write only that part and leave the rest unmentioned; when none is, write none. A follow_up a limit only delays gets a dueAt after the limit's end. A limit about one person never stops a follow_up with anyone else, such as asking whoever set it about their own news.",
   "rule_out closes a current follow_up that a current limit doesn't allow; add the allowed part, if any, as a new one. Never write a follow_up listed as ruled out again, in any words.",
   "Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
@@ -198,6 +198,16 @@ function ended(impression: Impression, now: Date): boolean {
   return canEnd(impression) && !inSpan(impression, now) && !upcoming(impression, now)
 }
 
+/** Where someone said it is over: none for one that ran out on a day it was given. */
+function lastWord(impression: Impression): Evidence | undefined {
+  return impression.evidence.find((e) => e.at === impression.validUntil)
+}
+
+/** When the first words it came from were said. */
+function began(impression: Impression): string {
+  return impression.evidence.map((e) => e.at).sort()[0] ?? impression.formedAt
+}
+
 /** A room's observations no pass has read, oldest first. */
 function waitingIn(room: RoomLog | null): Observation[] {
   const { lastReflectedAt = "", observations = [] } = room ?? {}
@@ -274,23 +284,22 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   const known: string[] = []
   const limits: string[] = []
   // In the order they were said, so what came out of one talk stands together.
-  const firstSaid = (item: Impression) => item.evidence[0]?.at ?? item.formedAt
-  for (const impression of impressions.sort((a, b) => firstSaid(a).localeCompare(firstSaid(b)))) {
+  for (const impression of impressions.sort((a, b) => began(a).localeCompare(began(b)))) {
     const span = [impression.validFrom && `from ${impression.validFrom}`, impression.validUntil && `until ${impression.validUntil}`].filter(Boolean).join(" ")
     const list = impression.kind === "limit" ? limits : known
     // Only the words it came from say what it rests on, so a pass can tell when that is over (#1059).
-    const source = canEnd(impression) ? impression.evidence.find((e) => e.quote) : undefined
+    // Words from a room this pass isn't reading stay there.
+    const source = canEnd(impression) ? impression.evidence.find((e) => e.quote && logs.has(e.room)) : undefined
     const origin = source ? ` (${[`from ${JSON.stringify(source.quote)}, said ${source.at.slice(0, 16)}Z`, span && `holds ${span}`].filter(Boolean).join(", ")})` : ""
     list.push(`- ${impression.id} about ${await aboutWhom(impression.about)}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (${impression.saidBy ? `set by ${await nameOf(impression.saidBy)}, whose words these are, ` : ""}${span ? `holds ${span}, ` : ""}secret ${impression.secret ?? "unknown"}, said in ${JSON.stringify(impression.evidence)})` : origin}`)
   }
   const closed: string[] = []
   for (const item of all) if (ruledOut(item, all, now)) closed.push(`- about ${await aboutWhom(item.about)}: ${item.text} (ruled out by ${item.ruledOutBy})`)
-  // Kept until the next deep pass, which lets them go: whatever an earlier pass missed can still be ended with them.
+  // What a quick pass ended is kept until the next deep pass, so whatever it missed can still be ended with it.
   const over: string[] = []
   for (const item of all) {
-    if (!ended(item, now) || !inBrief(item)) continue
-    const last = item.evidence.at(-1)
-    over.push(`- about ${await aboutWhom(item.about)}: ${item.text} (over since ${item.validUntil}${last ? `, last word on it ${JSON.stringify(last)}` : ""})`)
+    const word = lastWord(item)
+    if (word && logs.has(word.room) && inBrief(item) && ended(item, now)) over.push(`- about ${await aboutWhom(item.about)}: ${item.text} (over: ${JSON.stringify(word)})`)
   }
   for (const { id } of namedIn([...known, ...limits, ...lines])) await nameOf(id)
 
@@ -412,13 +421,11 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (!("person" in subject)) { reject(`${kind} is about a person`); continue }
         if (!stated) { reject(`a ${kind} needs one person who said it, cited: the person themselves, or someone trusted as friend or family`); continue }
         extra.saidBy = teller
-        if (kind === "whereabouts") extra.source = "said"
-      }
-      if (kind !== "follow_up") {
         const from = isoTime(p.from)
         const until = isoTime(p.until)
         if (from) extra.validFrom = from
         if (until) extra.validUntil = until
+        if (kind === "whereabouts") extra.source = "said"
       }
       if (kind === "relation") {
         const other = typeof p.with === "string" ? await friends.get(p.with) : null
@@ -460,14 +467,15 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }
       if (items.some((item) => item.kind === "limit")) { reject(LIMIT_STAYS); continue }
       const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : keep.text
+      const outright = keep.basis === "stated" ? keep : items.find((item) => item.basis === "stated")
       const merged: Impression = {
         ...keep,
         text,
-        basis: items.some((item) => item.basis === "stated") ? "stated" : keep.basis,
+        ...(outright ? { basis: outright.basis, saidBy: outright.saidBy } : {}),
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
         confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
         lastConfirmedAt: saidAt(keep.kind, items, now).toISOString(),
-        evidence: items.flatMap((item) => item.evidence).slice(-EVIDENCE_LIMIT),
+        evidence: latest(items.flatMap((item) => item.evidence)),
       }
       const gone = new Set(rest.map((item) => item.id))
       await update(keep.about, (list) => list.filter((item) => !gone.has(item.id)).map((item) => (item.id === keep.id ? merged : item)))
@@ -503,9 +511,10 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (!target || ended(target, now)) { reject(`${String(id)} is not one of the ids in the brief`); continue }
         if (!canEnd(target)) { reject(target.kind === "limit" ? LIMIT_STAYS : `end is not for a ${target.kind}: ${id}`); continue }
         // Said outright, it is theirs to end.
+        if (over <= began(target)) { reject(`${id} began after those words, so they can't end it`); continue }
         const whose = target.saidBy ?? ("person" in target.about ? target.about.person : AGENT)
-        if (target.basis === "stated" && [...speakers].some((s) => s !== whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
-        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validUntil: over }, evidence) : item)))
+        if (target.basis === "stated" && !speakers.has(whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
+        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over }, evidence) : item)))
         applied.ended += 1
       }
     } else {
@@ -529,7 +538,12 @@ function secretAgain(item: Impression, again?: boolean): boolean | undefined {
 
 function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
   const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
-  return { ...impression, evidence: [...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))].slice(-EVIDENCE_LIMIT) }
+  return { ...impression, evidence: latest([...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))]) }
+}
+
+/** The first evidence, which says what it came from, and the latest. */
+function latest(evidence: Evidence[]): Evidence[] {
+  return evidence.length > EVIDENCE_LIMIT ? [evidence[0], ...evidence.slice(1 - EVIDENCE_LIMIT)] : evidence
 }
 
 function isoTime(value: unknown): string | undefined {

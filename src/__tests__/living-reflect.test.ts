@@ -676,10 +676,10 @@ describe("the server borrows the client's model through MCP sampling", () => {
 })
 
 describe("what rested on something temporary ends with it (#1059)", () => {
-  const norm = async (about: { person: string } | { room: string }, text: string, observationId: string, more: Record<string, unknown> = {}) => {
-    const r = await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "add", about, kind: "norm", text, evidence: ev(observationId), ...more }] })
+  const norm = async (about: { person: string } | { room: string }, text: string, observationId: string) => {
+    const r = await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "add", about, kind: "norm", text, evidence: ev(observationId) }] })
     expect(r).toMatchObject({ applied: { added: 1 }, rejected: [] })
-    return (await living.getImpressions(about)).find((i) => i.text === text && !i.validUntil?.startsWith("2026-12-21"))!.id
+    return (await living.getImpressions(about)).find((i) => i.text === text && !i.validUntil)!.id
   }
   const later = days(1.5)
   const over = async () => {
@@ -728,7 +728,7 @@ describe("what rested on something temporary ends with it (#1059)", () => {
       proposals: [
         { op: "end", impressions: [theirs, id(told), id(mine), guess, id(limit), followUp, "i-none", 7], evidence: ev("o6") },
         { op: "end", impressions: [theirs], evidence: [...ev("o5"), ...ev("o6")] },
-        { op: "end", impressions: [theirs, id(told)], evidence: ev("o5") },
+        { op: "end", impressions: [id(told)], evidence: ev("o5") },
         { op: "end", impressions: [], evidence: ev("o5") },
         { op: "end", evidence: ev("o5") },
         { op: "end", impressions: [id(mine)] },
@@ -746,7 +746,6 @@ describe("what rested on something temporary ends with it (#1059)", () => {
       { index: 0, reason: `end is not for a follow_up: ${followUp}` },
       { index: 0, reason: "i-none is not one of the ids in the brief" },
       { index: 0, reason: "7 is not one of the ids in the brief" },
-      { index: 1, reason: `${theirs} ${outright}` },
       ...[3, 4, 5].map((index) => ({ index, reason: "end needs impression ids from the brief, and evidence: where someone said it is over" })),
     ])
   })
@@ -754,7 +753,7 @@ describe("what rested on something temporary ends with it (#1059)", () => {
   it("lists what is over until the next deep pass lets it go, and starts afresh when it begins again", async () => {
     const a = await norm({ room: ROOM }, "No rehearsals", "o1")
     const b = await norm({ room: ROOM }, "The lights stay off", "o3")
-    // Someone's own word with an end that has come, and no message to cite for it.
+    // This one ran out on the day it was given: nobody said anything is over, so it is no reason to end more.
     await correctImpression(friends, living, { about: { person: "theo" }, kind: "norm", text: "Rings first", until: "2026-12-21T00:00:00Z", now: T0 })
     await over()
     await correctImpression(friends, living, { about: { person: "sam" }, kind: "norm", text: "Elsewhere", now: T0 })
@@ -772,22 +771,54 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     const { think, asked } = lane([])
     await reflect(friends, living, { now: later }, think)
     const section = asked[0].prompt.split("# Already over")[1].split("# Observations")[0]
-    expect(section).toContain(`about room ${JSON.stringify(ROOM)}: No rehearsals (over since ${days(1).toISOString()}, last word on it {"room":${JSON.stringify(ROOM)},"observationId":"o5"`)
-    expect(section).toContain("Rings first (over since 2026-12-21T00:00:00.000Z)")
+    expect(section).toContain(`about room ${JSON.stringify(ROOM)}: No rehearsals (over: {"room":${JSON.stringify(ROOM)},"observationId":"o5"`)
+    expect(asked[0].prompt).not.toContain("Rings first")
     expect((await living.getImpressions({ room: ROOM })).filter((i) => i.text === "No rehearsals")).toHaveLength(1)
     await say([{ type: "message", from: "juno", text: "Morning", at: days(1.6).toISOString() }], days(1.7))
     await reflect(friends, living, { room: ROOM, now: days(1.7) }, think)
     expect(asked[1].prompt).not.toContain("# Already over")
   })
 
-  it("holds a norm for the days it was given", async () => {
-    await norm({ room: ROOM }, "No calls this week", "o1", { from: "2026-12-20", until: "2026-12-24" })
-    const { think, asked } = lane([])
+  it("never lets old words end something newer, and ends what hasn't started", async () => {
     await over()
+    const again = await norm({ room: ROOM }, "No rehearsals", "o6")
+    const plan = await correctImpression(friends, living, { about: { room: ROOM }, kind: "norm", text: "No calls", askedBy: "juno", from: "2026-12-25", now: T0 })
+    const planned = plan.ok && "after" in plan ? plan.after.id : ""
+    const r = await reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions: [again], evidence: ev("o5") }, { op: "end", impressions: [planned], evidence: ev("o6") }] })
+    expect(r).toMatchObject({ applied: { ended: 1 }, rejected: [{ index: 0, reason: `${again} began after those words, so they can't end it` }] })
+    const calls = await perceive(friends, living, { room: ROOM, now: days(6) })
+    expect(calls.ok && calls.text).not.toContain("No calls")
+  })
+
+  it("keeps the first words it came from, and who said it when it is merged", async () => {
+    const guess = await norm({ room: ROOM }, "Quiet evenings", "o1")
+    const told = await correctImpression(friends, living, { about: { room: ROOM }, kind: "norm", text: "No noise at night", askedBy: "theo", now: T0 })
+    const said = told.ok && "after" in told ? told.after.id : ""
+    await say(Array.from({ length: 9 }, (_, i) => ({ type: "message" as const, from: "juno", text: `Hush ${i}`, at: at(10 + i) })), days(0.5))
+    await reflect(friends, living, { room: ROOM, now: days(0.5), proposals: [
+      { op: "confirm", impression: guess, evidence: Array.from({ length: 9 }, (_, i) => ev(`o${5 + i}`)[0]) },
+      { op: "merge", impressions: [guess, said] },
+    ] })
+    const [merged] = await living.getImpressions({ room: ROOM })
+    expect(merged).toMatchObject({ basis: "stated", saidBy: "theo" })
+    expect(merged.evidence).toHaveLength(8)
+    expect(merged.evidence[0].quote).toBe("I'm auditioning for a play on Friday")
+    expect(merged.evidence.at(-1)!.quote).toBe("Hush 8")
+  })
+
+  it("leaves words from a room it isn't reading out of the brief", async () => {
+    await observe(friends, living, { room: { id: "theo-1to1", name: "Theo", kind: "direct" }, events: [{ type: "message", from: "theo", text: "Between us, no visitors while I pack", at: at(5) }], now: T0 })
+    const add = { op: "add", about: { person: "theo" }, kind: "norm", evidence: [{ room: "theo-1to1", observationId: "o1" }] }
+    await reflect(friends, living, { room: "theo-1to1", now: T0, proposals: [{ ...add, text: "Takes no visitors" }, { ...add, text: "Sees nobody" }] })
+    await observe(friends, living, { room: { id: "theo-1to1", kind: "direct" }, events: [{ type: "message", from: "theo", text: "Between us, all packed", at: at(9) }], now: T0 })
+    const sees = (await living.getImpressions({ person: "theo" })).find((i) => i.text === "Sees nobody")!.id
+    await reflect(friends, living, { room: "theo-1to1", now: days(0.1), proposals: [{ op: "end", impressions: [sees], evidence: [{ room: "theo-1to1", observationId: "o2" }] }] })
+    const { think, asked } = lane([])
     await reflect(friends, living, { room: ROOM, now: later }, think)
-    expect(asked[0].prompt).toContain("said 2026-12-20T16:00Z, holds from 2026-12-20T00:00:00.000Z until 2026-12-24T00:00:00.000Z)")
-    expect(await shown()).toContain("No calls this week")
-    const after = await perceive(friends, living, { room: ROOM, now: days(5) })
-    expect(after.ok && after.text).not.toContain("No calls this week")
+    expect(asked[0].prompt).toContain("Takes no visitors")
+    expect(asked[0].prompt).not.toContain("Between us")
+    await reflect(friends, living, { now: later }, think)
+    expect(asked[1].prompt).toContain("Between us, no visitors while I pack")
+    expect(asked[1].prompt).toContain("Sees nobody (over: ")
   })
 })
