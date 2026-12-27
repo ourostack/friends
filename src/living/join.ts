@@ -113,6 +113,13 @@ const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source,
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
 export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
 
+/** A competing wording can go before the first sync, so it never got an id of its own. Letting go
+ * of this wording or a predecessor, on the other hand, isn't evidence of a split. */
+export function hadOtherWording(item: Impression, gone: readonly GoneLine[]): boolean {
+  const version = versionOf(item)
+  return gone.some((line) => line.of === item.id || (line.id === item.id && "letGo" in line && line.versions.some((v) => v !== version && !item.past?.includes(v))))
+}
+
 /** Names a version of one impression among all of them. */
 const keyOf = (item: Impression) => `${rootOf(item)} ${versionOf(item)}`
 const pastOf = (item: Impression) => (item.past ?? []).map((version) => `${rootOf(item)} ${version}`)
@@ -248,21 +255,12 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   const kept = joined.filter((item) => !isShare(item) || item === share)
 
   const taken = new Set(forgotten.map((line) => line.id))
-  const originals = new Map<string, Impression>()
   const named = new Map<Impression, Impression>()
   for (const item of [...kept].sort(newestFirst)) {
     const own = { ...item }
     for (let n = 1; taken.has(own.id); n++) Object.assign(own, { id: `${rootOf(item)}-${versionOf(item)}${n > 1 ? `-${n}` : ""}`, of: rootOf(item) })
-    if (!own.of) originals.set(own.id, own)
     taken.add(own.id)
     named.set(item, own)
-  }
-  // A competing wording can go before the first sync, so it never got an id of its own. A dream that
-  // let go of this wording or one it replaced, on the other hand, isn't evidence of a split.
-  for (const line of [...named.values(), ...gone]) {
-    const original = originals.get(rootOf(line))
-    if (!original) continue
-    if (line.of || ("letGo" in line && line.versions.some((v) => v !== versionOf(original) && !original.past?.includes(v)))) original.split = true
   }
   return { impressions: kept.map((item) => named.get(item)!), gone }
 }

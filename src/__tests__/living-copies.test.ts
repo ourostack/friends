@@ -6,9 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileLivingStore, askImpressions, correctImpression, forget, observe, reflect, restate } from "../index"
+import { FileLivingStore, correctImpression, forget, observe, reflect, restate } from "../index"
 import type { Impression, ObserveEvent } from "../index"
-import { newImpression } from "../living/impressions"
+import { askImpressions, newImpression } from "../living/impressions"
 import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
 import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
@@ -346,7 +346,7 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(await forget(a.friends, a.living, { about: PAT, impression: "i-limit", askedBy: "pat" })).toMatchObject({ ok: true, impressions: 1 })
   })
 
-  it("still checks a bare id when the competing wording expired and a dream let it go before the first sync", async () => {
+  it.each(["expired first", "live first"])("still checks a bare id when the competing wording expired and a dream let it go before the first sync (%s)", async (order) => {
     await shared(limit())
     const who = { about: PAT, askedBy: "pat" }
     const early = await correctImpression(a.friends, a.living, { ...who, replaces: "i-limit", text: "no calls during lunch", now: new Date(at(1)), until: at(5) })
@@ -354,12 +354,16 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     if (!early.ok || !("after" in early) || !late.ok || !("after" in late)) throw new Error("expected two wordings")
     const id = early.after.id
     expect(await dream(a, 10)).toMatchObject({ letGo: 1 })
-    expect(sync(a, b)).toEqual([])
+    expect(order === "expired first" ? sync(a, b) : sync(b, a)).toEqual([])
+    expect(await a.thinks()).toEqual(["likes early starts", late.after.text])
+    const file = a.file("_impressions", readdirSync(a.file("_impressions"))[0])
+    const before = readFileSync(file, "utf8")
+    expect(before).not.toContain('"split"')
     const lifted = await forget(a.friends, a.living, { ...who, impression: id })
     const corrected = await correctImpression(b.friends, b.living, { ...who, replaces: id, text: "no calls on Mondays" })
     const stale = { ok: false, status: "stale", choices: [{ id, text: late.after.text, version: late.after.version }] }
     expect([lifted, corrected]).toMatchObject([stale, stale])
-    expect(await a.thinks()).toEqual(["likes early starts", late.after.text])
+    expect(readFileSync(file, "utf8")).toBe(before)
     expect(await b.thinks()).toEqual(await a.thinks())
     expect(await forget(a.friends, a.living, { ...who, impression: id, version: late.after.version })).toMatchObject({ ok: true, impressions: 1 })
   })

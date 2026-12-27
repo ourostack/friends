@@ -8,11 +8,13 @@ import * as fsPromises from "node:fs/promises"
 import * as path from "node:path"
 
 import type { ImpressionLine, RhythmLine, RoomLine, StateLine, StoredRhythm, StoredRoom, Total, Wiped, Zone } from "./join"
-import { addedTo, blankCount, changedImpressions, changedRoom, citedId, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, olderRoom, parseLines, renderLines, rhythmLines, roomLines, shortHash, subjectKey, totalCount } from "./join"
+import { addedTo, blankCount, changedImpressions, changedRoom, citedId, hadOtherWording, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, olderRoom, parseLines, renderLines, rhythmLines, roomLines, shortHash, subjectKey, totalCount } from "./join"
 import type { Impression, LivingState, PersonRhythm, RoomLog, Subject } from "./types"
 import { isSafeRecordId } from "../util/safe-id"
 
 export { subjectKey }
+
+type ChangeImpressions = (impressions: Impression[], hadOtherWording?: (item: Impression) => boolean) => Impression[]
 
 export interface LivingStore {
   getRoom(id: string): Promise<RoomLog | null>
@@ -22,8 +24,9 @@ export interface LivingStore {
   getImpressions(subject: Subject): Promise<Impression[]>
   listImpressions(): Promise<Impression[]>
   /** Read, change and write one subject's impressions as one step. An empty list removes them. What went was forgotten;
-   * with `why` "let go", reflection only let it fade, so another copy that has heard more since can keep it. */
-  updateImpressions(subject: Subject, change: (impressions: Impression[]) => Impression[], why?: "let go"): Promise<Impression[]>
+   * with `why` "let go", reflection only let it fade, so another copy that has heard more since can keep it.
+   * Stores that sync copies can tell the callback if a competing wording has already gone. */
+  updateImpressions(subject: Subject, change: ChangeImpressions, why?: "let go"): Promise<Impression[]>
   getState(): Promise<LivingState>
   putState(state: LivingState): Promise<void>
   getRhythm(friendId: string): Promise<PersonRhythm | null>
@@ -108,11 +111,12 @@ export class FileLivingStore implements LivingStore {
     return (await Promise.all((await this.files(this.impressionsDir)).map((file) => this.impressions(file, rooms)))).flat()
   }
 
-  updateImpressions(subject: Subject, change: (impressions: Impression[]) => Impression[], why?: "let go"): Promise<Impression[]> {
+  updateImpressions(subject: Subject, change: ChangeImpressions, why?: "let go"): Promise<Impression[]> {
     const file = this.impressionsFile(subject)
     return this.serial(file, async () => {
       const { impressions, gone } = await this.loadImpressions(file, new Map())
-      const changed = joinImpressions(changedImpressions(impressions, change(impressions), gone, new Date().toISOString(), why === "let go", await this.wiped()))
+      const next = change(impressions, (item) => hadOtherWording(item, gone))
+      const changed = joinImpressions(changedImpressions(impressions, next, gone, new Date().toISOString(), why === "let go", await this.wiped()))
       const lines = [...changed.impressions, ...changed.gone]
       if (lines.length > 0) await this.write(file, renderLines(lines))
       return changed.impressions

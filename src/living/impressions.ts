@@ -205,7 +205,7 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
   const held = current.filter((item) => typeof may !== "function" || !may(item))
   const named = current.find((item) => item.id === id)
   if (id) {
-    const split = named?.split || named?.of || current.some((item) => item.of === id)
+    const split = named?.of || current.some((item) => item.of === id)
     if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action, now)
   }
 
@@ -213,8 +213,8 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
   const snapshot = named && JSON.stringify(current)
   const update = async (change: (list: Impression[]) => Impression[]) => {
     let moved: string | undefined
-    const saved = await living.updateImpressions(about, (list) => {
-      if (named && JSON.stringify(list) !== snapshot) {
+    const saved = await living.updateImpressions(about, (list, hadOtherWording) => {
+      if (named && (JSON.stringify(list) !== snapshot || (version === undefined && hadOtherWording?.(named)))) {
         moved = rootOf(named)
         return list
       }
