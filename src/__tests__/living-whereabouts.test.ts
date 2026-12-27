@@ -13,7 +13,7 @@ import {
   correctImpression,
   forget,
   inSpan,
-    parseSharedLocation,
+  parseSharedLocation,
   perceive,
   reflect,
   strengthAt,
