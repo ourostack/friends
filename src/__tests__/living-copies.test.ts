@@ -472,6 +472,85 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await agree()
   })
 
+  const QUIET = "No calls after six."
+  const learns = (copy: Copy, minutes: number, observationId: string) =>
+    reflect(copy.friends, copy.living, { room: ROOM, now: new Date(at(minutes)), proposals: [{ op: "add", about: PAT, kind: "limit", text: QUIET, evidence: [{ room: ROOM, observationId }], secret: false }] })
+  const limits = async (copy: Copy) => (await copy.living.getImpressions(PAT)).filter((item) => item.kind === "limit")
+
+  it("makes one limit of what both learned from one message, so lifting it lifts it on both", async () => {
+    for (const copy of [a, b]) {
+      await copy.say([{ type: "message", from: "pat", text: QUIET, messageId: "m1", at: at(1) }], 1)
+      await learns(copy, copy === a ? 2 : 3, (await copy.living.getRoom(ROOM))!.observations[1].id)
+    }
+    const [learned] = await limits(a)
+    expect(await forget(a.friends, a.living, { about: PAT, impression: learned.id, askedBy: "pat" })).toMatchObject({ ok: true })
+    expect(sync(a, b)).toEqual([])
+    expect(await limits(b)).toEqual([])
+    await agree()
+  })
+
+  it("lifts or replaces every copy of a limit that was said twice", async () => {
+    for (const lift of [true, false]) {
+      for (const [copy, minutes] of [[a, 1], [b, 2]] as const) {
+        const messageId = `${lift} ${minutes}`
+        await copy.say([{ type: "message", from: "pat", text: QUIET, messageId, at: at(minutes) }], minutes)
+        await learns(copy, 5, (await copy.living.getRoom(ROOM))!.observations.find((o) => o.messageId === messageId)!.id)
+      }
+      expect(sync(a, b)).toEqual([])
+      const [first, ...others] = await limits(a)
+      expect(others).toHaveLength(1)
+      if (lift) await forget(a.friends, a.living, { about: PAT, impression: first.id, askedBy: "pat" })
+      else await correctImpression(a.friends, a.living, { about: PAT, text: "No calls after seven.", replaces: first.id, askedBy: "pat" })
+      expect(sync(a, b)).toEqual([])
+      expect((await limits(b)).map((item) => item.text)).toEqual(lift ? [] : ["No calls after seven."])
+    }
+  })
+
+  it("keeps what is heard and learned after someone was forgotten, though it was sent or said before", async () => {
+    await a.friends.put("vera", { ...(person as object), id: "vera", name: "Vera" } as never)
+    await a.say([{ type: "message", from: "vera", text: "Don't tell Pat about the party.", at: at(1) }], 1)
+    await forget(a.friends, a.living, { about: PAT, now: new Date(at(10)) })
+    await a.say([{ type: "message", from: "pat", text: "Never call me after six.", at: at(9) }], 11)
+    expect(sync(a, b)).toEqual([])
+    const seen = (await a.living.getRoom(ROOM))!.observations
+    expect(seen.map((o) => o.text)).toEqual(["Don't tell Pat about the party.", "Never call me after six."])
+    const proposals = seen.map((o) => ({ op: "add", about: PAT, kind: "limit", text: o.text, evidence: [{ room: ROOM, observationId: o.id }], secret: true }))
+    expect(await reflect(a.friends, a.living, { room: ROOM, proposals, now: new Date(at(12)) })).toMatchObject({ applied: { added: 2 } })
+    expect(sync(a, b)).toEqual([])
+    expect((await limits(b)).map((item) => item.text)).toEqual(["Don't tell Pat about the party", "Never call me after six"])
+    // One copy only confirmed it, not knowing: joined, it is still known to come after.
+    const [known] = await limits(b)
+    const { since: _since, ...unknowing } = known
+    expect(joinImpressions([known, { ...unknowing, confirmations: 3 }], [{ id: "person:pat", forgotten: at(10) }]).impressions).toMatchObject([{ since: at(10), confirmations: 3 }])
+    await agree()
+    await forget(b.friends, b.living, { about: PAT, askedBy: "pat", now: new Date(at(20)) })
+    expect(sync(a, b)).toEqual([])
+    expect((await limits(a)).map((item) => item.saidBy)).toEqual(["vera"])
+  })
+
+  it("keeps what two dreams merged each their own way, but not a dream's words for what was forgotten", async () => {
+    await shared(thought("x", { id: "i-x" }), thought("y", { id: "i-y" }), thought("getting divorced", { id: "i-divorce" }), thought("a hard month", { id: "i-month" }))
+    const merge = (copy: Copy, impressions: string[], text?: string) => reflect(copy.friends, copy.living, { depth: "deep", proposals: [{ op: "merge", impressions, text }], now: new Date(at(3)) })
+    await merge(a, ["i-x", "i-y"])
+    await merge(b, ["i-y", "i-x"], "x")
+    await merge(b, ["i-month", "i-divorce"], "getting divorced, a hard month")
+    await drop(a, "i-month")
+    expect(sync(a, b)).toEqual([])
+    const left = await a.thinks()
+    expect(left).toContain("x")
+    expect(left).not.toContain("getting divorced, a hard month")
+    await agree()
+  })
+
+  it("keeps a follow-up ruled out when its limit was reworded here and lifted there", async () => {
+    await shared(limit(), thought("call on Sunday", { id: "i-call", kind: "follow_up", doneAt: at(1), ruledOutBy: "i-limit" }))
+    await drop(a, "i-limit")
+    await change(b, "i-limit", { text: "no calls at all" })
+    expect(sync(a, b)).toEqual([])
+    expect(await dream(a, 5)).toMatchObject({ letGo: 0 })
+    expect((await a.living.getImpressions(PAT)).map((item) => item.id)).toContain("i-call")
+  })
+
   it("knows how far each copy read, when both read on by themselves", async () => {
     const think = async () => "[]"
     await a.say([{ type: "message", from: "pat", text: "a says", at: at(5) }], 5)
@@ -494,6 +573,12 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await dream(a, 5)
     expect(sync(a, b)).toEqual([])
     expect(await a.living.getState()).toEqual({ dreamEveryHours: 0, lastDreamAt: at(5) })
+    // Chosen last, though it was this copy's rhythm already.
+    await reflect(b.friends, b.living, { every: "6h" })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await reflect(a.friends, a.living, { every: "off" })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.living.getState()).toMatchObject({ dreamEveryHours: 0 })
   })
 })
 

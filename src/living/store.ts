@@ -93,7 +93,7 @@ export class FileLivingStore implements LivingStore {
       const stored = await this.loadRoom(file)
       const next = change(stored?.room ?? null)
       if (next === null) return stored?.room ?? null
-      const changed = joinRoom(roomLines(changedRoom(stored, next, new Date().toISOString(), this.copy)))!
+      const changed = joinRoom(roomLines(changedRoom(stored, next, new Date().toISOString(), this.copy, await this.wiped())))!
       await this.write(file, renderLines(roomLines(changed)))
       return changed.room
     })
@@ -112,7 +112,7 @@ export class FileLivingStore implements LivingStore {
     const file = this.impressionsFile(subject)
     return this.serial(file, async () => {
       const { impressions, gone } = await this.loadImpressions(file, new Map())
-      const changed = joinImpressions(changedImpressions(impressions, change(impressions), gone, new Date().toISOString(), why === "let go"))
+      const changed = joinImpressions(changedImpressions(impressions, change(impressions), gone, new Date().toISOString(), why === "let go", await this.wiped()))
       const lines = [...changed.impressions, ...changed.gone]
       if (lines.length > 0) await this.write(file, renderLines(lines))
       return changed.impressions
@@ -127,8 +127,9 @@ export class FileLivingStore implements LivingStore {
     return this.serial(this.statePath, async () => {
       const { every, state } = await this.loadState()
       const lines: StateLine[] = lastDreamAt ? [{ lastDreamAt }] : []
-      // Only a rhythm someone chose is written, so one copy's default never replaces what was set on the other.
-      if (dreamEveryHours !== state.dreamEveryHours) lines.unshift({ dreamEveryHours, setAt: new Date().toISOString() })
+      // Only a rhythm someone chose is written, not the one a dream carries along, so one copy's default never replaces
+      // what was set on the other.
+      if (dreamEveryHours !== state.dreamEveryHours || lastDreamAt === state.lastDreamAt) lines.unshift({ dreamEveryHours, setAt: new Date().toISOString() })
       else if (every) lines.unshift(every)
       await this.write(this.statePath, renderLines(lines))
     })
@@ -260,7 +261,9 @@ export class FileLivingStore implements LivingStore {
     const [text, beside] = [await this.text(file), await this.text(olderFile(file))]
     const lines = this.parsed(file, text ?? "", (t) => parseLines<RhythmLine>(t))
     const found = readRhythm(beside ?? "{}")
-    if (found.timeZone) lines.push({ ...zoneFields(found), setAt: Date.parse(found.updatedAt ?? "") ? new Date(found.updatedAt!).toISOString() : "" })
+    const setAt = Date.parse(found.updatedAt ?? "") ? new Date(found.updatedAt!).toISOString() : ""
+    // One of the same time is friends' own, which git may have mixed with another.
+    if (found.timeZone && !lines.some((line) => "setAt" in line && line.setAt === setAt)) lines.push({ ...zoneFields(found), setAt })
     if (Object.keys(found).some((key) => MOVED.test(key))) {
       const { utcHourCounts, messages = 0, activeDays = 0, lastDay, lastSeenAt } = found
       const whole = Array.isArray(utcHourCounts) && utcHourCounts.length === 24

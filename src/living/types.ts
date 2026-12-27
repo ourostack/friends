@@ -35,6 +35,8 @@ export interface Observation {
   limitId?: string
   /** Which copy of the agent heard it, when a store that several share says so. */
   by?: string
+  /** Heard by a copy that already knew everything about them was forgotten at this time, so that doesn't cover it. */
+  since?: string
 }
 
 export interface RoomLog {
@@ -111,6 +113,10 @@ export interface Impression {
   with?: string
   /** The versions of it this one replaced, so another copy's older one can't come back. */
   past?: string[]
+  /** What a dream merged into this one, so that its words go when any of that is forgotten. */
+  from?: string[]
+  /** Formed by a copy that already knew everything about them was forgotten at this time, so that doesn't cover it. */
+  since?: string
   /** The impression this was a version of, when two copies changed one differently and both stayed. */
   of?: string
   evidence: Evidence[]

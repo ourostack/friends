@@ -183,7 +183,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 
 /** Whether a follow-up was closed because of a limit that still holds. */
 function ruledOut(impression: Impression, all: readonly Impression[], now: Date): boolean {
-  return impression.ruledOutBy !== undefined && all.some((item) => item.id === impression.ruledOutBy && limitHolds(item, now))
+  return impression.ruledOutBy !== undefined && all.some((item) => (item.id === impression.ruledOutBy || item.of === impression.ruledOutBy) && limitHolds(item, now))
 }
 
 interface Brief {
@@ -417,10 +417,11 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const ids = Array.isArray(p.impressions) ? p.impressions.filter((id): id is string => typeof id === "string") : []
       const items = ids.map((id) => all.get(id)).filter((item): item is Impression => item !== undefined && !item.doneAt)
       if (items.length < 2 || items.length !== ids.length) { reject("merge needs two or more impression ids from the brief"); continue }
-      const [keep, ...rest] = items
+      // The same one is kept whichever way round they are named, as two copies of the agent might.
+      const [keep, ...rest] = [...items].sort((a, b) => (a.id < b.id ? -1 : 1))
       if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }
       if (items.some((item) => item.kind === "limit")) { reject(LIMIT_STAYS); continue }
-      const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : keep.text
+      const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : items[0].text
       const merged: Impression = {
         ...keep,
         text,

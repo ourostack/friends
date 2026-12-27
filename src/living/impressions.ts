@@ -9,6 +9,7 @@ import { bandOf, confirm, inSpan, movedOn, startStrength, strengthAt, upcoming }
 import { resolveParty } from "./observe"
 import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
+import { shortHash, subjectKey } from "./join"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, EVIDENCE_LIMIT } from "./types"
@@ -162,6 +163,17 @@ export function sameText(a: string, b: string): boolean {
   return normal(a) === normal(b)
 }
 
+/** Two that say one thing, as when two copies of the agent each heard it. */
+const saysSame = (a: Impression, b: Impression) => a.kind === b.kind && a.saidBy === b.saidBy && a.with === b.with && sameText(a.text, b.text)
+
+/** The same for the same words out of the same message, so what two copies of the agent both learned is one impression. */
+function impressionId({ about, kind, text, evidence }: { about: Subject; kind: ImpressionKind; text: string; evidence: Evidence[] }): string {
+  if (evidence.length === 0) return `i-${randomUUID()}`
+  const quoted = evidence.filter((e) => e.quote?.includes(text))
+  const from = (quoted.length > 0 ? quoted : evidence).map((e) => `${e.room} ${e.observationId}`).sort()
+  return `i-${shortHash(JSON.stringify([subjectKey(about), kind, text, from]), 32)}`
+}
+
 export function newImpression(input: {
   about: Subject
   kind: ImpressionKind
@@ -173,7 +185,7 @@ export function newImpression(input: {
   extra?: Partial<Pick<Impression, "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
-    id: `i-${randomUUID()}`,
+    id: impressionId(input),
     about: input.about,
     kind: input.kind,
     text: input.text,
@@ -278,7 +290,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (input.replaces && !replaced) return { ok: false, status: "not_found", message: `no impression '${input.replaces}' about this subject; call impressions to see their ids` }
   const may = await mayAccess(friends, living, input.about, input.askedBy, now, "change")
   const held = current.filter((impression) => typeof may !== "function" || !may(impression))
-  if (replaced && held.includes(replaced)) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
+  const heldIds = new Set(held.map((impression) => impression.id))
+  if (replaced && heldIds.has(replaced.id)) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
   const kind = input.kind ?? replaced?.kind ?? (input.secret === undefined ? "trait" : "limit")
   let withId: string | undefined
   if (kind === "relation") {
@@ -323,7 +336,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     status = replaced ? "corrected" : "added"
   }
   await living.updateImpressions(input.about, (list) => [
-    ...list.filter((impression) => impression.id !== replaced?.id && impression.id !== after.id),
+    ...list.filter((impression) => impression.id !== after.id && !(replaced && (impression.id === replaced.id || (saysSame(impression, replaced) && !heldIds.has(impression.id))))),
     after,
   ])
   emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status, kind } })
@@ -418,7 +431,8 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   // Whoever said something about someone else can take back that one thing: "you can text Vera now".
   const may = await mayAccess(friends, living, input.about, input.askedBy, now, input.impression ? "change" : "forget_all")
   if (typeof may !== "function") return may
-  const asked = input.impression ? current.filter((impression) => impression.id === input.impression) : current
+  const named = current.find((impression) => impression.id === input.impression)
+  const asked = input.impression ? current.filter((impression) => named && (impression === named || saysSame(impression, named))) : current
   if (input.impression && asked.length === 0) return { ok: false, status: "not_found", message: `no impression '${input.impression}' about this subject; call impressions to see their ids` }
   const doomed = asked.filter(may)
   const held = current.filter((impression) => !may(impression))

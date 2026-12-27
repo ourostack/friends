@@ -133,7 +133,8 @@ Two copies of one agent can share these through git. Each `.jsonl` file has one 
 adds a `.gitattributes` to the friends directory that has git keep both sides' lines. The next read joins
 them: what each copy heard or came to think is kept, and what either forgot stays forgotten. When both
 changed what one impression says, both versions stay. Each file is also one JSON array, so any harness can
-read it, and someone's time zone stays in `_rhythms/<friendId>.json`, where a harness can also set it.
+read it. Someone's time zone stays in `_rhythms/<friendId>.json`, where a harness can also set it, with
+`updatedAt` moved to the time it did.
 
 - **Update every copy together.** An older version can't read the new files. Sync all copies first, then
   update them: something only one copy had forgotten, and hadn't synced yet, comes back from the other.
