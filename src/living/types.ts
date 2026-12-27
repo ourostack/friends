@@ -49,6 +49,8 @@ export interface RoomLog {
   id: string
   name?: string
   kind: RoomKind
+  /** The latest complete membership supplied by the harness, including an empty roster. */
+  roster?: { members: string[]; updatedAt: string }
   /** The room's own time zone, when someone stated it; otherwise its members' zones speak for it. */
   timeZone?: string
   /** The observations friends was told of last, at most ROOM_LOG_LIMIT, in the order they happened. */

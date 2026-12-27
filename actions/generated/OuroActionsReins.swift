@@ -202,7 +202,7 @@ extension ReinsAction {
         ReinsAction("recordInteraction", "Record interaction", input: RecordInteractionInput.self) { input in _ = try await RecordInteractionAction.run(input) }
     }
 
-    /// Upsert group: Link a group's participants to it and remember them.
+    /// Upsert group: Remember a group's participants or replace its current roster.
     public static func upsertGroup() -> ReinsAction {
         ReinsAction("upsertGroup", "Upsert group", input: UpsertGroupInput.self) { input in _ = try await UpsertGroupAction.run(input) }
     }

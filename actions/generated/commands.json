@@ -196,7 +196,7 @@
     },
     {
       "name": "upsert-group",
-      "summary": "Upsert shared-group participant context: link each participant to the group, promoting human strangers to acquaintances while keeping a2a-agent or kind='agent' participants as agent-peer at stranger.",
+      "summary": "Upsert shared-group participant context. With replaceMembers true, replace the complete roster without changing trust; otherwise link each participant and promote human strangers to acquaintances, keeping agent peers at stranger.",
       "effect": "private",
       "flags": {
         "group-external-id": {
@@ -208,6 +208,10 @@
           "type": "string",
           "description": "participants [{ provider, externalId, displayName?, kind? }], as JSON.",
           "required": true
+        },
+        "replace-members": {
+          "type": "boolean",
+          "description": "replace the complete current roster without changing trust; participants must include everyone, or be empty"
         }
       }
     },

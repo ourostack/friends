@@ -471,20 +471,22 @@ export async function dispatchTool(
     case "upsert_group": {
       const groupExternalId = coerceString(args.groupExternalId).trim()
       const participants = listArg(args.participants, isGroupParticipant)
-      if (groupExternalId === "" || participants === INVALID_LIST) {
+      if (groupExternalId === "" || participants === INVALID_LIST || (args.replaceMembers !== undefined && typeof args.replaceMembers !== "boolean") || (args.replaceMembers === true && participants === undefined)) {
         return {
           result: {
             ok: false,
             status: "invalid",
-            message: `upsert_group needs a non-empty groupExternalId and participants [{ provider, externalId, displayName?, kind? }] with provider one of ${IDENTITY_PROVIDER_LIST}`,
+            message: `upsert_group needs a non-empty groupExternalId and participants [{ provider, externalId, displayName?, kind? }] with provider one of ${IDENTITY_PROVIDER_LIST}; replaceMembers must be boolean and requires the complete participants list`,
           },
           isError: true,
         }
       }
+      if (args.replaceMembers === true && !living) return NO_LIVING
       const results = await upsertGroupContextParticipants({
         store,
         participants: (participants as GroupContextParticipant[] | undefined) ?? [],
         groupExternalId,
+        ...(args.replaceMembers === true ? { roster: living!.store } : {}),
       })
       return { result: results, isError: false }
     }

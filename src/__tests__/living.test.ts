@@ -147,6 +147,32 @@ describe("authoritative group roster", () => {
     const empty = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
     expect(empty.ok && empty.members).toEqual([])
   })
+
+  it("only brings nonmembers into whereabouts when named or needed by a room follow-up", async () => {
+    await friends.put("lee", person("lee", "Lee"))
+    await say([{ type: "message", from: "theo", text: "hello", at: at(0) }])
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1theo" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "relation", with: "lee", text: "knows Lee", askedBy: "theo", now: T0 })
+    const quiet = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!quiet.ok) throw new Error("not ok")
+    expect(quiet.whereabouts.map((person) => person.name)).toEqual(["Theo"])
+
+    await say([{ type: "message", from: "theo", text: "Is Lee home?", at: at(2) }])
+    const named = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
+    if (!named.ok) throw new Error("not ok")
+    expect(named.whereabouts.map((person) => [person.name, person.present])).toEqual([["Theo", true], ["Lee", false]])
+
+    await living.updateImpressions({ person: "lee" }, (items) => [...items, {
+      ...newImpression({ about: { person: "lee" }, kind: "follow_up", text: "ask Lee about the trip", basis: "stated", evidence: [{ room: ROOM, observationId: "o1", at: at(0) }], now: T0 }),
+      saidBy: "theo",
+    }])
+    await say(Array.from({ length: 10 }, (_, index) => ({ type: "message" as const, from: "theo", text: "hello", at: at(index + 4) })))
+    const planned = await perceive(friends, living, { room: ROOM, now: new Date(at(15)) })
+    if (!planned.ok) throw new Error("not ok")
+    expect(planned.whereabouts.map((person) => person.name)).toEqual(["Theo", "Lee"])
+  })
 })
 
 describe("memory math", () => {

@@ -1185,8 +1185,10 @@ extension RecordInteractionButton where Label == Text {
 
 public struct UpsertGroupInput: Codable, Sendable, Hashable {
     public var groupExternalId: String
-    public init(groupExternalId: String) {
+    public var replaceMembers: Bool?
+    public init(groupExternalId: String, replaceMembers: Bool? = nil) {
         self.groupExternalId = groupExternalId
+        self.replaceMembers = replaceMembers
     }
 }
 
@@ -1195,7 +1197,7 @@ public struct UpsertGroupOutput: Codable, Sendable, Hashable {
     }
 }
 
-/// Upsert group: Link a group's participants to it and remember them.
+/// Upsert group: Remember a group's participants or replace its current roster.
 @MainActor
 public enum UpsertGroupAction {
     public static let id = "upsert_group"
@@ -1235,7 +1237,7 @@ public enum UpsertGroupAction {
 
 public struct UpsertGroupIntent: AppIntent {
     public static let title: LocalizedStringResource = "Upsert group"
-    public static let description = IntentDescription("Link a group's participants to it and remember them.")
+    public static let description = IntentDescription("Remember a group's participants or replace its current roster.")
 
     @Parameter(title: "Group", description: "the group's external id")
     public var groupExternalId: String
@@ -1282,7 +1284,7 @@ public struct UpsertGroupButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "Link a group's participants to it and remember them."))
+        .accessibilityHint(Text(verbatim: "Remember a group's participants or replace its current roster."))
     }
 
     /// One press, from any origin, with this button's input. A failure goes to UpsertGroupAction.failed.

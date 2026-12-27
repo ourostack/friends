@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { AgentMeta, FriendRecord, IdentityProvider, TrustLevel } from "./types"
+import type { LivingStore } from "./living/store"
 
 const CURRENT_SCHEMA_VERSION = 1
 
@@ -85,13 +86,14 @@ function createAcquaintanceRecord(
   participant: GroupContextParticipant,
   groupExternalId: string,
   linkedAt: string,
+  rosterOnly = false,
 ): FriendRecord {
   const name = normalizeDisplayName(participant.externalId, participant.displayName)
   return {
     id: randomUUID(),
     name,
-    role: "acquaintance",
-    trustLevel: "acquaintance",
+    role: rosterOnly ? "stranger" : "acquaintance",
+    trustLevel: rosterOnly ? "stranger" : "acquaintance",
     connections: [],
     externalIds: [
       {
@@ -99,7 +101,7 @@ function createAcquaintanceRecord(
         externalId: participant.externalId,
         linkedAt,
       },
-      createGroupExternalId(participant.provider, groupExternalId, linkedAt),
+      ...(!rosterOnly ? [createGroupExternalId(participant.provider, groupExternalId, linkedAt)] : []),
     ],
     tenantMemberships: [],
     toolPreferences: {},
@@ -115,6 +117,7 @@ function createAgentRecord(
   participant: GroupContextParticipant,
   groupExternalId: string,
   linkedAt: string,
+  rosterOnly = false,
 ): FriendRecord {
   const name = normalizeDisplayName(participant.externalId, participant.displayName)
   return {
@@ -129,7 +132,7 @@ function createAgentRecord(
         externalId: participant.externalId,
         linkedAt,
       },
-      createGroupExternalId(participant.provider, groupExternalId, linkedAt),
+      ...(!rosterOnly ? [createGroupExternalId(participant.provider, groupExternalId, linkedAt)] : []),
     ],
     tenantMemberships: [],
     toolPreferences: {},
@@ -148,6 +151,7 @@ export async function upsertGroupContextParticipants(input: {
   participants: GroupContextParticipant[]
   groupExternalId: string
   now?: () => string
+  roster?: LivingStore
 }): Promise<GroupContextUpsertResult[]> {
   emitNervesEvent({
     component: "friends",
@@ -174,8 +178,8 @@ export async function upsertGroupContextParticipants(input: {
 
     if (!existing) {
       const created = isAgentParticipant(participant)
-        ? createAgentRecord(participant, groupExternalId, linkedAt)
-        : createAcquaintanceRecord(participant, groupExternalId, linkedAt)
+        ? createAgentRecord(participant, groupExternalId, linkedAt, !!input.roster)
+        : createAcquaintanceRecord(participant, groupExternalId, linkedAt, !!input.roster)
       await input.store.put(created.id, created)
       results.push({
         friendId: created.id,
@@ -183,13 +187,20 @@ export async function upsertGroupContextParticipants(input: {
         trustLevel: created.trustLevel!,
         created: true,
         updated: false,
-        addedGroupExternalId: true,
+        addedGroupExternalId: !input.roster,
       })
       continue
     }
 
     const hasGroupExternalId = existing.externalIds.some((externalId) => externalId.externalId === groupExternalId)
     const isAgent = isAgentParticipant(participant, existing)
+    if (input.roster) {
+      results.push({
+        friendId: existing.id, name: existing.name, trustLevel: existing.trustLevel ?? "stranger",
+        created: false, updated: false, addedGroupExternalId: false,
+      })
+      continue
+    }
     const promoteToAcquaintance = shouldPromoteToAcquaintance(existing, participant)
     const needsAgentShape = isAgent && (existing.kind !== "agent" || existing.agentMeta === undefined)
     // Fall back to stranger when trustLevel is missing so writing the record never normalizes it to friend.
@@ -235,6 +246,14 @@ export async function upsertGroupContextParticipants(input: {
       updated,
       addedGroupExternalId: !hasGroupExternalId,
     })
+  }
+
+  if (input.roster) {
+    const updatedAt = now()
+    await input.roster.updateRoom(groupExternalId, (room) => ({
+      ...(room ?? { id: groupExternalId, kind: "group" as const, observations: [], createdAt: updatedAt }),
+      roster: { members: [...new Set(results.map((result) => result.friendId))], updatedAt },
+    }))
   }
 
   emitNervesEvent({

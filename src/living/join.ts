@@ -331,6 +331,7 @@ export interface StoredRoom {
 function joinHeads(a: RoomHead, b: RoomHead): RoomHead {
   const [first, second] = [a, b].sort((x, y) => order(y.timeZoneAt ?? "", x.timeZoneAt ?? "") || byText(x, y))
   const [brief] = [a, b].sort((x, y) => order(x.briefedUntil ?? "", y.briefedUntil ?? "") || byText(x, y))
+  const [roster] = [a, b].filter((head) => head.roster).sort((x, y) => order(y.roster!.updatedAt, x.roster!.updatedAt) || byText(x.roster, y.roster))
   return {
     ...second,
     ...first,
@@ -339,6 +340,7 @@ function joinHeads(a: RoomHead, b: RoomHead): RoomHead {
     lastReflectedAt: earlier(a.lastReflectedAt, b.lastReflectedAt),
     briefedUntil: brief.briefedUntil,
     briefed: brief.briefed,
+    ...(roster ? { roster: roster.roster } : {}),
     ...(a.read || b.read ? { read: latestOf(a.read, b.read) } : {}),
   }
 }

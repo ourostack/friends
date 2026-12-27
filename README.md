@@ -407,7 +407,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `list_friends` | List friends, optionally filtered by trust / kind and limited. |
 | `save_note` | Save a friend's name, a tool preference, or a general note (with `override`). |
 | `record_interaction` | Accumulate token usage and/or append a shared-mission outcome. |
-| `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances. |
+| `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances, or replace its roster without changing trust. |
 | `set_trust` | Set a friend's trust level (mirrored onto `role`). |
 | `link_identity` | Link an external identity, merging any orphan record that holds it. |
 | `unlink_identity` | Remove an external identity from a friend. |
@@ -477,6 +477,14 @@ Trust is **assigned, not guessed**:
   and its bundle, so they are never a stranger.
 - A **shared group** (a group chat) promotes its participants from `stranger` to `acquaintance` —
   the agent now knows them *through* a context it trusts (`upsertGroupContextParticipants`).
+  To report membership without assigning trust, the harness instead calls
+  `upsert_group` with `{ "groupExternalId": "<room id>", "participants": [{ "provider": "<identity provider>", "externalId": "<participant id>", "displayName": "<optional name>", "kind": "human" }], "replaceMembers": true }`.
+  Send the complete current roster (excluding the agent itself), including `participants: []` for an empty room,
+  whenever it changes and before `perceive`. This requires a rooms-and-impressions store. Existing trust stays
+  unchanged, and newly discovered people start as strangers. `perceive` treats that roster as authoritative,
+  marks members with no retained message as not having spoken, and shows nonmembers in whereabouts only when
+  named in recent messages or connected to an open follow-up for the room. Without `replaceMembers`, the
+  existing additive, trust-promoting behavior remains.
 
 ### Consent-gated sharing
 
