@@ -30,7 +30,7 @@ export interface ObserveEvent {
   /** For the agent's own message or rest: the messages it had read since its last one, by `messageId` or observation id.
    * It then settles those alone, whatever order friends is told in. Lists add up, and one told again adds to its list, so
    * a message with a `messageId` stays owed until one names it. Without a list, and for a message with no `messageId`, it
-   * settles all that friends was told of before it. */
+   * settles all that friends was told of before it, so a harness that sends lists sends one every time. */
   read?: string[]
   messageId?: string
   text?: string
