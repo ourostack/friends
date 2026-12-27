@@ -20,7 +20,8 @@ import { toldAfter, waitingIn } from "./unread"
 
 export interface ObserveEvent {
   type: ObservationType
-  /** ISO time it happened; defaults to now. Give the real time of one told late: it still counts as unread until now. */
+  /** ISO time it happened; defaults to now. Give the real time of one told late: it still counts as unread until now.
+   * A time later than now counts as now. */
   at?: string
   /** `agent`, a friend id, or `provider:externalId`. */
   from: string
@@ -116,6 +117,11 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     })),
   )
 
+  // Nothing friends is told of is still to happen: a later time is from a clock that runs ahead (#1068). It counts as now,
+  // or as just before the next event, so a question stays before its answer.
+  const times = input.events.map((event) => Date.parse(event.at ?? now.toISOString()))
+  for (let i = times.length - 1; i >= 0; i--) if (times[i] > now.getTime()) times[i] = Math.min(now.getTime(), (times[i + 1] ?? Infinity) - 1)
+
   let kept: { event: ObserveEvent; from: PartyRef; observation: Observation }[] = []
   const room = (await living.updateRoom(roomId, (current) => {
     const log: RoomLog = current ?? {
@@ -126,10 +132,10 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     }
     const observations = [...log.observations]
     kept = []
-    for (const { event, from, to } of resolved) {
+    for (const [index, { event, from, to }] of resolved.entries()) {
       // Told of again, as by a harness that restarted in the middle of answering it.
       if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
-      const at = new Date(event.at ?? now).toISOString()
+      const at = new Date(times[index]).toISOString()
       const observation: Observation = {
         id: observationId(from, event, observations),
         at,

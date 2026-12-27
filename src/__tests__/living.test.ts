@@ -15,7 +15,7 @@ import {
   feedbackSignals,
   forget,
   keepUp,
-  observe,
+  observe as observeAt, reflect,
   perceive,
   strengthAt,
   parseEvery,
@@ -31,6 +31,7 @@ import {
   isTimeZone,
   noteActivity,
 } from "../index"
+import { observe } from "./_told"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../index"
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
@@ -486,6 +487,39 @@ describe("a message friends is told of late (#1066)", () => {
     const { observations } = (await living.getRoom(ROOM))!
     await tell(message("agent", 4, "red is gone", { replyTo: observations.find((o) => o.text?.includes("red"))!.id }))
     expect((await now()).owed).toEqual([])
+  })
+
+  it("keeps the order of one call when its times are still to come (#1068)", async () => {
+    const say = (...events: ObserveEvent[]) => observeAt(friends, living, { room: { id: ROOM, kind: "group" }, events, now: new Date(at(2)) })
+    const owed = async () => {
+      const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
+      return picture.ok && picture.now.owed.map((o) => o.quote)
+    }
+    await say(message("jo", 5, "any news?", { to: ["agent"] }), message("agent", 1, "not yet"))
+    expect(await owed()).toEqual([])
+    await say(message("jo", 6, "and now?", { to: ["agent"] }), { type: "rest", from: "agent" })
+    expect(await owed()).toEqual([])
+    // A follow-up is settled by the later of two that are both still to come.
+    const { recorded } = (await say(message("jo", 7, "ask me about the hike", { messageId: "m-1" }), message("jo", 8, "the hike is off", { messageId: "m-2" }))) as { recorded: string[] }
+    await reflect(friends, living, { room: ROOM, now: new Date(at(3)), proposals: [{ op: "add", about: { room: ROOM }, kind: "follow_up", text: "Ask Jo about the hike", evidence: [{ room: ROOM, observationId: recorded[0] }] }] })
+    const [followUp] = await living.getImpressions({ room: ROOM })
+    expect(await say({ type: "overtaken", from: "agent", impressionId: followUp.id, replyTo: "m-2" })).toMatchObject({ closedFollowUps: [followUp.id] })
+  })
+
+  it("takes a time that is still to come as now, so an answer clears it and reflection goes on (#1068)", async () => {
+    const say = (minute: number, event: ObserveEvent) => observeAt(friends, living, { room: { id: ROOM, kind: "group" }, events: [event], now: new Date(at(minute)) })
+    const owed = async (minute: number) => {
+      const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(minute)) })
+      return picture.ok && picture.now.owed.map((o) => o.quote)
+    }
+    await say(0, message("jo", 5, "any news?", { to: ["agent"] }))
+    expect(await owed(0)).toEqual(["any news?"])
+    await say(1, message("agent", 1, "not yet"))
+    expect(await owed(1)).toEqual([])
+    await say(2, { ...message("sam", 2, "from the far future"), at: "9999-12-31T23:59:59.999Z" })
+    await reflect(friends, living, { room: ROOM, now: new Date(at(3)) }, async () => "[]")
+    expect(await say(4, message("jo", 4, "and now?"))).toMatchObject({ unreflected: 1 })
+    expect((await living.getRoom(ROOM))!.observations.map((o) => o.at)).toEqual([at(0), at(1), at(2), at(4)])
   })
 
   it("is not owed when all of it is told at once in the order it was read, as after a restart", async () => {

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.64",
+      "changes": [
+        "A time later than now, as from a clock that runs ahead, is taken as now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",
+        "For harnesses: events in one call keep their order, so one dated later than now comes just before the next. What a room already holds with a time still to come stays as it is."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.63",
       "changes": [
         "Reflection closes a follow-up that something else settled, such as a plan called off or a question answered before the agent asked (#1065). Anyone in the room can settle it, and overtakenBy keeps which message did. Before, it stayed open and the agent could still ask.",

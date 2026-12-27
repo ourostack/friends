@@ -608,7 +608,7 @@
           },
           "events": {
             "type": "array",
-            "description": "events, in the order the agent read them [{ type: message|reaction|rest|followed_up|ruled_out|overtaken, from, to?: [party], at?: ISO, messageId?, replyTo?, text?, reaction?, impressionId?, limitId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId"
+            "description": "events, in the order the agent read them [{ type: message|reaction|rest|followed_up|ruled_out|overtaken, from, to?: [party], at?: ISO (one later than now counts as now), messageId?, replyTo?, text?, reaction?, impressionId?, limitId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId"
           }
         },
         "required": [
