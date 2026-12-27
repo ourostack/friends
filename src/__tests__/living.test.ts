@@ -253,6 +253,11 @@ describe("observe", () => {
     expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "theo", reaction: "❤️" }] })).toContain("reaction")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "followed_up", from: "agent" }] })).toContain("impressionId")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", timeZone: "Mars/Olympus" }] })).toContain("IANA")
+    for (const read of ["m1", [1], [""]]) {
+      expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "agent", read }] })).toContain("read must be a list")
+    }
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", read: ["m1"] }] })).toContain("the agent's own message or rest")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "agent", reaction: "❤️", replyTo: "m1", read: ["m1"] }] })).toContain("the agent's own message or rest")
   })
 
   it("never changes anyone's trust", async () => {
@@ -531,6 +536,47 @@ describe("a message friends is told of late (#1066)", () => {
     await tell(message("jo", 7, "any news?", { to: ["agent"] }))
     await tell(message("agent", 5, "back soon"))
     expect((await now()).owed).toEqual([["any news?", 23]])
+  })
+
+  it("goes by what the agent says it had read, in whatever order it is told (#1081)", async () => {
+    const asks = (id: string, minute: number) => message("sam", minute, id, { messageId: id, to: ["agent"] })
+    const owed = async () => (await now()).owed.map(([quote]) => quote)
+    // The issue's restart: friends heard m1 and the reply, and hears m2, which the reply had read, only now.
+    await tell(asks("m1", 0))
+    await tell(message("agent", 3, "both noted", { messageId: "sent-1", read: ["m1", "m2"] }))
+    await tell(asks("m2", 1))
+    expect(await owed()).toEqual([])
+    // The other way round: told before the next message, but not read by then.
+    await tell(asks("m3", 4), message("agent", 5, "one more thing", { read: ["m1", "m2"] }))
+    expect(await owed()).toEqual(["m3"])
+    // One without an id can't be listed, so it goes by the order, and a rest that had read nothing settles nothing else.
+    await tell(message("sam", 6, "no id", { to: ["agent"] }))
+    expect(await owed()).toEqual(["m3", "no id"])
+    await tell({ type: "rest", from: "agent", at: at(7), read: [] })
+    expect(await owed()).toEqual(["m3"])
+    const { observations } = (await living.getRoom(ROOM))!
+    await tell({ type: "rest", from: "agent", at: at(8), read: [observations.find((o) => o.messageId === "m3")!.id] })
+    expect(await owed()).toEqual([])
+    // A caller that doesn't say what was read: all it was told of before.
+    await tell(asks("m4", 9), message("agent", 10, "done"))
+    expect(await owed()).toEqual([])
+  })
+
+  it("takes what a reply had read when it is told of the reply again (#1081)", async () => {
+    const asks = (id: string, minute: number) => message("sam", minute, id, { messageId: id, to: ["agent"] })
+    const reply = (id: string, minute: number, read?: string[]) => message("agent", minute, id, { messageId: id, ...(read ? { read } : {}) })
+    const owed = async () => (await now()).owed.map(([quote]) => quote)
+    // It had read one friends hears of only now.
+    await tell(asks("m1", 0), reply("r1", 2))
+    await tell(asks("m1", 0), asks("m2", 1), reply("r1", 2, ["m1"]))
+    expect(await owed()).toEqual(["m2"])
+    await tell(reply("r1", 2, ["m2"]))
+    expect(await owed()).toEqual([])
+    // It hadn't read one friends had heard of.
+    await tell(asks("m3", 3), asks("m4", 4), reply("r2", 5))
+    expect(await owed()).toEqual([])
+    await tell(reply("r2", 5, ["m3"]))
+    expect(await owed()).toEqual(["m4"])
   })
 
   it("stays in a full log, where the first ones told go", async () => {

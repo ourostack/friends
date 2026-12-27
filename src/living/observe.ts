@@ -27,6 +27,11 @@ export interface ObserveEvent {
   from: string
   to?: string[]
   replyTo?: string
+  /** For the agent's own message or rest: the messages it had read since its last one, by `messageId` or observation id.
+   * It then settles those alone, whatever order friends is told in. Lists add up, and one told again adds to its list, so
+   * a message with a `messageId` stays owed until one names it. Without a list, and for a message with no `messageId`, it
+   * settles all that friends was told of before it, so a harness that sends lists sends one every time. */
+  read?: string[]
   messageId?: string
   text?: string
   reaction?: string
@@ -91,6 +96,8 @@ function checkEvent(event: ObserveEvent, index: number): string | null {
   if (typeof event.from !== "string" || event.from.trim() === "") return `${where}.from must name who did it: agent, a friend id or provider:externalId`
   if (event.at !== undefined && Number.isNaN(Date.parse(event.at))) return `${where}.at must be an ISO time`
   if (event.to !== undefined && (!Array.isArray(event.to) || event.to.some((to) => typeof to !== "string"))) return `${where}.to must be a list of parties`
+  if (event.read !== undefined && (!Array.isArray(event.read) || event.read.some((id) => typeof id !== "string" || !id))) return `${where}.read must be a list of message ids`
+  if (event.read !== undefined && (event.from.trim() !== AGENT || (event.type !== "message" && event.type !== "rest"))) return `${where}.read goes with the agent's own message or rest: what it had read by then`
   if (event.type === "reaction" && (typeof event.reaction !== "string" || !event.replyTo)) return `${where} is a reaction: give reaction and replyTo`
   if (event.timeZone !== undefined && (typeof event.timeZone !== "string" || !isTimeZone(event.timeZone))) return `${where}.timeZone must be an IANA time zone such as America/Los_Angeles`
   if (event.type === "followed_up" && typeof event.impressionId !== "string") return `${where} is followed_up: give the follow-up's impressionId`
@@ -132,9 +139,18 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     }
     const observations = [...log.observations]
     kept = []
+    let added = false
     for (const [index, { event, from, to }] of resolved.entries()) {
       // Told of again, as by a harness that restarted in the middle of answering it.
-      if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
+      const held = event.type === "message" && event.messageId ? observations.findIndex((o) => o.type === "message" && o.messageId === event.messageId && o.from === from) : -1
+      if (held >= 0) {
+        // The harness can know only now what it had read.
+        if (event.read) {
+          observations[held] = { ...observations[held], read: [...new Set([...(observations[held].read ?? []), ...event.read])] }
+          added = true
+        }
+        continue
+      }
       const at = new Date(times[index]).toISOString()
       const observation: Observation = {
         id: observationId(from, event, observations),
@@ -144,6 +160,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
         from,
         ...(to && to.length > 0 ? { to } : {}),
         ...(event.replyTo ? { replyTo: event.replyTo } : {}),
+        ...(event.read ? { read: event.read } : {}),
         ...(event.messageId ? { messageId: event.messageId } : {}),
         ...(typeof event.text === "string" && event.text.trim() ? { text: coarsen(event.text.trim()).slice(0, QUOTE_LIMIT) } : {}),
         ...(event.reaction ? { reaction: event.reaction } : {}),
@@ -159,7 +176,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       observations.push(observation)
       kept.push({ event, from, observation })
     }
-    if (kept.length === 0) return log
+    if (kept.length === 0) return added ? { ...log, observations } : log
     return {
       ...log,
       name: input.room.name ?? log.name,

@@ -27,6 +27,8 @@ export interface Observation {
   to?: PartyRef[]
   /** The observation (or the harness's own message id) this one answers or reacts to. */
   replyTo?: string
+  /** For the agent's own message or rest, when the harness says: what it had read by then, by observation id or `messageId`. */
+  read?: string[]
   /** The harness's own id for this message, so later replies and reactions can name it. */
   messageId?: string
   /** A short quote, kept so an impression can say why. At most 280 characters. */

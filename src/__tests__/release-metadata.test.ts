@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.65"
+const expectedVersion = "0.1.0-alpha.66"
 const expectedChanges = [
-  "When two copies reword one limit, correct and forget no longer use an ambiguous id to change the wrong wording (#1064). Pass the id and version from impressions together. A stale reply leaves everything in place and lists the choices the caller can change.",
-  "For harnesses: an unambiguous id still works alone. Stores that sync copies can pass a second argument to the updateImpressions callback, a function that tells whether an impression had a competing wording that is now gone. The files stay the same.",
+  "A harness can say what the agent had read when it wrote or rested (#1081): observe takes read, a list of message ids, on the agent's own message or rest. That settles those messages alone, whatever order friends is told in. Before, a harness that told friends of a turn again after a restart could leave an answered message owed, or an unread one looking answered.",
+  "For harnesses: list what the agent read since its last message or rest. Lists add up, also when a message is told again and when two copies merge, and a message no list names stays owed. Send one every time: a message or rest without read still settles everything before it, as does any for messages without a messageId. Needs Ouro 2.0.9 or later, and a LivingStore of your own has to keep read.",
 ]
 
 describe("release metadata", () => {

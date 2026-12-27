@@ -350,8 +350,10 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
   const gone = new Map<string, string>()
   for (const line of lines) if ("forgotten" in line) gone.set(line.id, earlier(gone.get(line.id) ?? line.forgotten, line.forgotten)!)
   const observations = new Map<string, Observation>()
+  const reads = new Map<string, string[]>()
   for (const line of lines) {
     if (!("from" in line)) continue
+    if (line.read) reads.set(line.id, [...(reads.get(line.id) ?? []), ...line.read])
     const over = wipes(line, id, wiped)
     // Marked by its id as well, so that what quotes it can tell.
     if (over && !gone.has(line.id)) gone.set(line.id, over.forgotten)
@@ -359,7 +361,11 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
     // The copy that heard it first can have answered it, even when the other was given an earlier time for it.
     observations.set(line.id, known ? [known, line].sort((x, y) => order(toldAt(x), toldAt(y)) || order(x.at, y.at) || byText(x, y))[0] : line)
   }
-  const kept = [...observations.values()].filter((o) => !gone.has(o.id))
+  const kept = [...observations.values()].filter((o) => !gone.has(o.id)).map((o) => {
+    // One copy can say what a reply had read when the other doesn't, or says less.
+    const read = reads.get(o.id)
+    return read ? { ...o, read: [...new Set(read)].sort() } : o
+  })
   return {
     room: { id, ...head, observations: newestObservations(kept) },
     ...(timeZoneAt ? { timeZoneAt } : {}),

@@ -865,6 +865,19 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(picture.ok && picture.now.owed).toEqual([])
   })
 
+  it("keeps what either copy says a reply had read (#1081)", () => {
+    const head = { room: ROOM, kind: "group" as const, createdAt: at(0) }
+    const asked = (id: string, minutes: number) => ({ id: `o-${id}`, type: "message" as const, from: "pat", at: at(minutes), to: ["agent"], messageId: id, text: id })
+    const reply = { id: "o-r1", type: "message" as const, from: "agent", at: at(3), messageId: "r1", text: "both noted" }
+    const joined = (...reads: (string[] | undefined)[]) => {
+      const lines: RoomLine[] = [head, asked("m1", 0), asked("m2", 1), asked("m3", 2), ...reads.map((read) => (read ? { ...reply, read } : reply))]
+      return [lines, [...lines].reverse()].map((all) => joinRoom(all)!.room.observations.find((o) => o.id === "o-r1")!.read)
+    }
+    expect(joined(undefined, ["m1", "m2"])).toEqual([["m1", "m2"], ["m1", "m2"]])
+    expect(joined(["m2"], ["m1", "m2"])).toEqual([["m1", "m2"], ["m1", "m2"]])
+    expect(joined(undefined, undefined)).toEqual([undefined, undefined])
+  })
+
   it("reads what the other copy heard before the last thing this one read", async () => {
     const think = async () => "[]"
     await b.say([{ type: "message", from: "pat", text: "don't tell Vera", at: at(5) }], 5)
