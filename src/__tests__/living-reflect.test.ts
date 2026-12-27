@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtempSync, readdirSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
@@ -9,6 +9,9 @@ import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkR
 import { newImpression } from "../living/impressions"
 import { dispatchTool } from "../mcp/dispatch"
 import { createFriendsMcpServer } from "../mcp/server"
+
+// Ids read as o1, o2 here; living-copies.test.ts has the real ones.
+vi.mock("../living/observation-id", () => import("./_numbered-observations"))
 
 const T0 = new Date("2026-12-20T16:00:00.000Z")
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000).toISOString()

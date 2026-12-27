@@ -43,14 +43,11 @@ export interface RoomLog {
   timeZone?: string
   /** The latest observations, oldest first, at most ROOM_LOG_LIMIT. */
   observations: Observation[]
-  /** Next observation number. */
-  seq: number
   /** Every observation up to this time has been read by a reflection. */
   lastReflectedAt?: string
   /** How far a brief handed to the agent reads, until it answers with proposals. */
   briefedUntil?: string
   createdAt: string
-  updatedAt: string
 }
 
 /** matters: what someone cares about; works_on: what they are working on now; whereabouts: where someone is and for how long; relation: how they relate to another person (`with`); limit: a
@@ -107,12 +104,14 @@ export interface Impression {
   place?: { lat: number; lon: number }
   /** A relation's other person (a friend id). */
   with?: string
+  /** Short hashes of the wordings this one replaced, so another copy's older wording can't come back. */
+  was?: string[]
   evidence: Evidence[]
 }
 
 export type RhythmSource = "activity" | "agent" | "sense" | "person"
 
-/** A person's time zone and the counts it is guessed from, kept in `_rhythms/<friendId>.json` so any harness can read it. */
+/** A person's time zone, kept in `_rhythms/<friendId>.json` so any harness can read it, and the counts it is guessed from. */
 export interface PersonRhythm {
   schemaVersion: 1
   friendId: string
@@ -124,7 +123,8 @@ export interface PersonRhythm {
    * the agent's own judgement (such as travel) holds until the person or a sense says otherwise. */
   timeZoneSource?: RhythmSource
   lastSeenAt?: string
-  updatedAt: string
+  /** When a harness set the zone. */
+  updatedAt?: string
   /** Running message counts by UTC hour, the evidence a zone is guessed from. */
   utcHourCounts: number[]
   messages: number

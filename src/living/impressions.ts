@@ -271,7 +271,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const now = input.now ?? new Date()
   if (input.kind === "time_zone") {
     if (who.aboutOther) return { ok: false, status: "refused", message: "someone's time zone is theirs to set: only they, or a sense on their device, can say it" }
-    return correctClock(living, input.about, text, now)
+    return correctClock(living, input.about, text)
   }
   const current = await living.getImpressions(input.about)
   const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
@@ -378,7 +378,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   return `${item.text}${span} (${by})`
 }
 
-async function correctClock(living: LivingStore, about: Subject, text: string, now: Date): Promise<CorrectResult> {
+async function correctClock(living: LivingStore, about: Subject, text: string): Promise<CorrectResult> {
   if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Dublin` }
   if ("room" in about) {
     let before: ClockCorrection = {}
@@ -389,7 +389,7 @@ async function correctClock(living: LivingStore, about: Subject, text: string, n
     return { ok: true, status: "corrected", clock: { before, after: { timeZone: text } } }
   }
   const previous = await living.getRhythm(about.person)
-  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, text, now))
+  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, text))
   const pick = (r: PersonRhythm | null): ClockCorrection => (r?.timeZone ? { timeZone: r.timeZone } : {})
   return { ok: true, status: "corrected", clock: { before: pick(previous), after: pick(next) } }
 }
@@ -439,10 +439,10 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     if (removed.length === 0) continue
     observations += removed.length
     const removedIds = new Set(removed.map((o) => o.id))
+    await scrubEvidence(living, room.id, removedIds)
     /* v8 ignore start -- defensive: the log is only null if the room file is removed between listRooms and this write @preserve */
     await living.updateRoom(room.id, (log) => (log ? { ...log, observations: log.observations.filter((o) => !removedIds.has(o.id)) } : null))
     /* v8 ignore stop @preserve */
-    await scrubEvidence(living, room.id, removedIds)
   }
   if (!input.impression && "person" in input.about) {
     await living.deleteRhythm(input.about.person)

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync, chmodSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
@@ -41,6 +41,9 @@ import { FileGrantStore } from "../grant-store-file"
 import { grantShare } from "../grants"
 import { prepareProfileShare } from "../share"
 import { FileFriendStore } from "../store-file"
+
+// Ids read as o1, o2 here; living-copies.test.ts has the real ones.
+vi.mock("../living/observation-id", () => import("./_numbered-observations"))
 
 const T0 = new Date("2026-12-20T16:00:00.000Z")
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000).toISOString()
@@ -189,9 +192,9 @@ describe("observe", () => {
     expect(again.ok).toBe(true)
     expect((await living.getRoom(ROOM))!.kind).toBe("direct")
     const log = (await living.getRoom(ROOM))!
-    expect(log.observations[1].from).toBe("theo")
-    expect(log.observations[3].from).toBe("imessage-handle:+1nobody")
-    expect(log.observations[4].from).toBe("local:operator")
+    // Oldest first, by when each happened rather than when it was told.
+    expect(log.observations.map((o) => o.id)).toEqual(["o1", "o8", "o2", "o3", "o4", "o5", "o6", "o7"])
+    expect(log.observations.map((o) => o.from)).toEqual(["agent", "agent", "theo", "juno", "imessage-handle:+1nobody", "local:operator", "carol", "fax:123"])
     expect(friends.records.size).toBe(3)
     expect(log.name).toBe("Weekend hikes")
   })
@@ -715,7 +718,7 @@ describe("time zones", () => {
     await living.updateRhythm("theo", () => ({ schemaVersion: 1, friendId: "theo", timeZone: "Europe/Dublin", timeZoneBasis: "inferred", timeZoneSource: "agent", quietHours: { start: 1, end: 9 }, quietHoursBasis: "inferred", quietHoursSource: "agent", activeHours: [9], utcHourCounts: new Array(24).fill(0), messages: 0, activeDays: 0, updatedAt: T0.toISOString() }) as PersonRhythm)
     for (const time of times) await say([{ type: "message", from: "theo", text: "hi", at: time }], new Date(time))
     expect(await living.getRhythm("theo")).toMatchObject({ timeZone: "Europe/Dublin", timeZoneSource: "agent", messages: 16 })
-    // The quiet hours an older version saved are gone from the file.
+    // The quiet hours an older version saved are gone from the file once it is read.
     expect(readFileSync(join(dir, "_rhythms", "theo.json"), "utf8")).not.toMatch(/quietHours|activeHours/)
     // Messages from a handle, or a reaction with no zone, keep no rhythm.
     await say([{ type: "message", from: "imessage-handle:+1x", text: "a" }, { type: "reaction", from: "juno", reaction: "👍", replyTo: "o1" }])
@@ -776,14 +779,14 @@ describe("rhythm and store", () => {
     await Promise.all([1, 2, 3].map((n) => living.updateImpressions({ person: "a" }, (list) => [...list, { ...one, id: `i${n}` }])))
     expect(await living.getImpressions({ person: "a" })).toHaveLength(3)
     await living.updateImpressions({ person: "a" }, () => [])
-    expect(readdirSync(join(dir, "_impressions"))).toEqual([])
+    expect(await living.listImpressions()).toEqual([])
     const failing = living.updateImpressions({ person: "b" }, () => {
       throw new Error("boom")
     })
     await expect(failing).rejects.toThrow("boom")
     expect(await living.updateImpressions({ person: "b" }, () => [one])).toHaveLength(1)
     await expect(living.updateRhythm("../escape", () => ({}) as never)).rejects.toThrow("cannot name a rhythm file")
-    writeFileSync(join(dir, "_living", "state.json"), "{not json")
+    writeFileSync(join(dir, "_living", "state.jsonl"), "{not json")
     await expect(living.getState()).rejects.toThrow("could not read")
     writeFileSync(join(dir, "_impressions", "zz.txt"), "ignored")
     expect(await living.listImpressions()).toHaveLength(1)

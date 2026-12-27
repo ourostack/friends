@@ -14,6 +14,7 @@ import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { newImpression } from "./impressions"
 import { limitHolds } from "./math"
+import { observationId } from "./observation-id"
 
 export interface ObserveEvent {
   type: ObservationType
@@ -118,19 +119,15 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       id: roomId,
       kind: input.room.kind ?? "group",
       observations: [],
-      seq: 0,
       createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
     }
     const observations = [...log.observations]
-    let seq = log.seq
     kept = []
     for (const { event, from, to } of resolved) {
       // Told of again, as by a harness that restarted in the middle of answering it.
       if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
-      seq += 1
       const observation: Observation = {
-        id: `o${seq}`,
+        id: observationId(from, event, observations),
         at: new Date(event.at ?? now).toISOString(),
         type: event.type,
         from,
@@ -157,8 +154,6 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       name: input.room.name ?? log.name,
       kind: input.room.kind ?? log.kind,
       observations: observations.slice(-ROOM_LOG_LIMIT),
-      seq,
-      updatedAt: now.toISOString(),
     }
   }))!
   const recorded = kept.map(({ observation }) => observation)
@@ -176,7 +171,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     await living.updateRhythm(from, (current) =>
       events.reduce<PersonRhythm | null>(
         (rhythm, { event, at }) =>
-          event.type === "message" ? noteActivity(rhythm, from, at, now, event.timeZone) : restate(rhythm, from, event.timeZone!, now, "sense"),
+          event.type === "message" ? noteActivity(rhythm, from, at, event.timeZone) : restate(rhythm, from, event.timeZone!, "sense"),
         current,
       )!,
     )

@@ -3,10 +3,11 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.58"
+const expectedVersion = "0.1.0-alpha.59"
 const expectedChanges = [
-  "Reflection writes follow-ups that keep to the limits people set (#1052). Every brief now has every limit that holds, last, with who set it and until when; before, \"keep my plans to yourself\" didn't say whose plans, and a quick pass left out limits about anyone who hadn't spoken or been named. When a limit allows part of a follow-up, only that part is written, and a promise a limit rules out isn't kept.",
-  "keep_up shows the limits beside each follow-up and each person who has gone quiet, including limits about people linked to the room who haven't spoken, with who set them and which are a secret from the person they are about. A follow-up a limit doesn't allow can be closed without calling it done: observe takes ruled_out with impressionId and limitId, and reflect's proposals take rule_out. Later briefs list it, and it isn't written again while that limit holds.",
+  "Two copies of one agent can share rooms, impressions, rhythms and the dream rhythm through git without a conflict (#994). Each record is one line of a .jsonl file, friends adds a .gitattributes to the friends directory that has git keep both sides' lines, and the next read joins them. What each copy heard or came to think is kept, and what either forgot stays forgotten. When both reworded one limit, both wordings stay.",
+  "Observation ids can't be given to two different messages any more, and a message with a messageId gets the same id on every copy. A room's observations are in the order they happened. RoomLog no longer has seq or updatedAt, and PersonRhythm's updatedAt is optional.",
+  "Files from older versions move over the first time they are read. Update every copy of an agent: an older version can't read the new files, and one that changes an old file after another copy moved it gives one last conflict, which settles once it is updated. Friend records can still conflict (#994).",
 ]
 
 describe("release metadata", () => {
