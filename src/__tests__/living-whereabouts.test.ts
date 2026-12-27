@@ -545,8 +545,8 @@ describe("don't tell Vera, it's a surprise (#1013, #1015)", () => {
     })
     expect(await living.getImpressions(vera)).toMatchObject([{ kind: "limit", text: "Don’t tell Vera" }])
     ;(friends as { listAll?: unknown }).listAll = undefined
-    await say(DM, "direct", [{ type: "message", from: "theo", text: "hi Vera", at: after(NOW, 1).toISOString() }])
-    expect(await reflect(friends, living, { room: DM, now: after(NOW, 1) })).toMatchObject({ prompt: expect.not.stringContaining('"vera"') })
+    await say(DM, "direct", [{ type: "message", from: "theo", text: "hi 小明", at: after(NOW, 1).toISOString() }])
+    expect(await reflect(friends, living, { room: DM, now: after(NOW, 1) })).toMatchObject({ prompt: expect.not.stringContaining('"ming"') })
   })
 
   it("goes by her id when it is given her name", async () => {

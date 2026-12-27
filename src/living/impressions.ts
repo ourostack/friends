@@ -157,7 +157,7 @@ export async function askImpressions(
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
 }
 
-function sameText(a: string, b: string): boolean {
+export function sameText(a: string, b: string): boolean {
   const normal = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
   return normal(a) === normal(b)
 }
@@ -301,6 +301,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const same = current.find(
     (impression) =>
       impression !== replaced &&
+      !impression.doneAt &&
       sameText(impression.text, text) &&
       impression.saidBy === who.saidBy &&
       (inSpan(impression, now) || upcoming(impression, now)) &&
@@ -317,6 +318,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     status = replaced ? "corrected" : "confirmed"
   } else {
     after = newImpression({ about: input.about, kind, text, basis: "stated", evidence, now, extra: { ...extra, secret } })
+    // A limit in new words is still that limit, so what it ruled out stays ruled out.
+    if (kind === "limit" && replaced?.kind === "limit") after.id = replaced.id
     status = replaced ? "corrected" : "added"
   }
   await living.updateImpressions(input.about, (list) => [

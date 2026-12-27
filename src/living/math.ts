@@ -63,6 +63,11 @@ export function upcoming(impression: Partial<Pick<Impression, "validFrom">>, now
   return impression.validFrom !== undefined && Date.parse(impression.validFrom) > now.getTime()
 }
 
+/** Whether this is a limit that holds now or will: anything but one whose span has ended. */
+export function limitHolds(impression: Partial<Pick<Impression, "kind" | "validFrom" | "validUntil">>, now: Date): boolean {
+  return impression.kind === "limit" && (inSpan(impression, now) || upcoming(impression, now))
+}
+
 /** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
  * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip. */
 export function strengthAt(impression: Fading, now: Date): number {

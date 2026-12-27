@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.58",
+      "changes": [
+        "Reflection writes follow-ups that keep to the limits people set (#1052). Every brief now has every limit that holds, last, with who set it and until when; before, \"keep my plans to yourself\" didn't say whose plans, and a quick pass left out limits about anyone who hadn't spoken or been named. When a limit allows part of a follow-up, only that part is written, and a promise a limit rules out isn't kept.",
+        "keep_up shows the limits beside each follow-up and each person who has gone quiet, including limits about people linked to the room who haven't spoken, with who set them and which are a secret from the person they are about. A follow-up a limit doesn't allow can be closed without calling it done: observe takes ruled_out with impressionId and limitId, and reflect's proposals take rule_out. Later briefs list it, and it isn't written again while that limit holds."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.57",
       "changes": [
         "Observe keeps a message once. One the room already has (same sender and messageId) changes nothing when it is told of again, as by an agent that restarted while answering it, so perceive no longer says a person asked twice (#1022)."

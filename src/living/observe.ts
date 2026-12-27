@@ -13,6 +13,7 @@ import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { newImpression } from "./impressions"
+import { limitHolds } from "./math"
 
 export interface ObserveEvent {
   type: ObservationType
@@ -26,6 +27,8 @@ export interface ObserveEvent {
   text?: string
   reaction?: string
   impressionId?: string
+  /** For `ruled_out`: the limit that doesn't allow the follow-up. */
+  limitId?: string
   /** The sender's IANA time zone, when the sense knows their device's. */
   timeZone?: string
 }
@@ -52,7 +55,7 @@ export type ObserveResult =
     }
   | { ok: false; status: "invalid"; message: string }
 
-const TYPES: ReadonlySet<string> = new Set<ObservationType>(["message", "reaction", "rest", "followed_up"])
+const TYPES: ReadonlySet<string> = new Set<ObservationType>(["message", "reaction", "rest", "followed_up", "ruled_out"])
 
 /** A party as stored: the agent, a known friend's id, or the handle as given. */
 export async function resolveParty(store: FriendStore, raw: string): Promise<PartyRef> {
@@ -80,13 +83,14 @@ function invalid(message: string): ObserveResult {
 function checkEvent(event: ObserveEvent, index: number): string | null {
   const where = `events[${index}]`
   if (!event || typeof event !== "object") return `${where} must be an object`
-  if (!TYPES.has(event.type)) return `${where}.type must be message, reaction, rest or followed_up`
+  if (!TYPES.has(event.type)) return `${where}.type must be message, reaction, rest, followed_up or ruled_out`
   if (typeof event.from !== "string" || event.from.trim() === "") return `${where}.from must name who did it: agent, a friend id or provider:externalId`
   if (event.at !== undefined && Number.isNaN(Date.parse(event.at))) return `${where}.at must be an ISO time`
   if (event.to !== undefined && (!Array.isArray(event.to) || event.to.some((to) => typeof to !== "string"))) return `${where}.to must be a list of parties`
   if (event.type === "reaction" && (typeof event.reaction !== "string" || !event.replyTo)) return `${where} is a reaction: give reaction and replyTo`
   if (event.timeZone !== undefined && (typeof event.timeZone !== "string" || !isTimeZone(event.timeZone))) return `${where}.timeZone must be an IANA time zone such as America/Los_Angeles`
   if (event.type === "followed_up" && typeof event.impressionId !== "string") return `${where} is followed_up: give the follow-up's impressionId`
+  if (event.type === "ruled_out" && (typeof event.impressionId !== "string" || typeof event.limitId !== "string")) return `${where} is ruled_out: give the follow-up's impressionId and the limitId of the limit that doesn't allow it`
   return null
 }
 
@@ -136,6 +140,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
         ...(typeof event.text === "string" && event.text.trim() ? { text: coarsen(event.text.trim()).slice(0, QUOTE_LIMIT) } : {}),
         ...(event.reaction ? { reaction: event.reaction } : {}),
         ...(event.impressionId ? { impressionId: event.impressionId } : {}),
+        ...(event.limitId ? { limitId: event.limitId } : {}),
       }
       if (observation.type === "message" && from !== AGENT && observation.text) {
         const previous = observations[observations.length - 1]
@@ -203,14 +208,17 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
 }
 
 async function closeFollowUps(living: LivingStore, recorded: Observation[], now: Date): Promise<string[]> {
-  const ids = new Set(recorded.filter((o) => o.type === "followed_up").map((o) => o.impressionId!))
-  if (ids.size === 0) return []
+  const closing = new Map(recorded.filter((o) => o.type === "followed_up" || o.type === "ruled_out").map((o) => [o.impressionId!, o]))
+  if (closing.size === 0) return []
   const closed: string[] = []
-  for (const impression of await living.listImpressions()) {
-    if (!ids.has(impression.id) || impression.kind !== "follow_up" || impression.doneAt) continue
-    await living.updateImpressions(impression.about, (list) =>
-      list.map((item) => (item.id === impression.id ? { ...item, doneAt: now.toISOString() } : item)),
-    )
+  const all = await living.listImpressions()
+  for (const impression of all) {
+    const by = closing.get(impression.id)
+    if (!by || impression.kind !== "follow_up" || impression.doneAt) continue
+    // Only a limit that still holds can rule one out.
+    if (by.type === "ruled_out" && !all.some((item) => item.id === by.limitId && limitHolds(item, now))) continue
+    const change = { doneAt: now.toISOString(), ...(by.type === "ruled_out" ? { ruledOutBy: by.limitId } : {}) }
+    await living.updateImpressions(impression.about, (list) => list.map((item) => (item.id === impression.id ? { ...item, ...change } : item)))
     closed.push(impression.id)
   }
   return closed
