@@ -145,7 +145,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   if (depth === "deep") {
     const all = await living.listImpressions()
     for (const impression of all) {
-      if ((strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)) && (!impression.doneAt || ruledOut(impression, all, now))) continue
+      if (ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
       letGo += 1
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
     }
@@ -425,7 +425,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
     } else if (p.op === "merge") {
       const ids = Array.isArray(p.impressions) ? p.impressions.filter((id): id is string => typeof id === "string") : []
-      const items = ids.map((id) => all.get(id)).filter((item): item is Impression => item !== undefined)
+      const items = ids.map((id) => all.get(id)).filter((item): item is Impression => item !== undefined && !item.doneAt)
       if (items.length < 2 || items.length !== ids.length) { reject("merge needs two or more impression ids from the brief"); continue }
       const [keep, ...rest] = items
       if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }

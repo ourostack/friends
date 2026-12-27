@@ -55,7 +55,8 @@ export function names(text: string, name: string): boolean {
 
 /** Whether a text names someone by their full or first name. */
 export function namesFriend(text: string, { name }: Pick<FriendRecord, "name">): boolean {
-  return [name, name.split(" ")[0]].some((part) => part !== "" && names(text, part))
+  // A record read from a file can lack a name.
+  return Boolean(name) && [name, name.split(" ")[0]].some((part) => part !== "" && names(text, part))
 }
 
 /** Whether the room's recent messages touch something physical. */

@@ -426,6 +426,27 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     expect((await juno()).map((i) => i.id)).not.toContain(tell)
   })
 
+  it("keeps it closed however long the limit holds, in new words too, and through a merge", async () => {
+    const hold = await limit("juno", "Don't tell Juno about the job")
+    const closed = { ...newImpression({ about: { person: "juno" }, kind: "follow_up", text: "Tell Juno about the job", basis: "inferred", evidence: [], now: T0 }), doneAt: T0.toISOString(), ruledOutBy: hold }
+    await living.updateImpressions({ person: "juno" }, (list) => [...list, closed])
+    // An inference has faded by day 90, but its limit still holds.
+    expect(await limit("juno", "Don't tell Juno about the job till I have", { replaces: hold, now: days(1) })).toBe(hold)
+    await reflect(friends, living, { depth: "deep", now: days(90), proposals: [] })
+    expect((await juno()).map((i) => i.id)).toContain(closed.id)
+    const open = await followUp("ask how the week went")
+    const r = await reflect(friends, living, {
+      depth: "deep",
+      now: T0,
+      proposals: [{ op: "merge", impressions: [open, closed.id], text: "Tell Juno about the job" }, { op: "add", about: { person: "juno" }, kind: "follow_up", text: "Tell Juno about the job", evidence: ev("o2") }],
+    })
+    expect(r).toMatchObject({ applied: { merged: 0, added: 0 }, rejected: [{ index: 0 }, { index: 1 }] })
+
+    // The agent can still save it itself, as a new one that is open.
+    const saved = await correctImpression(friends, living, { about: { person: "juno" }, kind: "follow_up", text: "Tell Juno about the job", now: T0 })
+    expect(saved).toMatchObject({ status: "added" })
+  })
+
   it("lets the agent close one itself, naming the limit, and only a limit that holds", async () => {
     const hold = await limit("juno", "Don't tell Juno about the job")
     const tell = await followUp("Tell Juno about the job")
@@ -455,11 +476,16 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     const manners = await limit("sam", "Don't text Sam", { secret: false, now: days(1) })
     await say([{ type: "message", from: "theo", to: ["juno"], text: "hey", at: at(20) }])
 
+    // Pat is linked to the group but has said nothing there, and set a limit about themselves.
+    friends.records.set("pat", { ...person("pat", "Pat"), externalIds: [{ provider: "imessage-handle", externalId: ROOM, linkedAt: T0.toISOString() }] })
+    const own = await limit("pat", "Don't call me before noon", { askedBy: "pat", secret: undefined, now: days(1) })
+    friends.records.set("nameless", { ...person("nameless", ""), name: undefined as unknown as string })
+
     const r = await keepUp(friends, living, { now: days(1) })
     const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limits.map((l) => l.id).sort()
     expect(limits(old)).toEqual([secret, manners].sort())
     expect(limits(plain.id)).toEqual([])
-    expect(limits(group.id)).toEqual([secret, quiet.id].sort())
+    expect(limits(group.id)).toEqual([secret, quiet.id, own].sort())
     expect(limits(elsewhere.id)).toEqual([])
     const lines = r.text.split("\n")
     const from = lines.findIndex((l) => l.includes("Tell Juno about the job, and"))
@@ -469,6 +495,7 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
       `  Keep to this about Sam Reed: limit, in Theo's words: "Don't text Sam" (Theo said, Dec 21). (limitId ${manners})`,
     ])
     expect(lines).toContain(`  Keep to this about the room: limit, in their words: "No links in here" (said outright, Dec 20). (limitId ${quiet.id})`)
+    expect(lines).toContain(`  Keep to this about Pat: limit, in Pat's words: "Don't call me before noon" (Pat said, Dec 21). (limitId ${own})`)
     expect(lines.find((l) => l.includes("audition went"))).not.toContain("ruled_out")
 
     // Nobody Juno asks learns of it: her own view has neither the limit nor what it closed.

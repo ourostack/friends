@@ -44,7 +44,7 @@ export interface FollowUp {
   name: string
   text: string
   dueAt?: string
-  /** The limits to keep to: about this person or room, anyone it names, and anyone seen in the room. */
+  /** The limits to keep to: about this person or room, anyone it names, and anyone in the room. */
   limits: HeldLimit[]
 }
 
@@ -68,10 +68,12 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   const held = all.filter((impression) => limitHolds(impression, now))
   const everyone = (await friends.listAll?.()) ?? []
   const nameOf = await nameLookup(friends)
-  /** The limits about a person or room, anyone the text names, and anyone seen in that room. */
+  /** The limits about a person or room, anyone the text names, and anyone seen in that room or linked to it. */
   const limitsFor = (about: Subject, text = ""): HeldLimit[] => {
-    const seen = "room" in about ? rooms.filter((log) => log.id === about.room).flatMap((log) => log.observations.flatMap((o) => [o.from, ...(o.to ?? [])])) : [about.person]
-    const people = new Set([...seen, ...everyone.filter((friend) => namesFriend(text, friend)).map((friend) => friend.id)])
+    const room = "room" in about ? about.room : undefined
+    const seen = "room" in about ? rooms.filter((log) => log.id === room).flatMap((log) => log.observations.flatMap((o) => [o.from, ...(o.to ?? [])])) : [about.person]
+    const others = everyone.filter((friend) => namesFriend(text, friend) || friend.externalIds.some((ext) => ext.externalId === room))
+    const people = new Set([...seen, ...others.map((friend) => friend.id)])
     return held.filter((limit) => ("person" in limit.about ? people.has(limit.about.person) : subjectKey(limit.about) === subjectKey(about))).map((limit) => ({ ...view(limit, now), about: limit.about }))
   }
 
@@ -119,7 +121,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     Promise.all(
       limits.map(async (limit) => {
         const who = "person" in limit.about ? await nameOf(limit.about.person) : "the room"
-        return `  Keep to this about ${who}: ${await describeImpression(limit, nameOf, now)}.${limit.secret === false ? "" : ` Never let ${who} know it, or that there is one.`} (limitId ${limit.id})`
+        return `  Keep to this about ${who}: ${await describeImpression(limit, nameOf, now)}.${limit.secret === false || ("person" in limit.about && limit.saidBy === limit.about.person) ? "" : ` Never let ${who} know it, or that there is one.`} (limitId ${limit.id})`
       }),
     )
 
