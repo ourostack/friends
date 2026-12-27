@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FileLivingStore, correctImpression, forget, observe, reflect, restate } from "../index"
 import type { Impression, ObserveEvent } from "../index"
 import { newImpression } from "../living/impressions"
-import { joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
+import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
 import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { FileFriendStore } from "../store-file"
@@ -406,11 +406,11 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await shared(thought("no deliveries", { id: "i-1", kind: "norm", basis: "inferred", evidence }), thought("parcels go next door", { id: "i-2", kind: "norm", basis: "inferred", evidence }))
     await pass(b, 5, "deep", { op: "merge", impressions: ["i-1", "i-2"], text: "no deliveries, parcels next door" })
     const over = await says(a, "the lift works again", 9)
-    expect(await pass(a, 10, "deep", { op: "end", impressions: ["i-1", "i-2"], evidence: over })).toMatchObject({ applied: { ended: 2 }, letGo: 0 })
+    expect(await pass(a, 10, "deep", { op: "end", impressions: ["i-1"], evidence: over })).toMatchObject({ applied: { ended: 1 }, letGo: 0 })
     expect(sync(a, b)).toEqual([])
     const brief = await reflect(b.friends, b.living, { depth: "deep", now: new Date(at(20)) })
     expect(brief.ok && "prompt" in brief && brief.prompt).toContain("# Already over")
-    expect(await pass(b, 21, "deep", { op: "end", impressions: ["i-1"], evidence: over })).toMatchObject({ applied: { ended: 1 }, letGo: 2 })
+    expect(await pass(b, 21, "deep", { op: "end", impressions: ["i-1"], evidence: over })).toMatchObject({ applied: { ended: 1 }, letGo: 1 })
     expect(sync(a, b)).toEqual([])
     expect(await pass(a, 30, "deep")).toMatchObject({ letGo: 1 })
     expect(sync(a, b)).toEqual([])
@@ -487,6 +487,80 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(sync(a, b)).toEqual([])
     expect(await live(b)).toHaveLength(1)
     expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "norm")).toHaveLength(1)
+  })
+
+  it("goes by when something was said, not by when a reflection got to it", async () => {
+    await a.say([{ type: "message", from: "pat", text: "I'm allergic to nuts", at: at(5) }], 5)
+    const [nuts] = [await says(a, "and on crutches", 6)]
+    await forget(b.friends, b.living, { about: PAT, askedBy: "pat", now: new Date(at(10)) })
+    await pass(a, 12, "quick", ...["allergic to nuts", "avoids stairs"].map((text) => ({ op: "add", about: PAT, kind: "trait", text, evidence: nuts })))
+    const learned = async (text: string) => (await a.living.getImpressions(PAT)).find((item) => item.text === text)!.id
+    const over = [...(await says(a, "saw the doctor", 13)), ...(await says(a, "crutches are gone", 14))]
+    await pass(a, 15, "quick", { op: "contradict", impression: await learned("allergic to nuts"), evidence: await says(a, "I ate a walnut cake", 15) }, { op: "end", impressions: [await learned("avoids stairs")], evidence: over })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.thinks()).toEqual([])
+    await agree()
+  })
+
+  it("keeps something said again when another thing out of the same message is forgotten", async () => {
+    await shared(thought("no deliveries", { id: "i-lift", kind: "norm", evidence: await says(a, "the lift is out, no deliveries", 1) }))
+    const works = await says(a, "the lift works again", 9)
+    await pass(a, 10, "quick", { op: "end", impressions: ["i-lift"], evidence: works }, { op: "add", about: PAT, kind: "trait", text: "relieved", evidence: works })
+    const again = await says(b, "it broke again, no deliveries, I'm fed up", 60)
+    await pass(b, 61, "quick", { op: "confirm", impression: "i-lift", evidence: again }, { op: "add", about: PAT, kind: "trait", text: "fed up", evidence: again })
+    expect(sync(a, b)).toEqual([])
+    for (const text of ["fed up", "relieved"]) {
+      const learned = (await a.living.getImpressions(PAT)).find((item) => item.text === text)!
+      expect(await forget(a.friends, a.living, { about: PAT, impression: learned.id, askedBy: "pat" })).toMatchObject({ ok: true, observations: 1 })
+    }
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).filter((item) => !item.validUntil).map((item) => item.text).sort()).toEqual(["likes early starts", "no deliveries"])
+    await agree()
+  })
+
+  it("carries what is over or closed through what either copy's dream merged", async () => {
+    const norm = (id: string) => thought(id, { id, kind: "norm", basis: "inferred" })
+    const followUp = (id: string) => thought(id, { id, kind: "follow_up" })
+    await shared(limit(), norm("n1"), norm("n2"), norm("n3"), norm("n4"), followUp("f1"), followUp("f2"), followUp("f3"), followUp("f4"), thought("moving in May", { id: "g1", kind: "works_on" }), followUp("g2"))
+    const over = await says(a, "all back to normal", 9)
+    // All of it was over, and let go, before the sync.
+    await pass(b, 5, "deep", { op: "merge", impressions: ["n1", "n2"], text: "n1 and n2" }, { op: "merge", impressions: ["n3", "n4"], text: "n3 and n4" })
+    await pass(a, 10, "quick", { op: "end", impressions: ["n1", "n2"], evidence: over })
+    // Over as merged, then taken apart because the other copy forgot half of it.
+    await pass(b, 11, "quick", { op: "end", impressions: ["n3"], evidence: await says(b, "back to normal here too", 11) })
+    await drop(a, "n4")
+    // Each dream had its own words for the two follow-ups, and one of them is closed.
+    await pass(a, 12, "deep", { op: "merge", impressions: ["f1", "f2"], text: "call her on Sunday" })
+    await pass(b, 12, "deep", { op: "merge", impressions: ["f1", "f2"], text: "phone her Sunday" }, { op: "merge", impressions: ["f3", "f4"], text: "f3 and f4" }, { op: "merge", impressions: ["g1", "g2"], text: "moving in May, ask how it goes" })
+    await pass(a, 13, "quick", { op: "rule_out", impression: "f1", limit: "i-limit" }, { op: "rule_out", impression: "g2", limit: "i-limit" })
+    await pass(b, 13, "quick", { op: "rule_out", impression: "f3", limit: "i-limit" })
+    await drop(a, "f4")
+    expect(sync(a, b)).toEqual([])
+    const open = (await b.living.getImpressions(PAT)).filter((item) => !item.doneAt && !item.validUntil).map((item) => item.text).sort()
+    // What they said about themselves isn't closed with the follow-up about it.
+    expect(open).toEqual(["likes early starts", "moving in May, ask how it goes", "no calls after six"])
+    await agree()
+  })
+
+  it("goes by what an older version's record rests on, as that doesn't say when it was said", () => {
+    const older = (id: string, minutes: number, evidence: Impression["evidence"]) => ({ ...thought(id, { id, lastConfirmedAt: at(minutes), evidence }), saidAt: undefined })
+    const left = joinImpressions([older("bare", 8, []), older("bare since", 12, []), older("reflected on since", 12, [{ room: ROOM, observationId: "o", at: at(3) }])], [{ id: "person:pat", forgotten: at(10) }])
+    expect(left.impressions.map((item) => item.id)).toEqual(["bare since"])
+    const over = { ...older("over", 5, [{ room: ROOM, observationId: "o", at: at(9) }]), validUntil: at(9) }
+    expect(joinImpressions([over, { ...over, over: at(9) }]).impressions).toMatchObject([{ validUntil: at(9), over: at(9) }])
+    // One it was before, confirmed by nothing newer.
+    const was = older("over", 5, [])
+    const { impressions } = joinImpressions(changedImpressions([was], [over], [], at(9), true))
+    expect(joinImpressions([was, ...impressions]).impressions).toMatchObject([{ validUntil: at(9) }])
+  })
+
+  it("leaves a follow-up open when only part of what a dream made it of was closed", () => {
+    const [one, two] = ["one", "two"].map((id) => thought(id, { id, kind: "follow_up" }))
+    const merged = joinImpressions(changedImpressions([one, two], [{ ...one, text: "both" }], [], at(1), true))
+    const lines = [...merged.impressions, ...merged.gone, { ...one, doneAt: at(2) }, { ...two, confirmations: 1, lastConfirmedAt: at(3) }]
+    const first = joinImpressions(lines)
+    expect(first.impressions.map((item) => [item.text, item.doneAt])).toEqual([["both", undefined], ["two", undefined]])
+    expect(joinImpressions([...first.impressions, ...first.gone])).toEqual(first)
   })
 
   it("never gives one id to two", () => {
@@ -596,7 +670,7 @@ describe("what one copy forgets or lets go while the other goes on", () => {
       thought("b thought this", { evidence: cites(1) }),
       thought("don't tell Pat about the cake", { kind: "limit", saidBy: "vera", evidence: cites(2) }),
       thought("guessed then", { basis: "inferred", evidence: [{ room: ROOM, observationId: "later", at: at(30) }] }),
-      thought("vegan", { lastConfirmedAt: at(30), evidence: [...cites(1), { room: ROOM, observationId: "again", at: at(30) }] }))
+      thought("vegan", { saidAt: at(30), evidence: [...cites(1), { room: ROOM, observationId: "again", at: at(30) }] }))
     await b.living.updateImpressions({ person: "vera" }, (list) => [...list, thought("climbs with Pat", { about: { person: "vera" }, evidence: cites(1) })])
     await b.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Europe/Dublin", new Date(at(5))))
 
@@ -1030,7 +1104,7 @@ describe("the files themselves", () => {
   it("goes by the last time everything about someone was forgotten", () => {
     const wiped = joinWiped([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(5) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])
     expect(wiped).toEqual([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])
-    const about = (id: string, minutes: number, more: Partial<Impression>) => thought(id, { id, formedAt: at(minutes), lastConfirmedAt: at(minutes), ...more })
+    const about = (id: string, minutes: number, more: Partial<Impression>) => thought(id, { id, formedAt: at(minutes), lastConfirmedAt: at(minutes), saidAt: at(minutes), ...more })
     const vera = { person: "vera" }
     const left = joinImpressions([
       about("before", 8, {}),

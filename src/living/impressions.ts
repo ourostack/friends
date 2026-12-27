@@ -194,6 +194,7 @@ export function newImpression(input: {
     confirmations: 0,
     formedAt: input.now.toISOString(),
     lastConfirmedAt: input.now.toISOString(),
+    saidAt: input.evidence.map((e) => e.at).sort().at(-1) ?? input.now.toISOString(),
     ...(input.dueAt ? { dueAt: input.dueAt } : {}),
     ...input.extra,
     evidence: latest(input.evidence),

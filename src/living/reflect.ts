@@ -15,7 +15,7 @@ import { IMPRESSION_KINDS, isImpressionKind, newImpression, sameText, TELLS_ABOU
 import { secretOf } from "./kinds"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
-import { confirm, contradict, inSpan, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
+import { confirm, contradict, inSpan, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
@@ -376,7 +376,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       speakers.add(o.from)
       evidence.push({ room, observationId, at: o.at, ...(o.text ? { quote: o.text.slice(0, QUOTE_LIMIT) } : {}) })
     }
-    return { evidence, speakers }
+    return { evidence: evidence.sort((a, b) => a.at.localeCompare(b.at)), speakers }
   }
 
   const update = async (subject: Subject, change: (list: Impression[]) => Impression[]) => {
@@ -436,7 +436,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && item.saidBy === extra.saidBy)
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
         return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
       })
       applied.added += 1
@@ -449,7 +449,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const op = p.op
       const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
-        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now)), secret: secretAgain(item) } : contradict(item, now), evidence))),
+        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now), evidence.at(-1)!.at), secret: secretAgain(item) } : contradict(item, now), evidence))),
       )
       applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
     } else if (p.op === "merge") {
@@ -469,6 +469,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
         confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
         lastConfirmedAt: saidAt(keep.kind, items, now).toISOString(),
+        saidAt: items.map(lastSaid).sort().at(-1),
         evidence: latest(items.flatMap((item) => item.evidence).sort((x, y) => x.at.localeCompare(y.at))),
       }
       const gone = new Set(rest.map((item) => item.id))
@@ -508,7 +509,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (over <= began(target)) { reject(`${id} began after those words, so they can't end it`); continue }
         const whose = target.saidBy ?? ("person" in target.about ? target.about.person : AGENT)
         if (target.basis === "stated" && !speakers.has(whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
-        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over }, evidence) : item)))
+        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over, over }, evidence) : item)))
         justEnded.add(target.id)
         applied.ended += 1
       }

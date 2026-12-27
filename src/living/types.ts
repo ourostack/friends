@@ -90,6 +90,8 @@ export interface Impression {
   formedAt: string
   lastConfirmedAt: string
   lastContradictedAt?: string
+  /** When it was last said, which can be well before a reflection confirmed it, and which nothing said against it moves. */
+  saidAt?: string
   /** A follow-up's due time. */
   dueAt?: string
   /** When a follow-up was closed: it was done, or `ruledOutBy` says a limit didn't allow it. */
@@ -106,6 +108,8 @@ export interface Impression {
    * rested on is over. Outside it, it has no strength. */
   validFrom?: string
   validUntil?: string
+  /** When someone said that what it rested on is over. */
+  over?: string
   /** A whereabouts' source; absent means said. */
   source?: WhereaboutsSource
   /** A shared location's coordinates, rounded to about a kilometre. */

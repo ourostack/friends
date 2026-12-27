@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto"
 
 import type { Evidence, Impression, LivingState, Observation, PersonRhythm, RoomLog, Subject } from "./types"
+import { lastSaid } from "./math"
 import { DEFAULT_DREAM_EVERY_HOURS, EVIDENCE_LIMIT, ROOM_LOG_LIMIT } from "./types"
 
 /** The last line of every file. It never changes, so what is added always goes before it. */
@@ -80,6 +81,8 @@ interface LetGoImpression {
   letGo: string
   versions: string[]
   past?: string[]
+  /** What a dream had merged into it. */
+  from?: string[]
   over?: string
   /** When a dream merged it with others: all it merged. */
   into?: string[]
@@ -100,11 +103,8 @@ export function latest(evidence: Evidence[]): Evidence[] {
   return evidence.length > EVIDENCE_LIMIT ? [evidence[0], ...evidence.slice(1 - EVIDENCE_LIMIT)] : evidence
 }
 
-/** When someone said that what this rested on is over, if they did. */
-export const overSince = (item: Impression) => (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
-
-/** Whether it was said again after a time. Saying it's over, or something against it, isn't saying it again. */
-const saidSince = (item: Impression, time: string) => item.lastConfirmedAt > time && (item.evidence.length === 0 || item.evidence.some((e) => e.at > time && e.at !== overSince(item)))
+/** When someone said that what this rested on is over, if they did. Before `over`, only its evidence told. */
+const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
 const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
@@ -134,6 +134,9 @@ function joinCopies(all: readonly Impression[]): Impression {
     formedAt: sorted.map((item) => item.formedAt).sort()[0],
     evidence: latest([...evidence.values()].sort((a, b) => order(a.at, b.at) || byText(a, b))),
   }
+  const over = sorted.map((item) => item.over).reduce(later, undefined)
+  if (over) joined.over = over
+  joined.saidAt = sorted.map(lastSaid).sort().at(-1)
   const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
   const closed = sorted.filter((item) => item.doneAt).sort(firstClosed)[0]
@@ -152,7 +155,7 @@ function joinCopies(all: readonly Impression[]): Impression {
 function goneLines(lines: readonly GoneLine[]): GoneLine[] {
   const gone = new Map<string, GoneLine>()
   for (const line of lines) {
-    const key = JSON.stringify("letGo" in line ? [line.id, line.over, line.into] : line.id)
+    const key = JSON.stringify("letGo" in line ? [line.id, line.over, line.into, line.from] : line.id)
     const known = gone.get(key)
     if (!known) { gone.set(key, line); continue }
     const versions = union(known.versions, line.versions).sort()
@@ -179,7 +182,7 @@ function afterWiping(item: Impression, wiped: readonly Wiped[]): Impression | nu
     const theirs = subjectKey(item.about) === id || (item.with !== undefined && `person:${item.with}` === id)
     if (theirs && keepsLimits && item.kind === "limit" && item.saidBy && `person:${item.saidBy}` !== id) continue
     if (theirs) {
-      if (!saidSince(item, forgotten) || (item.formedAt <= forgotten && item.basis !== "stated")) return null
+      if (lastSaid(item) <= forgotten || (item.formedAt <= forgotten && item.basis !== "stated")) return null
     }
     const evidence = left.evidence.filter((e) => e.at > forgotten || (!theirs && `room:${e.room}` !== id))
     if (evidence.length < left.evidence.length) left = { ...left, evidence }
@@ -195,7 +198,8 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   const unwanted = new Set<string>(forgotten.flatMap((line) => [...line.versions.map((version) => `${rootOf(line)} ${version}`), ...(line.from ?? [])]))
   // What a dream let go into words that went is no longer in them, so it isn't let go.
   const gone = left.filter((line) => !("letGo" in line && line.into?.some((version) => unwanted.has(version))))
-  const all = lines.filter(isImpression).filter((item) => {
+  const written = lines.filter(isImpression)
+  const all = written.filter((item) => {
     // A dream's own words for what was forgotten go with it, and what else it put in them is as it was. So does what was
     // only marked as over. Words someone chose since then stay.
     const from = [...(item.from ?? []), ...(overSince(item) ? pastOf(item).slice(-1) : [])]
@@ -204,10 +208,26 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   const dreamt = gone.filter((line): line is LetGoImpression => "letGo" in line)
   // Until when each version was replaced: one that was only over stays when it was said again after that.
   const replaced = new Map<string, string>()
+  // What a dream merged is over when that is, and what it made of several is over when they all are.
+  const over = new Map<string, string>()
+  for (const { root, past = [], from = [], until } of [
+    ...written.map((item) => ({ root: rootOf(item), past: item.past, from: item.from, until: overSince(item) })),
+    ...dreamt.map((line) => ({ root: rootOf(line), past: line.past, from: line.from, until: line.over })),
+  ]) if (until) for (const version of [...past.map((v) => `${root} ${v}`), ...from]) over.set(version, later(over.get(version), until)!)
   for (const [version, until = FOREVER] of [...all.flatMap((item) => pastOf(item).map((v) => [v, overSince(item)] as const)), ...dreamt.flatMap((line) => (line.past ?? []).map((v) => [`${rootOf(line)} ${v}`, line.over] as const))])
     replaced.set(version, later(replaced.get(version), until)!)
-  // A follow-up closed on one copy closes the one that another copy's dream made of it.
-  const closed = all.filter((item) => item.doneAt).sort(firstClosed)
+  for (const [version, until] of over) replaced.set(version, later(replaced.get(version), until)!)
+  const isOver = (item: Impression) => {
+    const until = (item.from ?? []).map((version) => over.get(version) ?? FOREVER).sort().at(-1)
+    return until !== undefined && until !== FOREVER && !overSince(item) && lastSaid(item) <= until
+  }
+  // Closing a follow-up closes what it was made of, and what another copy's dream made of only closed ones.
+  const closed = new Map<string, Impression>()
+  for (const item of written.filter(({ doneAt, kind }) => doneAt && kind === "follow_up").sort(firstClosed).reverse()) for (const version of [keyOf(item), ...(item.from ?? [])]) closed.set(version, item)
+  const closing = (item: Impression) => {
+    const by = item.kind === "follow_up" && !item.doneAt ? (item.from ?? [keyOf(item)]).map((version) => closed.get(version)) : []
+    return by.every((other) => other !== undefined) ? by.sort(firstClosed)[0] : undefined
+  }
   const letGo = new Map<string, string>()
   for (const line of dreamt) for (const version of line.versions) letGo.set(`${rootOf(line)} ${version}`, later(letGo.get(`${rootOf(line)} ${version}`), line.letGo)!)
   const lastForgottenShare = forgotten.map((line) => line.shared).reduce(later, undefined)
@@ -217,11 +237,11 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
     const key = keyOf(item)
     if (unwanted.has(key) || lastTouched(item) <= (letGo.get(key) ?? "")) continue
     if (isShare(item) && lastForgottenShare !== undefined && item.lastConfirmedAt <= lastForgottenShare) continue
-    const shut = item.from && !item.doneAt ? closed.find((other) => item.from!.includes(keyOf(other))) : undefined
+    const shut = closing(item)
     versions.set(key, [...(versions.get(key) ?? []), shut ? { ...item, doneAt: shut.doneAt, ruledOutBy: shut.ruledOutBy } : item])
   }
   const joined = [...versions.values()].map(joinCopies)
-    .filter((item) => !replaced.has(keyOf(item)) || saidSince(item, replaced.get(keyOf(item))!))
+    .filter((item) => lastSaid(item) > (replaced.get(keyOf(item)) ?? "") && !isOver(item))
     .flatMap((item) => afterWiping(item, wiped) ?? [])
   // Only the latest place someone shared is kept.
   const share = joined.filter(isShare).sort(newestFirst)[0]
@@ -262,7 +282,7 @@ export function changedImpressions(before: readonly Impression[], after: readonl
     const own = versionOf(item)
     const line = { id: item.id, versions: [...(item.past ?? []), own], ...(item.of ? { of: item.of } : {}) }
     // A follow-up that was closed is over, whatever else is heard about it.
-    return letGo && !item.doneAt ? { ...line, versions: [own], letGo: lastTouched(item), ...(item.past ? { past: item.past } : {}), ...(overSince(item) ? { over: overSince(item) } : {}), ...(into.length > 0 ? { into } : {}) } : { ...line, forgotten: now, ...(item.from ? { from: item.from } : {}), ...(isShare(item) ? { shared: item.lastConfirmedAt } : {}) }
+    return letGo && !item.doneAt ? { ...line, versions: [own], letGo: lastTouched(item), ...(item.past ? { past: item.past } : {}), ...(overSince(item) ? { over: overSince(item), ...(item.from ? { from: item.from } : {}) } : {}), ...(into.length > 0 ? { into } : {}) } : { ...line, forgotten: now, ...(item.from ? { from: item.from } : {}), ...(isShare(item) ? { shared: item.lastConfirmedAt } : {}) }
   })
   return [...next, ...goneLines([...gone, ...went])]
 }
