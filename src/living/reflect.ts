@@ -602,7 +602,7 @@ function spanAgain(item: Impression, said: Span, stated: boolean, evidence: read
   if (item.basis === "stated" && !stated) return { validFrom: item.validFrom, validUntil: item.validUntil }
   if (!item.validUntil) return said.validUntil && stated && item.basis === "inferred" ? { validFrom: said.validFrom, validUntil: said.validUntil } : { validFrom: item.validFrom, validUntil: undefined }
   const others = evidence.filter((e) => !item.evidence.some((own) => own.room === e.room && own.observationId === e.observationId))
-  if (!said.validUntil && others.length > 0 && (stated || item.basis === "inferred")) return { validFrom: undefined, validUntil: undefined }
+  if (!said.validUntil && others.length > 0) return { validFrom: undefined, validUntil: undefined }
   return { validFrom: said.validFrom ?? item.validFrom, validUntil: said.validUntil ?? item.validUntil }
 }
 

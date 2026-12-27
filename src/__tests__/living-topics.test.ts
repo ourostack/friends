@@ -227,6 +227,16 @@ describe("what someone said about one topic", () => {
     expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")
   })
 
+  it("they can move an end themselves, and reading the first message again doesn't lose it", async () => {
+    const like = (evidence: unknown, more = {}) => ({ op: "add", about: NORA, kind: "preference", text: "no emails", topic: "email", evidence, ...more })
+    const first = await heard(CHAT, "nora", "no emails until the 22nd")
+    await think(CHAT, [like(first, { from: "2026-12-20", until: "2026-12-22" })])
+    await think(CHAT, [like(first)])
+    expect((await ask({ about: NORA, topic: "email" }, T0)).summary).toBe("for now, until Dec 22: no emails")
+    await think(CHAT, [like(await heard(CHAT, "nora", "make that the 25th"), { from: "2026-12-20", until: "2026-12-25" })])
+    expect((await ask({ about: NORA, topic: "email" })).summary).toBe("for now, until Dec 25: no emails")
+  })
+
   it("someone else's words never move the end of what they said outright", async () => {
     const like = (evidence: unknown, until: string) => ({ op: "add", about: NORA, kind: "preference", text: "no emails", topic: "email", evidence, until })
     await think(CHAT, [like(await heard(CHAT, "nora", "no emails until the 25th"), "2026-12-25")])
