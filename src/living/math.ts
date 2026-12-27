@@ -98,13 +98,17 @@ export function startStrength(basis: ImpressionBasis): number {
 
 /** The impression after it is confirmed at `now` (by evidence of the given basis). Stated evidence turns an
  * inference into a stated impression. */
-export function confirm<T extends Impression>(impression: T, by: ImpressionBasis, now: Date): T {
+/** When it was last said. One from an older version doesn't say, so that goes by what it rests on. */
+export const lastSaid = (impression: Impression): string => impression.saidAt ?? impression.evidence.map((e) => e.at).sort().at(-1) ?? impression.lastConfirmedAt
+
+/** `said`: when they said it, if that isn't now. */
+export function confirm<T extends Impression>(impression: T, by: ImpressionBasis, now: Date, said = now.toISOString()): T {
   const basis: ImpressionBasis = by === "stated" ? "stated" : impression.basis
   // A span still to come hasn't faded: confirm it from its stored strength.
   const current = upcoming(impression, now) ? impression.strength : strengthAt(impression, now)
   const confirmations = impression.confirmations + 1
   const strength = clamp01(current + (1 - current) * LIVING_MATH.confirmGain[by])
-  return { ...impression, basis, confirmations, strength, lastConfirmedAt: now.toISOString() }
+  return { ...impression, basis, confirmations, strength, lastConfirmedAt: now.toISOString(), saidAt: [lastSaid(impression), said].sort()[1] }
 }
 
 /** The impression after it is contradicted at `now`. Its clock keeps running from its last confirmation. */

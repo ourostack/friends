@@ -131,8 +131,20 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions
   are never part of a profile share.
 
-Rooms live in `_rooms/`, impressions in `_impressions/`, and the dreaming rhythm in `_living/state.json`,
-all beside the friend records and written atomically.
+Rooms live in `_rooms/`, impressions in `_impressions/`, message counts in `_rhythms/` and the dreaming
+rhythm in `_living/`, all beside the friend records and written atomically.
+
+Two copies of one agent can share these through git. Each `.jsonl` file has one record a line, and friends
+adds a `.gitattributes` to the friends directory that has git keep both sides' lines. The next read joins
+them: what each copy heard or came to think is kept, and what either forgot stays forgotten. When both
+changed what one impression says, both versions stay. Each file is also one JSON array, so any harness can
+read it. Someone's time zone stays in `_rhythms/<friendId>.json`, where a harness can also set it, with
+`updatedAt` moved to the time it did.
+
+- **Update every copy together.** An older version can't read the new files. Sync all copies first, then
+  update them: something only one copy had forgotten, and hadn't synced yet, comes back from the other.
+- **Friend records can still conflict** (`<friendId>.json`), when both copies change one between syncs.
+- **A message both copies heard** is kept once, but counts twice towards how much someone writes.
 
 ### 2. Connectivity — the git-backed mailbox fallback
 

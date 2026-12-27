@@ -33,6 +33,10 @@ export interface Observation {
   impressionId?: string
   /** For `ruled_out`: the limit that doesn't allow the follow-up. */
   limitId?: string
+  /** Which copy of the agent heard it, when a store that several share says so. */
+  by?: string
+  /** Heard by a copy that already knew everything about them was forgotten at this time, so that doesn't cover it. */
+  since?: string
 }
 
 export interface RoomLog {
@@ -43,14 +47,14 @@ export interface RoomLog {
   timeZone?: string
   /** The latest observations, oldest first, at most ROOM_LOG_LIMIT. */
   observations: Observation[]
-  /** Next observation number. */
-  seq: number
-  /** Every observation up to this time has been read by a reflection. */
+  /** Every observation up to this time has been read by a reflection, apart from those `read` speaks for. */
   lastReflectedAt?: string
-  /** How far a brief handed to the agent reads, until it answers with proposals. */
+  /** For what each copy of the agent heard (`by`), how far a reflection has read. */
+  read?: Record<string, string>
+  /** How far a brief handed to the agent reads, until it answers with proposals; `briefed` is that for each copy. */
   briefedUntil?: string
+  briefed?: Record<string, string>
   createdAt: string
-  updatedAt: string
 }
 
 /** matters: what someone cares about; works_on: what they are working on now; whereabouts: where someone is and for how long; relation: how they relate to another person (`with`); limit: a
@@ -86,6 +90,8 @@ export interface Impression {
   formedAt: string
   lastConfirmedAt: string
   lastContradictedAt?: string
+  /** When it was last said, which can be well before a reflection confirmed it, and which nothing said against it moves. */
+  saidAt?: string
   /** A follow-up's due time. */
   dueAt?: string
   /** When a follow-up was closed: it was done, or `ruledOutBy` says a limit didn't allow it. */
@@ -102,18 +108,28 @@ export interface Impression {
    * rested on is over. Outside it, it has no strength. */
   validFrom?: string
   validUntil?: string
+  /** When someone said that what it rested on is over. */
+  over?: string
   /** A whereabouts' source; absent means said. */
   source?: WhereaboutsSource
   /** A shared location's coordinates, rounded to about a kilometre. */
   place?: { lat: number; lon: number }
   /** A relation's other person (a friend id). */
   with?: string
+  /** The versions of it this one replaced, so another copy's older one can't come back. */
+  past?: string[]
+  /** What a dream merged into this one, so that its words go when any of that is forgotten. */
+  from?: string[]
+  /** Formed by a copy that already knew everything about them was forgotten at this time, so that doesn't cover it. */
+  since?: string
+  /** The impression this was a version of, when two copies changed one differently and both stayed. */
+  of?: string
   evidence: Evidence[]
 }
 
 export type RhythmSource = "activity" | "agent" | "sense" | "person"
 
-/** A person's time zone and the counts it is guessed from, kept in `_rhythms/<friendId>.json` so any harness can read it. */
+/** A person's time zone, kept in `_rhythms/<friendId>.json` so any harness can read it, and the counts it is guessed from. */
 export interface PersonRhythm {
   schemaVersion: 1
   friendId: string

@@ -13,13 +13,15 @@ import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { IMPRESSION_KINDS, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS } from "./impressions"
 import { secretOf } from "./kinds"
+import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
-import { confirm, contradict, inSpan, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
+import { confirm, contradict, inSpan, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Evidence, Impression, ImpressionKind, Observation, RoomLog, Subject } from "./types"
-import { AGENT, EVIDENCE_LIMIT, QUOTE_LIMIT } from "./types"
+import { AGENT, QUOTE_LIMIT } from "./types"
+import { markRead, readUpTo, waitingIn } from "./unread"
 
 export type ThinkDepth = "quick" | "deep"
 
@@ -129,7 +131,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
   if (!proposals) {
     if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop, mark, rule_out or end items" }
-    for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil })
+    for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil, briefed: readUpTo(brief.logs.get(id)!, briefedUntil) })
     return {
       ok: true,
       status: "needs_thought",
@@ -140,16 +142,17 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     }
   }
 
-  const outcome = await apply(friends, living, proposals, brief.logs, now)
+  const { justEnded, ...outcome } = await apply(friends, living, proposals, brief.logs, now)
 
-  // Dreaming lets faded impressions go.
+  // Dreaming lets faded impressions go. What it just ended waits for the next one, so whatever else another copy still has
+  // that rested on the same thing can end with it.
   let letGo = 0
   if (depth === "deep") {
     const all = await living.listImpressions()
     for (const impression of all) {
-      if (ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
+      if (justEnded.has(impression.id) || ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
       letGo += 1
-      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
+      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id), "let go")
     }
   }
 
@@ -157,7 +160,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   let unreflected = 0
   for (const log of brief.logs.values()) {
     const read = own ? brief.cutoff.get(log.id) : log.briefedUntil
-    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read)) : log
+    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read, own ? readUpTo(log, read) : log.briefed)) : log
     unreflected += waitingIn(room).length
   }
   let next: string | undefined
@@ -184,7 +187,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 
 /** Whether a follow-up was closed because of a limit that still holds. */
 function ruledOut(impression: Impression, all: readonly Impression[], now: Date): boolean {
-  return impression.ruledOutBy !== undefined && all.some((item) => item.id === impression.ruledOutBy && limitHolds(item, now))
+  return impression.ruledOutBy !== undefined && all.some((item) => (item.id === impression.ruledOutBy || item.of === impression.ruledOutBy) && limitHolds(item, now))
 }
 
 /** Whether an impression can be ended by someone saying that what it rested on is over: what you think of a person or how
@@ -206,17 +209,6 @@ function lastWord(impression: Impression): Evidence | undefined {
 /** When the first words it came from were said. */
 function began(impression: Impression): string {
   return impression.evidence.map((e) => e.at).sort()[0] ?? impression.formedAt
-}
-
-/** A room's observations no pass has read, oldest first. */
-function waitingIn(room: RoomLog | null): Observation[] {
-  const { lastReflectedAt = "", observations = [] } = room ?? {}
-  return observations.filter((o) => o.at > lastReflectedAt).sort((a, b) => a.at.localeCompare(b.at))
-}
-
-/** The room read up to `until`, or further when another pass already got there. */
-function markRead(room: RoomLog | null, until: string): RoomLog | null {
-  return room && { ...room, lastReflectedAt: [room.lastReflectedAt ?? "", until].sort()[1], briefedUntil: undefined }
 }
 
 interface Brief {
@@ -369,6 +361,7 @@ export function parseProposals(raw: unknown): unknown[] | null {
 async function apply(friends: FriendStore, living: LivingStore, proposals: unknown[], logs: Map<string, RoomLog>, now: Date) {
   const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0, ended: 0 }
   const rejected: Array<{ index: number; reason: string }> = []
+  const justEnded = new Set<string>()
   const all = new Map((await living.listImpressions()).map((impression) => [impression.id, impression]))
 
   const evidenceFor = async (raw: unknown): Promise<{ evidence: Evidence[]; speakers: Set<string> }> => {
@@ -383,11 +376,11 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       speakers.add(o.from)
       evidence.push({ room, observationId, at: o.at, ...(o.text ? { quote: o.text.slice(0, QUOTE_LIMIT) } : {}) })
     }
-    return { evidence, speakers }
+    return { evidence: evidence.sort((a, b) => a.at.localeCompare(b.at)), speakers }
   }
 
   const update = async (subject: Subject, change: (list: Impression[]) => Impression[]) => {
-    const list = await living.updateImpressions(subject, change)
+    const list = await living.updateImpressions(subject, change, "let go")
     for (const impression of list) all.set(impression.id, impression)
   }
 
@@ -443,7 +436,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && item.saidBy === extra.saidBy)
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
         return [...list, newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })]
       })
       applied.added += 1
@@ -456,18 +449,19 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const op = p.op
       const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
-        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now)), secret: secretAgain(item) } : contradict(item, now), evidence))),
+        list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now), evidence.at(-1)!.at), secret: secretAgain(item) } : contradict(item, now), evidence))),
       )
       applied[op === "confirm" ? "confirmed" : "contradicted"] += 1
     } else if (p.op === "merge") {
       const ids = Array.isArray(p.impressions) ? p.impressions.filter((id): id is string => typeof id === "string") : []
       const items = ids.map((id) => all.get(id)).filter((item): item is Impression => item !== undefined && !item.doneAt && !ended(item, now))
       if (items.length < 2 || items.length !== ids.length) { reject("merge needs two or more impression ids from the brief"); continue }
-      const [keep, ...rest] = items
+      // The same one is kept whichever way round they are named, as two copies of the agent might.
+      const [keep, ...rest] = [...items].sort((a, b) => (a.id < b.id ? -1 : 1))
       if (rest.some((item) => subjectKey(item.about) !== subjectKey(keep.about))) { reject("merge only impressions about the same person or room"); continue }
       if (items.some((item) => item.kind === "limit")) { reject(LIMIT_STAYS); continue }
-      const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : keep.text
-      const outright = keep.basis === "stated" ? keep : items.find((item) => item.basis === "stated")
+      const text = typeof p.text === "string" && p.text.trim() ? p.text.trim().slice(0, QUOTE_LIMIT) : items[0].text
+      const outright = keep.basis === "stated" ? keep : [keep, ...rest].find((item) => item.basis === "stated")
       const merged: Impression = {
         ...keep,
         text,
@@ -475,7 +469,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
         confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
         lastConfirmedAt: saidAt(keep.kind, items, now).toISOString(),
-        evidence: latest(items.flatMap((item) => item.evidence)),
+        saidAt: items.map(lastSaid).sort().at(-1),
+        evidence: latest(items.flatMap((item) => item.evidence).sort((x, y) => x.at.localeCompare(y.at))),
       }
       const gone = new Set(rest.map((item) => item.id))
       await update(keep.about, (list) => list.filter((item) => !gone.has(item.id)).map((item) => (item.id === keep.id ? merged : item)))
@@ -514,14 +509,15 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (over <= began(target)) { reject(`${id} began after those words, so they can't end it`); continue }
         const whose = target.saidBy ?? ("person" in target.about ? target.about.person : AGENT)
         if (target.basis === "stated" && !speakers.has(whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
-        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over }, evidence) : item)))
+        await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over, over }, evidence) : item)))
+        justEnded.add(target.id)
         applied.ended += 1
       }
     } else {
       reject("op must be add, confirm, contradict, merge, drop, mark, rule_out or end")
     }
   }
-  return { applied, rejected }
+  return { applied, rejected, justEnded }
 }
 
 /** When evidence confirms an impression: where someone is, a relation and a limit date from when they were said, not
@@ -539,11 +535,6 @@ function secretAgain(item: Impression, again?: boolean): boolean | undefined {
 function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
   const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
   return { ...impression, evidence: latest([...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))]) }
-}
-
-/** The first evidence, which says what it came from, and the latest. */
-function latest(evidence: Evidence[]): Evidence[] {
-  return evidence.length > EVIDENCE_LIMIT ? [evidence[0], ...evidence.slice(1 - EVIDENCE_LIMIT)] : evidence
 }
 
 function isoTime(value: unknown): string | undefined {

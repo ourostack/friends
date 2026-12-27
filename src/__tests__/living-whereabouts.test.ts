@@ -2,7 +2,7 @@
 //
 // An example: Theo was in Ireland and Vera was home in Leeds when the heater stopped. The agent kept
 // saying "nobody's home", and stretched "don't call Vera at work" into "she's not available".
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtempSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
@@ -26,6 +26,9 @@ import { newImpression } from "../living/impressions"
 import { isTransit } from "../living/kinds"
 import { upcoming } from "../living/math"
 import { dispatchTool } from "../mcp/dispatch"
+
+// Ids read as o1, o2 here; living-copies.test.ts has the real ones.
+vi.mock("../living/observation-id", () => import("./_numbered-observations"))
 
 const NOW = new Date("2026-12-21T19:00:00.000Z")
 const day = (iso: string) => new Date(`${iso}T12:00:00.000Z`)

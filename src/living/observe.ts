@@ -14,6 +14,8 @@ import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { newImpression } from "./impressions"
 import { limitHolds } from "./math"
+import { observationId } from "./observation-id"
+import { waitingIn } from "./unread"
 
 export interface ObserveEvent {
   type: ObservationType
@@ -118,19 +120,15 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       id: roomId,
       kind: input.room.kind ?? "group",
       observations: [],
-      seq: 0,
       createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
     }
     const observations = [...log.observations]
-    let seq = log.seq
     kept = []
     for (const { event, from, to } of resolved) {
       // Told of again, as by a harness that restarted in the middle of answering it.
       if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
-      seq += 1
       const observation: Observation = {
-        id: `o${seq}`,
+        id: observationId(from, event, observations),
         at: new Date(event.at ?? now).toISOString(),
         type: event.type,
         from,
@@ -157,8 +155,6 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       name: input.room.name ?? log.name,
       kind: input.room.kind ?? log.kind,
       observations: observations.slice(-ROOM_LOG_LIMIT),
-      seq,
-      updatedAt: now.toISOString(),
     }
   }))!
   const recorded = kept.map(({ observation }) => observation)
@@ -184,8 +180,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
 
   const closedFollowUps = await closeFollowUps(living, recorded, now)
   const whereabouts = await noteLocationShares(friends, living, roomId, kept)
-  const lastReflected = room.lastReflectedAt ? Date.parse(room.lastReflectedAt) : -Infinity
-  const unreflected = room.observations.filter((observation) => Date.parse(observation.at) > lastReflected).length
+  const unreflected = waitingIn(room).length
 
   emitNervesEvent({
     component: "friends",

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtempSync, readdirSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
@@ -9,6 +9,9 @@ import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkR
 import { newImpression } from "../living/impressions"
 import { dispatchTool } from "../mcp/dispatch"
 import { createFriendsMcpServer } from "../mcp/server"
+
+// Ids read as o1, o2 here; living-copies.test.ts has the real ones.
+vi.mock("../living/observation-id", () => import("./_numbered-observations"))
 
 const T0 = new Date("2026-12-20T16:00:00.000Z")
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000).toISOString()
@@ -512,7 +515,8 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
 
 describe("dreaming", () => {
   it("consolidates with the strong lane, lets faded impressions go, and keeps its own rhythm", async () => {
-    const a = newImpression({ about: { person: "theo" }, kind: "trait", text: "careful", basis: "inferred", evidence: [], now: T0 })
+    // The one with the first id is kept, as on every copy of the agent.
+    const a = { ...newImpression({ about: { person: "theo" }, kind: "trait", text: "careful", basis: "inferred", evidence: [], now: T0 }), id: "i-0" }
     const b = { ...newImpression({ about: { person: "theo" }, kind: "trait", text: "thorough", basis: "stated", evidence: [], now: T0 }), confirmations: 2 }
     const guess = newImpression({ about: { person: "theo" }, kind: "trait", text: "anxious", basis: "inferred", evidence: [], now: T0 })
     const faded = { ...newImpression({ about: { person: "juno" }, kind: "trait", text: "old news", basis: "inferred", evidence: [], now: T0 }), strength: 0.01 }

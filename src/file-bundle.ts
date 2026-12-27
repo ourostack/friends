@@ -15,7 +15,7 @@ export interface FileBundle {
   /** Control-plane audit sink (Bug B, finding 3) over the sibling `_audit/control.jsonl`,
    * so the live MCP `set_trust` / `onboard_agent` trust seat write audit records. */
   audit: FileAuditSink
-  /** Rooms, impressions and the dream rhythm, in `_rooms/`, `_impressions/` and `_living/state.json`. */
+  /** Rooms, impressions and the dream rhythm, in `_rooms/`, `_impressions/`, `_rhythms/` and `_living/`. */
   living: FileLivingStore
   friendsDir: string
   grantsDir: string
