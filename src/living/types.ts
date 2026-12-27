@@ -102,7 +102,8 @@ export interface Impression {
   /** A limit: false when it is only how to treat the person ("don't text her"). True, or not known yet, it keeps
    * something from them ("don't tell her"). */
   secret?: boolean
-  /** The span it holds for (whereabouts, limits). Outside it, it has no strength. */
+  /** The span it holds for: a trip, a limit for a while, or, for a norm and the like, until someone said that what it
+   * rested on is over. Outside it, it has no strength. */
   validFrom?: string
   validUntil?: string
   /** A whereabouts' source; absent means said. */

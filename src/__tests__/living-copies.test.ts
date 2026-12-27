@@ -343,6 +343,61 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await agree()
   })
 
+  it("doesn't bring back what was over or corrected once a dream lets it go, though the other copy confirmed the old words", async () => {
+    const cite = (id: string) => [{ room: ROOM, observationId: id }]
+    const said = { type: "message", from: "pat" } as const
+    await a.say([{ ...said, text: "the lift is being repaired", at: at(1) }], 1)
+    const repair = (await a.living.getRoom(ROOM))!.observations.at(-1)!
+    const evidence = [{ room: ROOM, observationId: repair.id, at: repair.at, quote: repair.text! }]
+    await shared(
+      thought("takes no deliveries", { id: "i-lift", kind: "norm", basis: "inferred", evidence }),
+      thought("likes tea", { id: "i-tea", basis: "inferred" }),
+      thought("likes rain", { id: "i-rain", basis: "inferred" }),
+    )
+    await b.say([{ ...said, text: "still no deliveries", at: at(5) }], 5)
+    await change(b, "i-lift", { confirmations: 1, lastConfirmedAt: at(300 * DAY_MINUTES) })
+    await change(b, "i-tea", { confirmations: 1, lastConfirmedAt: at(300 * DAY_MINUTES) })
+
+    await a.say([{ ...said, text: "the lift works again", at: at(9) }], 9)
+    const over = (await a.living.getRoom(ROOM))!.observations.at(-1)!
+    expect(await reflect(a.friends, a.living, { room: ROOM, proposals: [{ op: "end", impressions: ["i-lift"], evidence: cite(over.id) }], now: new Date(at(10)) })).toMatchObject({ applied: { ended: 1 } })
+    await change(a, "i-tea", { text: "likes coffee" })
+    // It lets both go, on its own.
+    for (const now of [400, 401]) await dream(a, now * DAY_MINUTES)
+    expect(await a.thinks()).not.toContain("takes no deliveries")
+    expect(await a.thinks()).not.toContain("likes coffee")
+
+    expect(sync(a, b)).toEqual([])
+    expect(await b.thinks()).not.toContain("takes no deliveries")
+    expect(await b.thinks()).not.toContain("likes tea")
+    await agree()
+    // Taken up again, it is something new.
+    expect(await b.thinks()).toEqual(["likes early starts"])
+    await add(b, thought("likes tea", { id: "i-tea" }), thought("likes rain", { id: "i-rain" }))
+    expect(sync(a, b)).toEqual([])
+    expect(await a.thinks()).toEqual(["likes early starts", "likes rain", "likes tea"])
+  })
+
+  it("ends on both what one copy heard is over, and still knows the first words it came from", async () => {
+    const heard = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ room: ROOM, observationId: `x${from + i}`, at: at(from + i), quote: `words ${from + i}` }))
+    await shared(thought("no visitors", { id: "i-visit", kind: "norm", evidence: heard(1, 1) }))
+    await change(a, "i-visit", { evidence: [...heard(1, 1), ...heard(6, 10)] })
+    await change(b, "i-visit", { evidence: [...heard(1, 1), ...heard(6, 20)] })
+    expect(sync(a, b)).toEqual([])
+    const [visit] = (await a.living.getImpressions(PAT)).filter((item) => item.id === "i-visit")
+    expect(visit.evidence.map((e) => e.observationId)).toEqual(["x1", "x15", "x20", "x21", "x22", "x23", "x24", "x25"])
+    await change(a, "i-visit", { validUntil: at(30) })
+    await change(b, "i-visit", { confirmations: 2, lastConfirmedAt: at(40) })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "norm")).toMatchObject([{ id: "i-visit", validUntil: at(30) }])
+    await agree()
+  })
+
+  it("lets go once of what both copies' dreams let go", () => {
+    const line = (letGo: string, past: string[]) => ({ id: "i-1", letGo, versions: ["v3"], past })
+    expect(joinImpressions([line(at(1), ["v1"]), line(at(2), ["v2"])]).gone).toEqual([line(at(2), ["v1", "v2"])])
+  })
+
   it("lets a follow-up that was done go for good", async () => {
     await shared(thought("send the map", { id: "i-map", kind: "follow_up" }))
     await change(a, "i-map", { doneAt: at(1) })

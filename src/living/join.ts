@@ -5,7 +5,7 @@
 // line of its own.
 import { createHash } from "node:crypto"
 
-import type { Impression, LivingState, Observation, PersonRhythm, RoomLog, Subject } from "./types"
+import type { Evidence, Impression, LivingState, Observation, PersonRhythm, RoomLog, Subject } from "./types"
 import { DEFAULT_DREAM_EVERY_HOURS, EVIDENCE_LIMIT, ROOM_LOG_LIMIT } from "./types"
 
 /** The last line of every file. It never changes, so what is added always goes before it. */
@@ -71,11 +71,13 @@ interface ForgottenImpression {
   shared?: string
 }
 
-/** In place of one a dream let go, last touched at `letGo`. One the other copy touched later stays. */
+/** In place of one a dream let go, last touched at `letGo`. One the other copy touched later stays, but not the words it
+ * had replaced (`past`): those were corrected, or someone said they were over. */
 interface LetGoImpression {
   id: string
   letGo: string
   versions: string[]
+  past?: string[]
   of?: string
 }
 
@@ -87,6 +89,11 @@ const isShare = (item: Impression) => item.source === "shared_location"
 const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
 const lastTouched = (item: Impression) => later(item.lastConfirmedAt, item.lastContradictedAt)!
 const newestFirst = (a: Impression, b: Impression) => order(lastTouched(b), lastTouched(a)) || byText(a, b)
+
+/** The first evidence, which says what it came from, and the latest. */
+export function latest(evidence: Evidence[]): Evidence[] {
+  return evidence.length > EVIDENCE_LIMIT ? [evidence[0], ...evidence.slice(1 - EVIDENCE_LIMIT)] : evidence
+}
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
 const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
@@ -107,7 +114,7 @@ function joinCopies(all: readonly Impression[]): Impression {
     basis: sorted.some((item) => item.basis === "stated") ? "stated" : "inferred",
     confirmations: Math.max(...sorted.map((item) => item.confirmations)),
     formedAt: sorted.map((item) => item.formedAt).sort()[0],
-    evidence: [...evidence.values()].sort((a, b) => order(a.at, b.at) || byText(a, b)).slice(-EVIDENCE_LIMIT),
+    evidence: latest([...evidence.values()].sort((a, b) => order(a.at, b.at) || byText(a, b))),
   }
   const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
@@ -131,7 +138,11 @@ function goneLines(lines: readonly GoneLine[]): GoneLine[] {
     const known = gone.get(key)
     if (!known) { gone.set(key, line); continue }
     const versions = union(known.versions, line.versions).sort()
-    if ("letGo" in line) gone.set(key, { ...line, letGo: later((known as LetGoImpression).letGo, line.letGo)!, versions })
+    if ("letGo" in line) {
+      const { letGo, past: before = [] } = known as LetGoImpression
+      const past = union(before, line.past ?? []).sort()
+      gone.set(key, { ...line, letGo: later(letGo, line.letGo)!, versions, ...(past.length > 0 ? { past } : {}) })
+    }
     else {
       const { forgotten, shared } = known as ForgottenImpression
       const latest = later(shared, line.shared)
@@ -166,7 +177,7 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   const forgotten = gone.filter((line) => "forgotten" in line)
   const pastOf = (item: Impression) => (item.past ?? []).map((version) => `${rootOf(item)} ${version}`)
   const unwanted = new Set<string>(forgotten.flatMap((line) => line.versions.map((version) => `${rootOf(line)} ${version}`)))
-  const over = new Set<string>([...all.flatMap(pastOf), ...unwanted])
+  const over = new Set<string>([...all.flatMap(pastOf), ...unwanted, ...gone.flatMap((line) => ("letGo" in line ? (line.past ?? []).map((version) => `${rootOf(line)} ${version}`) : []))])
   const letGo = new Map<string, string>(gone.flatMap((line) => ("letGo" in line ? line.versions.map((version) => [`${rootOf(line)} ${version}`, line.letGo] as const) : [])))
   const lastForgottenShare = forgotten.map((line) => line.shared).reduce(later, undefined)
 
@@ -207,15 +218,16 @@ export function changedImpressions(before: readonly Impression[], after: readonl
     const merges = letGo && leaving.length > 0 && old !== undefined && JSON.stringify(old) !== JSON.stringify(item)
     const from = union(old?.from ?? [], merges ? leaving.flatMap((other) => [`${rootOf(other)} ${versionOf(other)}`, ...(other.from ?? [])]) : [])
     // Taken up again after it went, it is a new version.
-    const past = old ? [...(old.past ?? []), ...(merges || changedSaying(old, item) ? [versionOf(old)] : [])] : union(...gone.filter((line) => line.id === item.id).map((line) => line.versions))
+    const past = old ? [...(old.past ?? []), ...(merges || changedSaying(old, item) ? [versionOf(old)] : [])] : union(...gone.filter((line) => line.id === item.id).map((line) => [...("letGo" in line ? (line.past ?? []) : []), ...line.versions]))
     const { past: _past, of: _of, from: _from, ...rest } = item
     const own: Impression = { ...rest, ...(past.length > 0 ? { past } : {}), ...(from.length > 0 ? { from } : {}), ...(old?.of ? { of: old.of } : {}) }
     return afterWiping(own, wiped) === own ? own : { ...own, since: lastWiped(wiped) }
   })
   const went = leaving.map((item): GoneLine => {
-    const line = { id: item.id, versions: [...(item.past ?? []), versionOf(item)], ...(item.of ? { of: item.of } : {}) }
+    const own = versionOf(item)
+    const line = { id: item.id, versions: [...(item.past ?? []), own], ...(item.of ? { of: item.of } : {}) }
     // A follow-up that was closed is over, whatever else is heard about it.
-    return letGo && !item.doneAt ? { ...line, letGo: lastTouched(item) } : { ...line, forgotten: now, ...(isShare(item) ? { shared: item.lastConfirmedAt } : {}) }
+    return letGo && !item.doneAt ? { ...line, versions: [own], letGo: lastTouched(item), ...(item.past ? { past: item.past } : {}) } : { ...line, forgotten: now, ...(isShare(item) ? { shared: item.lastConfirmedAt } : {}) }
   })
   return [...next, ...goneLines([...gone, ...went])]
 }
