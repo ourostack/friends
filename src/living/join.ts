@@ -164,6 +164,8 @@ function joinCopies(all: readonly Impression[]): Impression {
   const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
   const since = sorted.map((item) => item.since).reduce(later, undefined)
   if (since) joined.since = since
+  const topic = sorted.find((item) => item.topic)?.topic
+  if (topic) joined.topic = topic
   joined.secret = sorted.some((item) => item.secret) || (harmless ? false : undefined)
   // Set apart from another wording on either copy, it keeps that id.
   const apart = sorted.filter((item) => item.of).sort((a, b) => order(a.id, b.id))[0]

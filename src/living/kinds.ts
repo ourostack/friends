@@ -11,6 +11,29 @@ export function secretOf(value: unknown): boolean | undefined {
   return ({ true: true, false: false } as Record<string, boolean | undefined>)[String(value)]
 }
 
+const singular = (word: string) =>
+  word.length < 4 || word.endsWith("ss") ? word : word.replace(/ies$/, "y").replace(/(ch|sh|x|ss)es$/, "$1").replace(/s$/, "")
+
+/** The words of a topic or a text, so "Emails" and "e-mail" are one topic. */
+export function topicWords(text: string): string[] {
+  return (text.toLowerCase().replace(/\be-(?=\p{L})/gu, "e").match(/[\p{L}\p{N}]+/gu) ?? []).map(singular)
+}
+
+/** A topic as it is kept, or undefined when there are no words in it. */
+export function topicOf(value: unknown): string | undefined {
+  const topic = typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 80) : ""
+  return topicWords(topic).length > 0 ? topic : undefined
+}
+
+/** Whether an impression is on a topic: its own topic has every word asked for, or what it says does. */
+export function onTopic(item: { topic?: string; text: string }, topic: string): boolean {
+  const wanted = topicWords(topic)
+  return [item.topic ?? "", item.text].some((text) => {
+    const words = new Set(topicWords(text))
+    return wanted.every((word) => words.has(word))
+  })
+}
+
 /** Said of a later day ("leaving Friday"), setting off is a plan, not a departure. */
 const LATER = String.raw`(?![^,;.]*\b(?:tomorrow|next|weekend|days|weeks|(?:mon|tue|wed|thu|fri|sat|sun)(?:\w*day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d+|\d+(?:st|nd|rd|th))\b)`
 /** Words for setting off, being under way, or a place people only pass through. */

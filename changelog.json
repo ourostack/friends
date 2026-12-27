@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.67",
+      "changes": [
+        "Everything someone has said about one topic can be asked for together (#1079): impressions takes topic, such as email, and each answer says whether it holds always, for now, as a guess, later or in the past. Pass person and room together to get what someone likes and how the room does things.",
+        "correct takes a topic, and reflection gives one to what people like and how rooms work. A remark meant for one time (\"skip the greeting this time\") holds for that day only, to midnight where they are, and never ends what they always want.",
+        "What one person likes is no longer saved from someone else's words, unless those words name that person.",
+        "For harnesses: impressions on disk gain an optional topic. Ones without it read as before, and older versions ignore it. Needs Ouro 2.0.9 or later, which engines says."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.66",
       "changes": [
         "A harness can say what the agent had read when it wrote or rested (#1081): observe takes read, a list of message ids, on the agent's own message or rest. That settles those messages alone, whatever order friends is told in. Before, a harness that told friends of a turn again after a restart could leave an answered message owed, or an unread one looking answered.",

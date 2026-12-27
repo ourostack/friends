@@ -13,14 +13,23 @@ import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
-import { isWhereKind } from "./kinds"
+import { isTransit, isWhereKind, onTopic, topicOf } from "./kinds"
+
+/** always: said outright, with no end; for_now: only until a time; guess: nobody said it outright; later: not yet; past: it
+ * held for a while and has run out. */
+export type Holds = "always" | "for_now" | "guess" | "later" | "past"
 
 export interface ImpressionView {
   id: string
   /** Pass with the id to change these words. Preferences on a friend record have no impression version. */
   version?: string
+  /** Who or what it is about, when a person and a room were asked about together. */
+  about?: Subject
   kind: ImpressionKind
   text: string
+  topic?: string
+  /** Whether it holds, when a topic was asked about. */
+  holds?: Holds
   basis: ImpressionBasis
   band: StrengthBand
   strength: number
@@ -68,6 +77,7 @@ export function view(impression: Impression, now: Date): ImpressionView {
     version: versionOf(impression),
     kind: impression.kind,
     text: impression.text,
+    ...pick(impression, ["topic"]),
     basis: impression.basis,
     band: bandOf(strength),
     strength: round(strength),
@@ -86,13 +96,27 @@ function pick<K extends keyof Impression>(impression: Impression, keys: readonly
   return out
 }
 
+/** Whether it is what someone likes or how a room works, and held only for a while that has run out. A limit that ran out
+ * isn't one: whoever it kept something from still shouldn't read it. */
+export function ranOut(impression: Pick<Impression, "kind" | "validFrom" | "validUntil">, now: Date): boolean {
+  return impression.kind !== "follow_up" && !isWhereKind(impression.kind) && !inSpan(impression, now) && !upcoming(impression, now)
+}
+
+function holds(item: ImpressionView, now: Date): Holds {
+  if (upcoming(item, now)) return "later"
+  if (ranOut(item, now)) return "past"
+  if (item.basis === "inferred") return "guess"
+  return item.validUntil || item.source === "shared_location" || isTransit(item) ? "for_now" : "always"
+}
+
 /** Live impressions about a subject, strongest first: faded ones and done follow-ups are left out. Stated
- * relationship preferences already on the friend record appear as stated lines, so there is one picture. */
-export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date): Promise<ImpressionView[]> {
+ * relationship preferences already on the friend record appear as stated lines, so there is one picture.
+ * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
+export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
   const views = (await living.getImpressions(subject))
     .filter((impression) => !impression.doneAt)
     .map((impression) => view(impression, now))
-    .filter((item) => item.band !== "faded")
+    .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
   if ("person" in subject) {
     const friend = await friends.get(subject.person)
     for (const [key, preference] of Object.entries(friend?.relationshipPolicy?.preferences ?? {})) {
@@ -154,20 +178,63 @@ async function checkSubject(friends: FriendStore, living: LivingStore, subject: 
   return { ok: false, status: "not_found", message: `no room '${subject.room}' has been observed; call observe with its events first` }
 }
 
+const nameSubject = async (about: Subject, names: (id: string) => Promise<string>) => ("person" in about ? await names(about.person) : `room ${about.room}`)
+
+/** Whether a room is this person's own chat with the agent. */
+async function ownChat(living: LivingStore, room: string, person: string): Promise<boolean> {
+  const log = await living.getRoom(room)
+  return log?.kind === "direct" && log.observations.every((o) => o.from === AGENT || o.from === person)
+}
+
+/** `room`: with a person, what you think of that room as well. In their own chat theirs come first; anywhere else the
+ * room's do. `topic`: only what is on it, each saying whether it holds. */
 export async function askImpressions(
   friends: FriendStore,
   living: LivingStore,
-  input: { about: Subject; askedBy?: string; now?: Date },
+  input: { about: Subject; room?: string; topic?: string; askedBy?: string; now?: Date },
 ): Promise<{ ok: true; about: Subject; impressions: ImpressionView[]; summary: string } | Refusal> {
   const now = input.now ?? new Date()
-  const may = (await checkSubject(friends, living, input.about)) ?? (await mayAccess(friends, living, input.about, input.askedBy, now, "see"))
-  if (typeof may !== "function") return may
-  const impressions = (await liveImpressions(friends, living, input.about, now)).filter(may)
-  const held = (await living.getImpressions(input.about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded"))
+  const topic = topicOf(input.topic)
+  if (input.topic !== undefined && !topic) return { ok: false, status: "invalid", message: "topic must be a word or two for what you are asking about, such as email" }
+  const subjects = [input.about]
+  if ("person" in input.about && input.room !== undefined) {
+    const room = { room: input.room }
+    if (await ownChat(living, input.room, input.about.person)) subjects.push(room)
+    else subjects.unshift(room)
+  }
   const names = await nameLookup(friends)
-  const lines = await Promise.all(impressions.map(async (item) => (isWhereKind(item.kind) ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`)))
+  const impressions: ImpressionView[] = []
+  const lines: string[] = []
+  const held: Impression[] = []
+  const others = new Map<string, string>()
+  for (const about of subjects) {
+    const may = (await checkSubject(friends, living, about)) ?? (await mayAccess(friends, living, about, input.askedBy, now, "see"))
+    if (typeof may !== "function") return may
+    for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
+      if (topic && !onTopic(item, topic)) {
+        if (item.topic) others.set(item.topic.toLowerCase(), item.topic)
+        continue
+      }
+      const shown: ImpressionView = { ...item, ...(subjects.length > 1 ? { about } : {}), ...(topic ? { holds: holds(item, now) } : {}) }
+      impressions.push(shown)
+      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now)}`)
+    }
+    // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
+    held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
+  }
+  if (topic && impressions.length === 0) lines.push(`Nothing about ${JSON.stringify(topic)}.`)
+  if (others.size > 0) lines.push(`Other topics: ${[...others.values()].sort().join(", ")}.`)
   if (held.length > 0) lines.push(`Left out: ${held.length} they may not see${kept(held)}.`)
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
+}
+
+async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date): Promise<string> {
+  const where = isWhereKind(item.kind)
+  if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
+  const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
+  if (where) return `${label}: ${await describeImpression(item, names, now)}`
+  const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : item.validUntil ? `, until ${shortDate(lastDay(item.validUntil))}` : ""
+  return `${label}${span}: ${item.text}`
 }
 
 export function sameText(a: string, b: string): boolean {
@@ -255,7 +322,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
     id: impressionId(input),
@@ -283,6 +350,8 @@ export interface CorrectInput {
   /** What is true, in the words of whoever said it. */
   text: string
   kind?: CorrectKind
+  /** What it is about, in plain words (email, food). */
+  topic?: string
   /** The impression this replaces, when they are correcting one. */
   replaces?: string
   /** The version read with replaces. Required after copies have split the impression. */
@@ -328,7 +397,7 @@ async function teller(friends: FriendStore, living: LivingStore, subject: Subjec
   return typeof may === "function" ? { saidBy: asker, aboutOther: false } : may
 }
 
-function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
+export function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
   if (value === undefined) return undefined
   if (Number.isNaN(Date.parse(value))) return null
   // "until the 9th" means through the 9th.
@@ -351,6 +420,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (input.kind !== undefined && !isImpressionKind(input.kind) && input.kind !== "time_zone") {
     return { ok: false, status: "invalid", message: `kind must be ${IMPRESSION_KINDS.join(", ")} or time_zone` }
   }
+  const topic = topicOf(input.topic)
+  if (input.topic !== undefined && !topic) return { ok: false, status: "invalid", message: "topic must be a word or two for what it is about, such as email" }
   const validFrom = isoOrUndefined(input.from)
   const validUntil = isoOrUndefined(input.until, true)
   if (validFrom === null || validUntil === null) return { ok: false, status: "invalid", message: "from and until must be ISO times, such as 2026-12-22 or 2026-12-22T18:00:00Z" }
@@ -376,9 +447,20 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     if (!withId || !(await friends.get(withId))) return { ok: false, status: "invalid", message: "a relation needs with: the friend id of the other person (resolve_party creates one for someone you don't talk to)" }
   }
 
+  // Someone else's words can't become what this person likes, unless whoever said them is telling you about this person.
+  if ("person" in input.about && input.evidence && (kind === "preference" || (topic && !isWhereKind(kind)))) {
+    const { room, observationId } = input.evidence
+    const from = (await living.getRoom(room))?.observations.find((o) => o.id === observationId)?.from
+    if (from && from !== AGENT && from !== input.about.person && from !== who.saidBy) {
+      const names = await nameLookup(friends)
+      const name = await names(from)
+      return { ok: false, status: "refused", message: `${name} said that, not ${await names(input.about.person)}. If it is what ${name} likes, save it with person "${from}". If ${name} was telling you about ${await names(input.about.person)}, pass askedBy "${from}"` }
+    }
+  }
+
   const quote = input.evidence ? await quoteOf(living, input.evidence.room, input.evidence.observationId) : undefined
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
-  const extra = {
+  const extra: Partial<Impression> = {
     ...(who.saidBy ? { saidBy: who.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
     ...(validUntil ? { validUntil } : {}),
@@ -399,6 +481,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   )
   // Said again or in new words, a limit stays secret, and one that wasn't is judged anew, unless they say which.
   const secret = kind === "limit" ? (input.secret ?? (replaced?.secret || same?.secret || undefined)) : undefined
+  const under = topic ?? replaced?.topic ?? same?.topic
+  if (under) extra.topic = under
   let after: Impression
   let status: "corrected" | "confirmed" | "added"
   if (same) {
@@ -422,9 +506,9 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (!stored) return { ok: false, status: "not_found", message: "The corrected impression is no longer there. Call impressions to see what remains." }
   emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status, kind } })
   const names = await nameLookup(friends)
-  const subjectName = "person" in input.about ? await names(input.about.person) : `room ${input.about.room}`
+  const subjectName = await nameSubject(input.about, names)
   const result = view(stored, now)
-  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now)}. Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now)}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 

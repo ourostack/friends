@@ -89,6 +89,14 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   impressions start strong and fade slowly; inferences start faint and fade fast until something
   confirms them. Contradiction fades them. friends owns the math (`LIVING_MATH`), so every harness
   sees the same strengths.
+- **What someone has said about one topic comes back together.** An impression can carry a topic in plain
+  words (email, food). `impressions {person, topic: "email"}` returns everything on it with the words
+  behind each, and `holds` says how to take it: `always`, `for_now`, `guess`, `later` or `past`. "Skip
+  the greeting this time" holds for that day, then reads as past for 90 days. What a person likes is
+  never saved from someone else's words, unless they were telling the agent about that person. Rooms
+  have topics too: how a team uses its channel is a norm of the room, even when one of them said it
+  once. Pass `person` and `room` together to get both. Impressions with no topic still come back when
+  their own words name it.
 - **Everyone has a clock.** Each person's time zone is learned from when they write, or taken as
   stated when a sense reports the device's zone or they say it. The picture shows
   `Theo (family), 4:02pm Sun` and `Juno, 1:00am Mon`, so the agent never does UTC math in its head.
@@ -417,8 +425,8 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `channel_caps` | Return a channel's capabilities. |
 | `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. The agent's own message or rest can carry `read`, the messages it read since its last one: it settles those alone, and any other with a `messageId` stays owed until a later list names it or one comes without `read`. Learns each sender's time zone. |
 | `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
-| `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
-| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `time_zone` sets their time zone. |
+| `impressions` | What the agent thinks of a person, a room or both, and why (the observations behind each). `topic` returns only what is about one thing, each saying whether it holds always, for now, as a guess, later or in the past. A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
+| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `topic` says what it is about, such as email. `time_zone` sets their time zone. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
 | `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, what matters to each, and the limits to keep to. |
 | `reflect` | Turn observations into impressions: a quick pass on a room that went quiet, or a deep pass (dreaming) that consolidates and lets faded impressions go. Uses the client's model through MCP sampling, or hands the brief back for the agent to think through. `every` sets how often to dream. |
