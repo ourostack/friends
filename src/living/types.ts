@@ -33,6 +33,8 @@ export interface Observation {
   impressionId?: string
   /** For `ruled_out`: the limit that doesn't allow the follow-up. */
   limitId?: string
+  /** Which copy of the agent heard it, when a store that several share says so. */
+  by?: string
 }
 
 export interface RoomLog {
@@ -43,10 +45,13 @@ export interface RoomLog {
   timeZone?: string
   /** The latest observations, oldest first, at most ROOM_LOG_LIMIT. */
   observations: Observation[]
-  /** Every observation up to this time has been read by a reflection. */
+  /** Every observation up to this time has been read by a reflection, apart from those `read` speaks for. */
   lastReflectedAt?: string
-  /** How far a brief handed to the agent reads, until it answers with proposals. */
+  /** For what each copy of the agent heard (`by`), how far a reflection has read. */
+  read?: Record<string, string>
+  /** How far a brief handed to the agent reads, until it answers with proposals; `briefed` is that for each copy. */
   briefedUntil?: string
+  briefed?: Record<string, string>
   createdAt: string
 }
 
@@ -104,8 +109,10 @@ export interface Impression {
   place?: { lat: number; lon: number }
   /** A relation's other person (a friend id). */
   with?: string
-  /** Short hashes of the wordings this one replaced, so another copy's older wording can't come back. */
-  was?: string[]
+  /** The versions of it this one replaced, so another copy's older one can't come back. */
+  past?: string[]
+  /** The impression this was a version of, when two copies changed one differently and both stayed. */
+  of?: string
   evidence: Evidence[]
 }
 
@@ -123,8 +130,7 @@ export interface PersonRhythm {
    * the agent's own judgement (such as travel) holds until the person or a sense says otherwise. */
   timeZoneSource?: RhythmSource
   lastSeenAt?: string
-  /** When a harness set the zone. */
-  updatedAt?: string
+  updatedAt: string
   /** Running message counts by UTC hour, the evidence a zone is guessed from. */
   utcHourCounts: number[]
   messages: number

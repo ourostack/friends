@@ -15,6 +15,7 @@ import { isSafeRecordId } from "../util/safe-id"
 import { newImpression } from "./impressions"
 import { limitHolds } from "./math"
 import { observationId } from "./observation-id"
+import { waitingIn } from "./unread"
 
 export interface ObserveEvent {
   type: ObservationType
@@ -171,7 +172,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     await living.updateRhythm(from, (current) =>
       events.reduce<PersonRhythm | null>(
         (rhythm, { event, at }) =>
-          event.type === "message" ? noteActivity(rhythm, from, at, event.timeZone) : restate(rhythm, from, event.timeZone!, "sense"),
+          event.type === "message" ? noteActivity(rhythm, from, at, now, event.timeZone) : restate(rhythm, from, event.timeZone!, now, "sense"),
         current,
       )!,
     )
@@ -179,8 +180,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
 
   const closedFollowUps = await closeFollowUps(living, recorded, now)
   const whereabouts = await noteLocationShares(friends, living, roomId, kept)
-  const lastReflected = room.lastReflectedAt ? Date.parse(room.lastReflectedAt) : -Infinity
-  const unreflected = room.observations.filter((observation) => Date.parse(observation.at) > lastReflected).length
+  const unreflected = waitingIn(room).length
 
   emitNervesEvent({
     component: "friends",

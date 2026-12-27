@@ -20,6 +20,7 @@ import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Evidence, Impression, ImpressionKind, Observation, RoomLog, Subject } from "./types"
 import { AGENT, EVIDENCE_LIMIT, QUOTE_LIMIT } from "./types"
+import { markRead, readUpTo, waitingIn } from "./unread"
 
 export type ThinkDepth = "quick" | "deep"
 
@@ -127,7 +128,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
   if (!proposals) {
     if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop, mark or rule_out items" }
-    for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil })
+    for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil, briefed: readUpTo(brief.logs.get(id)!, briefedUntil) })
     return {
       ok: true,
       status: "needs_thought",
@@ -147,7 +148,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     for (const impression of all) {
       if (ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
       letGo += 1
-      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
+      await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id), "let go")
     }
   }
 
@@ -155,7 +156,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   let unreflected = 0
   for (const log of brief.logs.values()) {
     const read = own ? brief.cutoff.get(log.id) : log.briefedUntil
-    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read)) : log
+    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read, own ? readUpTo(log, read) : log.briefed)) : log
     unreflected += waitingIn(room).length
   }
   let next: string | undefined
@@ -183,17 +184,6 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 /** Whether a follow-up was closed because of a limit that still holds. */
 function ruledOut(impression: Impression, all: readonly Impression[], now: Date): boolean {
   return impression.ruledOutBy !== undefined && all.some((item) => item.id === impression.ruledOutBy && limitHolds(item, now))
-}
-
-/** A room's observations no pass has read, oldest first. */
-function waitingIn(room: RoomLog | null): Observation[] {
-  const { lastReflectedAt = "", observations = [] } = room ?? {}
-  return observations.filter((o) => o.at > lastReflectedAt).sort((a, b) => a.at.localeCompare(b.at))
-}
-
-/** The room read up to `until`, or further when another pass already got there. */
-function markRead(room: RoomLog | null, until: string): RoomLog | null {
-  return room && { ...room, lastReflectedAt: [room.lastReflectedAt ?? "", until].sort()[1], briefedUntil: undefined }
 }
 
 interface Brief {
@@ -351,7 +341,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
   }
 
   const update = async (subject: Subject, change: (list: Impression[]) => Impression[]) => {
-    const list = await living.updateImpressions(subject, change)
+    const list = await living.updateImpressions(subject, change, "let go")
     for (const impression of list) all.set(impression.id, impression)
   }
 

@@ -271,7 +271,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const now = input.now ?? new Date()
   if (input.kind === "time_zone") {
     if (who.aboutOther) return { ok: false, status: "refused", message: "someone's time zone is theirs to set: only they, or a sense on their device, can say it" }
-    return correctClock(living, input.about, text)
+    return correctClock(living, input.about, text, now)
   }
   const current = await living.getImpressions(input.about)
   const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
@@ -378,7 +378,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   return `${item.text}${span} (${by})`
 }
 
-async function correctClock(living: LivingStore, about: Subject, text: string): Promise<CorrectResult> {
+async function correctClock(living: LivingStore, about: Subject, text: string, now: Date): Promise<CorrectResult> {
   if (!isTimeZone(text)) return { ok: false, status: "invalid", message: `'${text}' is not an IANA time zone; pass one such as Europe/Dublin` }
   if ("room" in about) {
     let before: ClockCorrection = {}
@@ -389,7 +389,7 @@ async function correctClock(living: LivingStore, about: Subject, text: string): 
     return { ok: true, status: "corrected", clock: { before, after: { timeZone: text } } }
   }
   const previous = await living.getRhythm(about.person)
-  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, text))
+  const next = await living.updateRhythm(about.person, (current) => restate(current, about.person, text, now))
   const pick = (r: PersonRhythm | null): ClockCorrection => (r?.timeZone ? { timeZone: r.timeZone } : {})
   return { ok: true, status: "corrected", clock: { before: pick(previous), after: pick(next) } }
 }
@@ -403,6 +403,7 @@ export interface ForgetInput {
   /** One impression; omit to forget everything about the subject. */
   impression?: string
   askedBy?: string
+  now?: Date
 }
 
 export type ForgetResult =
@@ -412,9 +413,10 @@ export type ForgetResult =
 /** Forget one impression and the observations behind it, or everything about a person (their impressions and what
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
+  const now = input.now ?? new Date()
   const current = await living.getImpressions(input.about)
   // Whoever said something about someone else can take back that one thing: "you can text Vera now".
-  const may = await mayAccess(friends, living, input.about, input.askedBy, new Date(), input.impression ? "change" : "forget_all")
+  const may = await mayAccess(friends, living, input.about, input.askedBy, now, input.impression ? "change" : "forget_all")
   if (typeof may !== "function") return may
   const asked = input.impression ? current.filter((impression) => impression.id === input.impression) : current
   if (input.impression && asked.length === 0) return { ok: false, status: "not_found", message: `no impression '${input.impression}' about this subject; call impressions to see their ids` }
@@ -455,6 +457,11 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   }
   const doomedIds = new Set(doomed.map((impression) => impression.id))
   await living.updateImpressions(input.about, (list) => list.filter((impression) => !doomedIds.has(impression.id)))
+  for (const [room, ids] of drop) await living.noteForgotten?.({ room, observations: [...ids] })
+  if (!input.impression) {
+    const keepsLimits = input.askedBy !== undefined && (await resolveParty(friends, input.askedBy)) !== AGENT
+    await living.noteForgotten?.({ about: input.about, at: now.toISOString(), keepsLimits })
+  }
   emitNervesEvent({ component: "friends", event: "friends.forgotten", message: "forgot impressions", meta: { impressions: doomed.length, observations } })
   return {
     ok: true,

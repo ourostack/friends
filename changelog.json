@@ -3,9 +3,9 @@
     {
       "version": "0.1.0-alpha.59",
       "changes": [
-        "Two copies of one agent can share rooms, impressions, rhythms and the dream rhythm through git without a conflict (#994). Each record is one line of a .jsonl file, friends adds a .gitattributes to the friends directory that has git keep both sides' lines, and the next read joins them. What each copy heard or came to think is kept, and what either forgot stays forgotten. When both reworded one limit, both wordings stay.",
-        "Observation ids can't be given to two different messages any more, and a message with a messageId gets the same id on every copy. A room's observations are in the order they happened. RoomLog no longer has seq or updatedAt, and PersonRhythm's updatedAt is optional.",
-        "Files from older versions move over the first time they are read. Update every copy of an agent: an older version can't read the new files, and one that changes an old file after another copy moved it gives one last conflict, which settles once it is updated. Friend records can still conflict (#994)."
+        "Two copies of one agent can share rooms, impressions, rhythms and the dream rhythm through git without a conflict (#994). Each record is one line of a .jsonl file, friends adds a .gitattributes to the friends directory that has git keep both sides' lines, and the next read joins them. What each copy heard or came to think is kept, and what either forgot stays forgotten: that covers what the other copy had heard before someone asked you to forget everything. When both changed what one impression says, both versions stay, one under a new id. An impression that a dream let go stays if the other copy has confirmed or changed it since.",
+        "Every copy that shares a bundle has to update together: an older version can't read the new files, and would start new ones. Sync all copies first, then update them and restart friends on each. Files from older versions move over the first time friends hears something or reads them. Ouro reads the new files from the release with ouroboros#3863. Friend records can still conflict.",
+        "For harnesses: RoomLog no longer has seq or updatedAt. A room's observations are in the order they happened, their ids are no longer plain numbers, and each says which copy heard it (by). LivingStore's updateImpressions can be told \"let go\", and a store that several copies share can add noteForgotten. forget takes now."
       ]
     },
     {

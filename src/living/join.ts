@@ -1,18 +1,12 @@
 // How two copies of one agent end up with the same memories when git syncs their files. Each record is one line of its
 // file, and `friends/.gitattributes` has git keep both sides' lines (`merge=union`), so a merge can leave several
-// versions of a record. These functions make one of them, the same one on every copy: what each side added is kept, and
-// what either side forgot stays forgotten, because forgetting leaves a line of its own.
+// versions of a record, and bring back a line one side took out. These functions make one of each, the same one on
+// every copy: what each side added is kept, and what either side forgot stays forgotten, because forgetting leaves a
+// line of its own.
 import { createHash } from "node:crypto"
 
-import type { Impression, LivingState, Observation, PersonRhythm, RoomLog } from "./types"
+import type { Impression, LivingState, Observation, PersonRhythm, RoomLog, Subject } from "./types"
 import { DEFAULT_DREAM_EVERY_HOURS, EVIDENCE_LIMIT, ROOM_LOG_LIMIT } from "./types"
-
-/** In place of something forgotten. `of` tells apart two messages that older versions gave the same id. */
-export interface Forgotten {
-  id: string
-  forgotten: string
-  of?: string
-}
 
 /** The last line of every file. It never changes, so what is added always goes before it. */
 const END = '{"id":"end"}]'
@@ -23,117 +17,207 @@ export function renderLines(records: readonly unknown[]): string {
 }
 
 export function parseLines<T>(text: string): T[] {
-  return text.split("\n").filter((line) => line !== "" && line !== "[" && line !== END).map((line) => JSON.parse(line.replace(/,$/, "")) as T)
+  return text.split(/\r?\n/).filter((line) => line !== "" && line !== "[" && line !== END).map((line) => JSON.parse(line.replace(/,$/, "")) as T)
 }
 
 export const shortHash = (text: string, length = 10) => createHash("sha256").update(text).digest("hex").slice(0, length)
 
-const byText = (a: unknown, b: unknown) => JSON.stringify(a).localeCompare(JSON.stringify(b))
-const merged = (...lists: (string[] | undefined)[]) => [...new Set(lists.flatMap((list) => list ?? []))]
-const isForgotten = (line: object): line is Forgotten => "forgotten" in line
+/** Plain order, the same in every locale. */
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+const byText = (a: unknown, b: unknown) => order(JSON.stringify(a), JSON.stringify(b))
+const later = <T extends string | number>(a?: T, b?: T): T | undefined => (a === undefined || (b !== undefined && b > a) ? b : a)
+/** The earlier of two times, where none means never. */
+const earlier = (a?: string, b?: string) => (a && b ? (a < b ? a : b) : undefined)
+const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())]
+/** Per key, the later time. */
+const latestOf = (a: Record<string, string> = {}, b: Record<string, string> = {}) =>
+  Object.fromEntries(Object.keys({ ...a, ...b }).sort().map((key) => [key, later(a[key], b[key])!]))
 
-/** The ids forgotten in a file, without reading the rest of it. */
-export const forgottenIds = (text: string) => parseLines<Forgotten>(text.split("\n").filter((line) => line.includes(',"forgotten":"')).join("\n")).map((line) => line.id)
+// Everything about someone, or a room.
 
-/** The forgotten lines, once each, the earliest of any that differ. */
-function forgottenLines(lines: readonly object[]): Forgotten[] {
-  const gone = new Map<string, Forgotten>()
-  for (const line of lines.filter(isForgotten)) {
-    const key = `${line.id} ${line.of ?? ""}`
-    const known = gone.get(key)
-    if (!known || line.forgotten < known.forgotten) gone.set(key, line)
+/** Everything about a person or a room up to a time was forgotten, so what another copy had heard by then goes too.
+ * `keepsLimits`: the person asked, so limits someone else set about them stay. */
+export interface Wiped {
+  id: string
+  forgotten: string
+  keepsLimits?: true
+}
+
+export const subjectKey = (subject: Subject) => ("person" in subject ? `person:${subject.person}` : `room:${subject.room}`)
+
+export function joinWiped(lines: readonly Wiped[]): Wiped[] {
+  const latest = new Map<string, Wiped>()
+  for (const line of lines) {
+    const key = `${line.id} ${line.keepsLimits}`
+    if (line.forgotten > (latest.get(key)?.forgotten ?? "")) latest.set(key, line)
   }
-  return [...gone.values()]
+  return [...latest.values()]
 }
 
 // Impressions.
 
-export type ImpressionLine = Impression | Forgotten
+/** In place of an impression someone had forgotten: the versions of it that go. */
+interface ForgottenImpression {
+  id: string
+  forgotten: string
+  versions: string[]
+  of?: string
+  /** For a location share, when it was shared: earlier ones go too, since only the latest is ever kept. */
+  shared?: string
+}
 
-const isLocationShare = (item: Impression) => item.source === "shared_location"
-const lastTouched = (item: Impression) => [item.lastConfirmedAt, item.lastContradictedAt ?? ""].sort()[1]
-const newestFirst = (a: Impression, b: Impression) => lastTouched(b).localeCompare(lastTouched(a)) || byText(a, b)
+/** In place of one a dream let go, last touched at `letGo`. One the other copy touched later stays. */
+interface LetGoImpression {
+  id: string
+  letGo: string
+  versions: string[]
+  of?: string
+}
 
-/** Two versions of an impression in the same words. A follow-up closed on either side is closed, and a limit is not
- * secret only when both sides say so. */
-function joinVersions(a: Impression, b: Impression): Impression {
-  if (JSON.stringify(a) === JSON.stringify(b)) return a
-  const both = [a, b].sort(newestFirst)
-  const [late, early] = both
-  const closed = both.filter((item) => item.doneAt).sort((x, y) => x.doneAt!.localeCompare(y.doneAt!))[0]
-  const evidence = new Map([...early.evidence, ...late.evidence].map((e) => [`${e.room}\u0000${e.observationId}`, e]))
+export type ImpressionLine = Impression | ForgottenImpression | LetGoImpression
+type GoneLine = ForgottenImpression | LetGoImpression
+
+const isImpression = (line: ImpressionLine): line is Impression => "text" in line
+const isShare = (item: Impression) => item.source === "shared_location"
+const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
+const lastTouched = (item: Impression) => later(item.lastConfirmedAt, item.lastContradictedAt)!
+const newestFirst = (a: Impression, b: Impression) => order(lastTouched(b), lastTouched(a)) || byText(a, b)
+
+/** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
+const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
+  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other])
+
+/** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
+const versionOf = (item: Impression) => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
+
+/** One version as two copies have it. A follow-up closed on either is closed. A limit isn't secret only when every copy
+ * says so, one of them with all of the evidence in view. */
+function joinCopies(all: readonly Impression[]): Impression {
+  if (all.length === 1) return all[0]
+  const sorted = [...all].sort(newestFirst)
+  const key = (e: Impression["evidence"][number]) => `${e.room}\u0000${e.observationId}`
+  const evidence = new Map([...sorted].reverse().flatMap((item) => item.evidence.map((e) => [key(e), e])))
   const joined: Impression = {
-    ...late,
-    confirmations: Math.max(a.confirmations, b.confirmations),
-    formedAt: [a.formedAt, b.formedAt].sort()[0],
-    evidence: [...evidence.values()].sort((x, y) => x.at.localeCompare(y.at)).slice(-EVIDENCE_LIMIT),
+    ...sorted[0],
+    basis: sorted.some((item) => item.basis === "stated") ? "stated" : "inferred",
+    confirmations: Math.max(...sorted.map((item) => item.confirmations)),
+    formedAt: sorted.map((item) => item.formedAt).sort()[0],
+    evidence: [...evidence.values()].sort((a, b) => order(a.at, b.at) || byText(a, b)).slice(-EVIDENCE_LIMIT),
   }
-  const contradictions = Math.max(a.contradictions ?? 0, b.contradictions ?? 0)
+  const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
+  const closed = sorted.filter((item) => item.doneAt).sort((a, b) => order(a.doneAt!, b.doneAt!) || byText(a, b))[0]
   if (closed) Object.assign(joined, { doneAt: closed.doneAt, ruledOutBy: closed.ruledOutBy })
-  joined.secret = a.secret || b.secret || (a.secret === false && b.secret === false ? false : undefined)
-  const was = merged(a.was, b.was)
-  if (was.length > 0) joined.was = was
+  const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
+  joined.secret = sorted.some((item) => item.secret) || (harmless ? false : undefined)
+  // Set apart from another wording on either copy, it keeps that id.
+  const apart = sorted.filter((item) => item.of).sort((a, b) => order(a.id, b.id))[0]
+  if (apart) Object.assign(joined, { id: apart.id, of: apart.of })
   return joined
 }
 
-const wording = (item: Impression) => shortHash(item.text, 8)
-
-/** Whether `item` is an earlier wording of `other`. */
-const reworded = (item: Impression, other: Impression) =>
-  item.text !== other.text && (other.was ?? []).includes(wording(item)) && (!(item.was ?? []).includes(wording(other)) || newestFirst(other, item) < 0)
-
-/** One of each impression. When both sides reworded one, both wordings stay, the older under an id of its own. */
-export function joinImpressions(lines: readonly ImpressionLine[]): { impressions: Impression[]; forgotten: Forgotten[] } {
-  const forgotten = forgottenLines(lines)
-  const gone = new Set(forgotten.map((line) => line.id))
-  const versions = new Map<string, Impression[]>()
-  const add = (item: Impression) => {
-    const known = versions.get(item.id) ?? []
-    const same = known.findIndex((other) => other.text === item.text)
-    versions.set(item.id, same < 0 ? [...known, item] : known.map((other, i) => (i === same ? joinVersions(other, item) : other)))
-  }
-  for (const line of lines) if (!isForgotten(line) && !gone.has(line.id)) add(line)
-  const settle = (id: string) => {
-    const all = versions.get(id)!
-    const current = all.filter((item) => !all.some((other) => reworded(item, other)))
-    // Reworded back and forth on three copies, each can seem older than another: then all of them stay.
-    const [newest, ...others] = (current.length > 0 ? current : all).sort(newestFirst)
-    versions.set(id, [others.length > 0 ? { ...newest, was: merged(newest.was, others.map(wording)) } : newest])
-    for (const other of others) {
-      const own = `${id}-${wording(other)}`
-      if (gone.has(own)) continue
-      add({ ...other, id: own })
-      settle(own)
+/** The lines left by what went, one for each id. */
+function goneLines(lines: readonly GoneLine[]): GoneLine[] {
+  const gone = new Map<string, GoneLine>()
+  for (const line of lines) {
+    const key = `${line.id} ${"letGo" in line}`
+    const known = gone.get(key)
+    if (!known) { gone.set(key, line); continue }
+    const versions = union(known.versions, line.versions).sort()
+    if ("letGo" in line) gone.set(key, { ...line, letGo: later((known as LetGoImpression).letGo, line.letGo)!, versions })
+    else {
+      const { forgotten, shared } = known as ForgottenImpression
+      const latest = later(shared, line.shared)
+      gone.set(key, { ...line, forgotten: earlier(forgotten, line.forgotten)!, versions, ...(latest ? { shared: latest } : {}) })
     }
   }
-  for (const id of [...versions.keys()]) settle(id)
-  const impressions = [...versions.values()].flat()
-  // Only the latest place someone shared is kept.
-  const share = impressions.filter(isLocationShare).sort(newestFirst)[0]
-  return { impressions: impressions.filter((item) => !isLocationShare(item) || item === share), forgotten }
+  return [...gone.values()]
 }
 
-/** The lines to keep after a change: an impression that went is marked forgotten, unless a newer place replaced it, and
- * one in new words remembers which words it replaced. */
-export function changedImpressions(before: readonly Impression[], after: readonly Impression[], forgotten: readonly Forgotten[], now: string): ImpressionLine[] {
+/** An impression once everything about someone is forgotten: gone if it rests on what came before. One they said again
+ * since stays, without what it rested on before. */
+function afterWiping(item: Impression, wiped: readonly Wiped[]): Impression | null {
+  let left = item
+  for (const { id, forgotten, keepsLimits } of wiped) {
+    const theirs = subjectKey(item.about) === id || (item.with !== undefined && `person:${item.with}` === id)
+    if (theirs && keepsLimits && item.kind === "limit" && item.saidBy && `person:${item.saidBy}` !== id) continue
+    if (theirs) {
+      const rests = item.evidence.map((e) => e.at).sort().at(-1) ?? item.lastConfirmedAt
+      if (rests <= forgotten || (item.formedAt <= forgotten && item.basis !== "stated")) return null
+    }
+    const evidence = left.evidence.filter((e) => e.at > forgotten || (!theirs && `room:${e.room}` !== id))
+    if (evidence.length < left.evidence.length) left = { ...left, evidence }
+  }
+  return left
+}
+
+/** One of each impression. When both sides changed what one says, both stay, one of them under an id of its own. So does
+ * a version that whoever forgot the impression hadn't seen, such as a limit set in new words. */
+export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonly Wiped[] = []): { impressions: Impression[]; gone: GoneLine[] } {
+  const all = lines.filter(isImpression)
+  const gone = goneLines(lines.filter((line): line is GoneLine => !isImpression(line)))
+  const forgotten = gone.filter((line) => "forgotten" in line)
+  const over = new Set<string>([
+    ...all.flatMap((item) => (item.past ?? []).map((version) => `${rootOf(item)} ${version}`)),
+    ...forgotten.flatMap((line) => line.versions.map((version) => `${rootOf(line)} ${version}`)),
+  ])
+  const letGo = new Map<string, string>(gone.flatMap((line) => ("letGo" in line ? line.versions.map((version) => [`${rootOf(line)} ${version}`, line.letGo] as const) : [])))
+  const lastForgottenShare = forgotten.map((line) => line.shared).reduce(later, undefined)
+
+  const versions = new Map<string, Impression[]>()
+  for (const item of all) {
+    const key = `${rootOf(item)} ${versionOf(item)}`
+    if (over.has(key) || lastTouched(item) <= (letGo.get(key) ?? "")) continue
+    if (isShare(item) && lastForgottenShare !== undefined && item.lastConfirmedAt <= lastForgottenShare) continue
+    versions.set(key, [...(versions.get(key) ?? []), item])
+  }
+  const joined = [...versions.values()].map(joinCopies).flatMap((item) => afterWiping(item, wiped) ?? [])
+  // Only the latest place someone shared is kept.
+  const share = joined.filter(isShare).sort(newestFirst)[0]
+  const kept = joined.filter((item) => !isShare(item) || item === share)
+
+  const taken = new Set(forgotten.map((line) => line.id))
+  const named = new Map<Impression, Impression>()
+  for (const item of [...kept].sort(newestFirst)) {
+    const own = taken.has(item.id) ? { ...item, id: `${rootOf(item)}-${versionOf(item)}`, of: rootOf(item) } : item
+    taken.add(own.id)
+    named.set(item, own)
+  }
+  return { impressions: kept.map((item) => named.get(item)!), gone }
+}
+
+/** The lines to keep after a change: one that says something else now remembers the versions it replaced, and one that
+ * went leaves a line in its place, unless a newer location share replaced it. */
+export function changedImpressions(before: readonly Impression[], after: readonly Impression[], gone: readonly GoneLine[], now: string, letGo: boolean): ImpressionLine[] {
   const known = new Map(before.map((item) => [item.id, item]))
   const next = after.map((item) => {
     const old = known.get(item.id)
-    if (!old) return item
-    const was = merged(old.was, old.text === item.text ? [] : [wording(old)])
-    return was.length > 0 ? { ...item, was } : item
+    // Taken up again after it went, it is a new version.
+    const past = old ? [...(old.past ?? []), ...(changedSaying(old, item) ? [versionOf(old)] : [])] : union(...gone.filter((line) => line.id === item.id).map((line) => line.versions))
+    const { past: _past, of: _of, ...rest } = item
+    return { ...rest, ...(past.length > 0 ? { past } : {}), ...(old?.of ? { of: old.of } : {}) }
   })
   const kept = new Set(after.map((item) => item.id))
-  const replaced = after.some(isLocationShare)
-  const gone = before.filter((item) => !kept.has(item.id) && !(replaced && isLocationShare(item)))
-  return [...next, ...forgotten, ...gone.map((item) => ({ id: item.id, forgotten: now }))]
+  const replaced = after.some(isShare)
+  const went = before.filter((item) => !kept.has(item.id) && !(replaced && isShare(item))).map((item): GoneLine => {
+    const line = { id: item.id, versions: [...(item.past ?? []), versionOf(item)], ...(item.of ? { of: item.of } : {}) }
+    // A follow-up that was closed is over, whatever else is heard about it.
+    return letGo && !item.doneAt ? { ...line, letGo: lastTouched(item) } : { ...line, forgotten: now, ...(isShare(item) ? { shared: item.lastConfirmedAt } : {}) }
+  })
+  return [...next, ...goneLines([...gone, ...went])]
 }
+
+/** Whether a limit is secret is part of what it says once someone said which. */
+const changedSaying = (old: Impression, item: Impression) => said(old) !== said(item) || (old.secret !== undefined && item.secret !== undefined && old.secret !== item.secret)
 
 // Rooms.
 
 type RoomHead = Omit<RoomLog, "observations" | "id"> & { room: string; timeZoneAt?: string }
-export type RoomLine = RoomHead | Observation | Forgotten | typeof SPACER
+interface ForgottenObservation {
+  id: string
+  forgotten: string
+}
+export type RoomLine = RoomHead | Observation | ForgottenObservation | typeof SPACER
 
 /** Between a room's own line and its observations, so git can tell a change to one from a change to the other. */
 const SPACER = { observations: "oldest first" } as const
@@ -141,80 +225,100 @@ const SPACER = { observations: "oldest first" } as const
 export interface StoredRoom {
   room: RoomLog
   timeZoneAt?: string
-  forgotten: Forgotten[]
+  forgotten: ForgottenObservation[]
 }
 
-/** Older versions numbered a room's observations, so two copies could give one id to different messages. */
-const isNumbered = (id: string) => /^o\d+$/.test(id)
-const oneOf = (o: Observation) => shortHash(`${o.from} ${o.at}`)
-
-/** The earlier of two times, where none means never. */
-const earlier = (a?: string, b?: string) => (a && b ? [a, b].sort()[0] : undefined)
-
-/** Two versions of a room's own line. What only one side has read is read again, rather than never. */
+/** Two versions of a room's own line. */
 function joinHeads(a: RoomHead, b: RoomHead): RoomHead {
-  const [first, second] = [a, b].sort((x, y) => (y.timeZoneAt ?? "").localeCompare(x.timeZoneAt ?? "") || byText(x, y))
+  const [first, second] = [a, b].sort((x, y) => order(y.timeZoneAt ?? "", x.timeZoneAt ?? "") || byText(x, y))
+  const [brief] = [a, b].sort((x, y) => order(x.briefedUntil ?? "", y.briefedUntil ?? "") || byText(x, y))
   return {
     ...second,
     ...first,
-    createdAt: [a.createdAt, b.createdAt].sort()[0],
+    createdAt: earlier(a.createdAt, b.createdAt)!,
+    // What only one side has read is read again, rather than never.
     lastReflectedAt: earlier(a.lastReflectedAt, b.lastReflectedAt),
-    briefedUntil: earlier(a.briefedUntil, b.briefedUntil),
+    briefedUntil: brief.briefedUntil,
+    briefed: brief.briefed,
+    ...(a.read || b.read ? { read: latestOf(a.read, b.read) } : {}),
   }
 }
 
-export function joinRoom(lines: readonly RoomLine[]): StoredRoom | null {
+export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = []): StoredRoom | null {
   const heads = lines.filter((line): line is RoomHead => "room" in line)
   if (heads.length === 0) return null
   const { room: id, timeZoneAt, ...head } = heads.reduce(joinHeads)
-  const forgotten = forgottenLines(lines)
-  const gone = new Set(forgotten.map((line) => `${line.id} ${line.of ?? ""}`))
+  const gone = new Map<string, string>()
+  for (const line of lines) if ("forgotten" in line) gone.set(line.id, earlier(gone.get(line.id) ?? line.forgotten, line.forgotten)!)
   const observations = new Map<string, Observation>()
-  const add = (o: Observation) => {
-    const known = observations.get(o.id)
-    if (!known) observations.set(o.id, o)
-    else if (isNumbered(o.id) && oneOf(o) !== oneOf(known)) {
-      const [first, second] = [known, o].sort((x, y) => x.at.localeCompare(y.at) || byText(x, y))
-      observations.set(o.id, first)
-      add({ ...second, id: `${o.id}-${oneOf(second)}` })
-    } else observations.set(o.id, [known, o].sort((x, y) => x.at.localeCompare(y.at) || byText(x, y))[0])
-  }
   for (const line of lines) {
-    if ("from" in line && !gone.has(`${line.id} ${oneOf(line)}`)) add(line)
+    if (!("from" in line)) continue
+    const over = wiped.find((all) => line.at <= all.forgotten && (all.id === `person:${line.from}` || all.id === `room:${id}`))
+    // Marked by its id as well, so that what quotes it can tell.
+    if (over && !gone.has(line.id)) gone.set(line.id, over.forgotten)
+    const known = observations.get(line.id)
+    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || byText(x, y))[0] : line)
   }
-  const kept = [...observations.values()].filter((o) => !gone.has(`${o.id} `))
-  return { room: { id, ...head, observations: newestObservations(kept) }, ...(timeZoneAt ? { timeZoneAt } : {}), forgotten }
+  const kept = [...observations.values()].filter((o) => !gone.has(o.id))
+  return {
+    room: { id, ...head, observations: newestObservations(kept) },
+    ...(timeZoneAt ? { timeZoneAt } : {}),
+    forgotten: [...gone].map(([gid, forgotten]) => ({ id: gid, forgotten })),
+  }
 }
 
-const newestObservations = (all: readonly Observation[]) => [...all].sort((a, b) => a.at.localeCompare(b.at)).slice(-ROOM_LOG_LIMIT)
+const newestObservations = (all: readonly Observation[]) => [...all].sort((a, b) => order(a.at, b.at)).slice(-ROOM_LOG_LIMIT)
 
 export function roomLines({ room: { id, observations, ...head }, timeZoneAt, forgotten }: StoredRoom): RoomLine[] {
   return [{ room: id, ...head, ...(timeZoneAt ? { timeZoneAt } : {}) }, SPACER, ...newestObservations(observations), ...forgotten]
 }
 
-/** A room after a change. A log that got shorter had something forgotten; one that only moved on let its oldest go. */
-export function changedRoom(before: StoredRoom | null, room: RoomLog, now: string): StoredRoom {
+/** A room after a change on the copy named `copy`. A log that got shorter had something forgotten; one that only moved
+ * on let its oldest go. */
+export function changedRoom(before: StoredRoom | null, room: RoomLog, now: string, copy: string): StoredRoom {
   const { room: old, timeZoneAt, forgotten } = before ?? { room: undefined, timeZoneAt: undefined, forgotten: [] }
+  const known = new Set(old?.observations.map((o) => o.id))
   const kept = new Set(room.observations.map((o) => o.id))
   const gone = old && room.observations.length < old.observations.length ? old.observations.filter((o) => !kept.has(o.id)) : []
   const at = room.timeZone === old?.timeZone ? timeZoneAt : now
   return {
-    room,
+    room: { ...room, observations: room.observations.map((o) => (known.has(o.id) ? o : { ...o, by: copy })) },
     ...(at ? { timeZoneAt: at } : {}),
-    forgotten: [...forgotten, ...gone.map((o) => ({ id: o.id, forgotten: now, ...(isNumbered(o.id) ? { of: oneOf(o) } : {}) }))],
+    forgotten: [...forgotten, ...gone.map((o) => ({ id: o.id, forgotten: now }))],
   }
 }
 
-// Rhythms: each copy counts the messages it saw on a line of its own, and the counts add up.
+/** A room as older versions kept it. They numbered its observations, so two copies gave one id to different messages:
+ * each gets one of its own, the same on every copy that has it. */
+export function olderRoom({ id, observations, seq: _seq, updatedAt: _updatedAt, ...head }: RoomLog & { seq?: number; updatedAt?: string }): RoomLine[] {
+  const ids = new Map(observations.map((o) => [o.id, isNumbered(o.id) ? `${o.id}-${shortHash(`${o.from} ${o.at}`)}` : o.id]))
+  return [{ room: id, ...head }, ...observations.map((o) => ({ ...o, id: ids.get(o.id)!, ...(o.replyTo ? { replyTo: ids.get(o.replyTo) ?? o.replyTo } : {}) }))]
+}
+
+const isNumbered = (id: string) => /^o\d+$/.test(id)
+
+/** The id now of an observation that older evidence cites. When it could be one that was forgotten, it is that one. */
+export function citedId({ observationId: id, at }: { observationId: string; at: string }, stored: StoredRoom | null): string {
+  if (!stored || !isNumbered(id)) return id
+  const heard = stored.room.observations.filter((o) => o.id.startsWith(`${id}-`))
+  const forgotten = stored.forgotten.filter((line) => line.id.startsWith(`${id}-`))
+  return (heard.find((o) => o.at === at) ?? forgotten[0] ?? (heard.length === 1 ? heard[0] : undefined))?.id ?? id
+}
+
+// Rhythms: each copy counts the messages it saw on a line of its own, and the counts add up. Their zone has a line too.
 
 export interface CopyCount extends Pick<PersonRhythm, "utcHourCounts" | "messages" | "activeDays" | "lastDay" | "lastSeenAt"> {
   copy: string
   /** When this copy began this count: one begun before they were forgotten goes. */
   since: string
 }
-export type CountLine = CopyCount | { forgotten: string }
-
-const later = <T extends string | number>(a?: T, b?: T): T | undefined => (a === undefined || (b !== undefined && b > a) ? b : a)
+export type Zone = Pick<PersonRhythm, "timeZone" | "timeZoneBasis" | "timeZoneSource"> & { setAt: string }
+export type RhythmLine = CopyCount | Zone | { forgotten: string }
+export interface StoredRhythm {
+  counts: CopyCount[]
+  zone?: Zone
+  forgotten?: string
+}
 
 function combine(a: CopyCount, b: CopyCount, how: (x: number, y: number) => number): CopyCount {
   const lastDay = later(a.lastDay, b.lastDay)
@@ -230,27 +334,39 @@ function combine(a: CopyCount, b: CopyCount, how: (x: number, y: number) => numb
   }
 }
 
-/** Two versions of one copy's line: a count only grows, so the larger is the newer. */
-export function joinCounts(lines: readonly CountLine[]): { counts: CopyCount[]; forgotten?: string } {
-  const forgotten = lines.flatMap((line) => ("forgotten" in line ? [line.forgotten] : [])).sort().at(-1)
+/** Stated by them or their device, then judged by the agent, then guessed from when they write. */
+const standing = (zone: Zone) => (zone.timeZoneBasis === "stated" ? 2 : zone.timeZoneSource === "agent" ? 1 : 0)
+
+/** Two versions of one copy's count: it only grows, so the larger is the newer. Of two zones, the one that rests on more
+ * stays, or else the one set last. */
+export function joinRhythm(lines: readonly RhythmLine[], wipedAt?: string): StoredRhythm {
+  const forgotten = lines.map((line) => ("forgotten" in line ? line.forgotten : undefined)).reduce(later, wipedAt)
+  const since = (at: string) => forgotten === undefined || at > forgotten
   const counts = new Map<string, CopyCount>()
   for (const line of lines) {
-    if ("forgotten" in line || (forgotten !== undefined && line.since <= forgotten)) continue
+    if (!("copy" in line) || !since(line.since)) continue
     const known = counts.get(line.copy)
     counts.set(line.copy, !known || known.since < line.since ? line : known.since > line.since ? known : combine(known, line, Math.max))
   }
-  return { counts: [...counts.values()], ...(forgotten ? { forgotten } : {}) }
+  const zone = lines
+    .filter((line): line is Zone => "setAt" in line && since(line.setAt))
+    .sort((a, b) => standing(b) - standing(a) || order(b.setAt, a.setAt) || byText(a, b))[0]
+  return { counts: [...counts.values()], ...(zone ? { zone } : {}), ...(forgotten ? { forgotten } : {}) }
 }
+
+export const rhythmLines = ({ counts, zone, forgotten }: StoredRhythm): RhythmLine[] => [...(forgotten ? [{ forgotten }] : []), ...(zone ? [zone] : []), ...counts]
 
 export const blankCount = (copy: string, since: string): CopyCount => ({ copy, since, utcHourCounts: new Array<number>(24).fill(0), messages: 0, activeDays: 0 })
 
-export function totalCount(counts: readonly CopyCount[]): Omit<CopyCount, "copy" | "since"> {
+export type Total = Omit<CopyCount, "copy" | "since">
+
+export function totalCount(counts: readonly CopyCount[]): Total {
   const { copy: _copy, since: _since, ...total } = counts.reduce((a, b) => combine(a, b, (x, y) => x + y), blankCount("", ""))
   return total
 }
 
 /** This copy's count with what a change added to the total. */
-export function addedTo(own: CopyCount, before: Omit<CopyCount, "copy" | "since">, after: Omit<CopyCount, "copy" | "since">): CopyCount {
+export function addedTo(own: CopyCount, before: Total, after: Total): CopyCount {
   const added = { ...own, ...after, utcHourCounts: after.utcHourCounts.map((n, hour) => n - before.utcHourCounts[hour]), messages: after.messages - before.messages, activeDays: after.activeDays - before.activeDays }
   return combine(own, added, (x, y) => x + y)
 }
@@ -261,7 +377,7 @@ export type StateLine = { dreamEveryHours: number; setAt: string } | { lastDream
 
 /** The rhythm set last, and the latest dream. */
 export function joinState(lines: readonly StateLine[]): { every?: Extract<StateLine, { setAt: string }>; state: LivingState } {
-  const every = lines.filter((line) => "setAt" in line).sort((a, b) => b.setAt.localeCompare(a.setAt) || a.dreamEveryHours - b.dreamEveryHours)[0]
-  const lastDreamAt = lines.flatMap((line) => ("lastDreamAt" in line ? [line.lastDreamAt] : [])).sort().at(-1)
+  const every = lines.filter((line) => "setAt" in line).sort((a, b) => order(b.setAt, a.setAt) || a.dreamEveryHours - b.dreamEveryHours)[0]
+  const lastDreamAt = lines.map((line) => ("lastDreamAt" in line ? line.lastDreamAt : undefined)).reduce(later, undefined)
   return { ...(every ? { every } : {}), state: { dreamEveryHours: every?.dreamEveryHours ?? DEFAULT_DREAM_EVERY_HOURS, ...(lastDreamAt ? { lastDreamAt } : {}) } }
 }

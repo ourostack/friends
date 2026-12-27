@@ -1,24 +1,29 @@
 // Two copies of one agent that share a bundle through git (#994). They are merged with the command Ouro's bundle sync
 // uses, and everyone here is made up.
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileLivingStore, correctImpression, forget, observe } from "../index"
+import { FileLivingStore, correctImpression, forget, observe, reflect, restate } from "../index"
 import type { Impression, ObserveEvent } from "../index"
 import { newImpression } from "../living/impressions"
-import { joinCounts, joinImpressions, joinRoom, joinState, parseLines, renderLines } from "../living/join"
-import type { CountLine, ImpressionLine, RoomLine } from "../living/join"
+import { joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
+import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { FileFriendStore } from "../store-file"
+
+// Every sync here is some twenty git commands.
+vi.setConfig({ testTimeout: 60_000 })
 
 const T0 = new Date("2026-12-20T16:00:00.000Z")
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000).toISOString()
 const ROOM = "group:hikes"
 const PAT = { person: "pat" }
+const DAY_MINUTES = 1440
+
+const person = { id: "pat", name: "Pat", role: "friend", trustLevel: "friend", externalIds: [], tenantMemberships: [], toolPreferences: {}, notes: {}, totalTokens: 0, createdAt: at(0), updatedAt: at(0), schemaVersion: 1 } as never
 
 let root: string
 const git = (copy: string, args: string[], input?: string) => execFileSync("git", ["-C", copy, "-c", "user.name=copy", "-c", "user.email=copy@example.com", ...args], { encoding: "utf8", input })
@@ -84,7 +89,7 @@ let b: Copy
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "friends-copies-"))
   a = new Copy("a").open()
-  await a.friends.put("pat", { id: "pat", name: "Pat", role: "friend", trustLevel: "friend", externalIds: [], tenantMemberships: [], toolPreferences: {}, notes: {}, totalTokens: 0, createdAt: at(0), updatedAt: at(0), schemaVersion: 1 } as never)
+  await a.friends.put("pat", person)
   await a.say([{ type: "message", from: "pat", text: "who's in on Sunday?", at: at(0) }])
   await add(a, thought("likes early starts", { id: "i-early" }))
   a.commit()
@@ -147,11 +152,11 @@ describe("what two copies each heard", () => {
     expect(await b.living.getRoom(ROOM)).toMatchObject({ lastReflectedAt: at(1), timeZone: "Europe/Dublin" })
     // Each reads on by itself: what only one has read is read again.
     await a.living.updateRoom(ROOM, (room) => ({ ...room!, lastReflectedAt: at(5) }))
-    await b.living.updateRoom(ROOM, (room) => ({ ...room!, lastReflectedAt: at(4), briefedUntil: at(4) }))
+    await b.living.updateRoom(ROOM, (room) => ({ ...room!, lastReflectedAt: at(4), briefedUntil: at(4), briefed: { x: at(4) } }))
     expect(sync(a, b)).toEqual([])
     const room = (await a.living.getRoom(ROOM))!
     expect(room.lastReflectedAt).toBe(at(4))
-    expect(room.briefedUntil).toBeUndefined()
+    expect([room.briefedUntil, room.briefed]).toEqual([undefined, undefined])
     await agree()
   })
 
@@ -287,6 +292,276 @@ describe("rhythms and dreaming", () => {
   })
 })
 
+describe("what one copy forgets or lets go while the other goes on", () => {
+  const limit = (more: Partial<Impression> = {}) => thought("no calls after six", { id: "i-limit", kind: "limit", saidBy: "pat", secret: false, ...more })
+  const shared = async (...items: Impression[]) => {
+    await add(a, ...items)
+    expect(sync(a, b)).toEqual([])
+  }
+  const dream = (copy: Copy, minutes: number) => reflect(copy.friends, copy.living, { depth: "deep", proposals: [], now: new Date(at(minutes)) })
+
+  it("keeps a limit the other copy extended, and what it confirmed, when a dream lets the old one go", async () => {
+    await shared(limit({ validUntil: at(1000) }), thought("likes tea", { id: "i-tea", basis: "inferred", strength: 0.06 }), thought("likes rain", { id: "i-rain", basis: "inferred", strength: 0.06 }))
+    expect(await correctImpression(b.friends, b.living, { about: PAT, text: "no calls after six", replaces: "i-limit", askedBy: "pat", until: at(90 * DAY_MINUTES), now: new Date(at(900)) })).toMatchObject({ ok: true })
+    await change(b, "i-tea", { basis: "stated", strength: 0.95, confirmations: 1, lastConfirmedAt: at(10 * DAY_MINUTES) })
+    expect(await dream(a, 11 * DAY_MINUTES)).toMatchObject({ letGo: 3 })
+    expect(sync(a, b)).toEqual([])
+    const kept = (await a.living.getImpressions(PAT)).sort((x, y) => (x.id < y.id ? -1 : 1))
+    expect(kept).toMatchObject([{ id: "i-early" }, { id: "i-limit", validUntil: at(90 * DAY_MINUTES) }, { id: "i-tea", confirmations: 1 }])
+    await agree()
+  })
+
+  it("lets a follow-up that was done go for good", async () => {
+    await shared(thought("send the map", { id: "i-map", kind: "follow_up" }))
+    await change(a, "i-map", { doneAt: at(1) })
+    expect(await dream(a, 2)).toMatchObject({ letGo: 1 })
+    await change(b, "i-map", { confirmations: 1, lastConfirmedAt: at(9) })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.thinks()).toEqual(["likes early starts"])
+  })
+
+  it("keeps a limit set in new words when the other copy lifted the old one unseen", async () => {
+    await shared(limit())
+    await forget(b.friends, b.living, { about: PAT, impression: "i-limit", askedBy: "pat" })
+    await correctImpression(a.friends, a.living, { about: PAT, text: "no calls at all in January", replaces: "i-limit", askedBy: "pat", now: new Date(at(5)) })
+    expect(sync(a, b)).toEqual([])
+    const [, kept] = await a.living.getImpressions(PAT)
+    expect(kept).toMatchObject({ text: "no calls at all in January", of: "i-limit" })
+    expect(kept.id).not.toBe("i-limit")
+    await agree()
+    // It is a limit like any other: changed again, it keeps its id, and lifted, it goes.
+    await change(a, kept.id, { text: "no calls in January, texts are fine" })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT))[1]).toMatchObject({ id: kept.id, text: "no calls in January, texts are fine" })
+    await drop(b, kept.id)
+    expect(sync(a, b)).toEqual([])
+    expect(await a.thinks()).toEqual(["likes early starts"])
+  })
+
+  it("takes up again what was forgotten, as something new", async () => {
+    await shared(limit())
+    await drop(a, "i-limit")
+    await add(a, limit())
+    await change(b, "i-limit", { confirmations: 1 })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.thinks()).toEqual(["likes early starts", "no calls after six"])
+    await agree()
+  })
+
+  it("keeps a corrected span, old words said again, and a changed mind about a secret, though the other copy confirmed what was", async () => {
+    await shared(limit({ validUntil: at(1000), secret: true }))
+    await change(a, "i-limit", { validUntil: at(90000) })
+    await change(b, "i-limit", { confirmations: 1, lastConfirmedAt: at(9) })
+    expect(sync(a, b)).toEqual([])
+    expect((await a.living.getImpressions(PAT))[1]).toMatchObject({ validUntil: at(90000) })
+    await change(a, "i-limit", { text: "no calls after seven" })
+    expect(sync(a, b)).toEqual([])
+    await change(a, "i-limit", { text: "no calls after six", secret: false })
+    await change(b, "i-limit", { confirmations: 3, lastConfirmedAt: at(19) })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).slice(1)).toMatchObject([{ id: "i-limit", text: "no calls after six", secret: false }])
+    await agree()
+  })
+
+  it("sets both apart when each copy changed one that was already set apart", async () => {
+    await shared(limit())
+    await change(a, "i-limit", { text: "none on Sundays", lastConfirmedAt: at(1) })
+    await change(b, "i-limit", { text: "none on Mondays", lastConfirmedAt: at(2) })
+    expect(sync(a, b)).toEqual([])
+    const apart = (await a.living.getImpressions(PAT)).find((item) => item.of)!
+    await change(a, apart.id, { text: "none on Saturdays", lastConfirmedAt: at(3) })
+    await change(b, apart.id, { text: "none on Fridays", lastConfirmedAt: at(4) })
+    expect(sync(a, b)).toEqual([])
+    const limits = (await b.living.getImpressions(PAT)).slice(1)
+    expect(limits.map((item) => item.text).sort()).toEqual(["none on Fridays", "none on Mondays", "none on Saturdays"])
+    expect(new Set(limits.map((item) => item.id)).size).toBe(3)
+    await agree()
+    // A copy that never saw them set apart still has one under the first id.
+    const { of: _of, ...before } = apart
+    expect(joinImpressions([apart, { ...before, id: "i-limit", confirmations: 4 }]).impressions).toMatchObject([{ id: apart.id, of: "i-limit", confirmations: 4 }])
+  })
+
+  it("forgets where someone was with where they are", async () => {
+    const share = (copy: Copy, place: string, minutes: number) => copy.say([{ type: "message", from: "pat", text: `[shared location: ${place} ±3m]`, at: at(minutes) }], minutes)
+    await share(a, "53.35,-6.26", 1)
+    expect(sync(a, b)).toEqual([])
+    await share(a, "53.27,-9.05", 2)
+    const now = (await a.living.getImpressions(PAT)).find((item) => item.source === "shared_location")!
+    await drop(a, now.id)
+    await add(b, thought("likes maps"))
+    expect(sync(a, b)).toEqual([])
+    expect(await a.thinks()).toEqual(["likes early starts", "likes maps"])
+    await share(b, "51.90,-8.47", 3)
+    expect(sync(a, b)).toEqual([])
+    expect(await a.thinks()).toContain("shared location 51.9,-8.47")
+  })
+
+  it("forgets everything about someone, also what the other copy had heard by then, but not what they say after", async () => {
+    await a.friends.put("vera", { ...(person as object), id: "vera", name: "Vera" } as never)
+    await shared(thought("Vera's cousin", { id: "i-cousin", about: { person: "vera" }, kind: "relation", with: "pat" }))
+    await b.say([{ type: "message", from: "pat", text: "only b heard this", at: at(3) }, { type: "message", from: "vera", text: "so did I", at: at(4) }], 4)
+    const heard = (await b.living.getRoom(ROOM))!.observations
+    const cites = (n: number) => [{ room: ROOM, observationId: heard[n].id, at: heard[n].at, quote: heard[n].text }]
+    await add(b,
+      thought("b thought this", { evidence: cites(1) }),
+      thought("don't tell Pat about the cake", { kind: "limit", saidBy: "vera", evidence: cites(2) }),
+      thought("guessed then", { basis: "inferred", evidence: [{ room: ROOM, observationId: "later", at: at(30) }] }),
+      thought("vegan", { evidence: [...cites(1), { room: ROOM, observationId: "again", at: at(30) }] }))
+    await b.living.updateImpressions({ person: "vera" }, (list) => [...list, thought("climbs with Pat", { about: { person: "vera" }, evidence: cites(1) })])
+    await b.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Europe/Dublin", new Date(at(5))))
+
+    const later = new Date(at(20))
+    expect(await forget(a.friends, a.living, { about: PAT, askedBy: "pat", now: later })).toMatchObject({ ok: true })
+    await b.say([{ type: "message", from: "pat", text: "hello again", at: at(30) }], 30)
+    expect(sync(a, b)).toEqual([])
+    expect(await a.said()).toEqual(["so did I", "hello again"])
+    expect(await a.living.getImpressions(PAT)).toMatchObject([{ text: "don't tell Pat about the cake", evidence: [{ quote: "so did I" }] }, { text: "vegan", evidence: [{ observationId: "again" }] }])
+    expect(await a.living.getImpressions({ person: "vera" })).toMatchObject([{ text: "climbs with Pat", evidence: [] }])
+    expect((await a.living.getRhythm("pat"))?.timeZone).toBeUndefined()
+    await agree()
+    // Forgotten again by the agent, the limits go too.
+    expect(await forget(a.friends, a.living, { about: PAT, askedBy: "agent", now: new Date(at(40)) })).toMatchObject({ ok: true })
+    expect(await a.living.getImpressions(PAT)).toEqual([])
+    expect(sync(a, b)).toEqual([])
+    await agree()
+  })
+
+  it("forgets everything about a room the other copy heard more in", async () => {
+    await add(a, thought("met at the hikes", { id: "i-met", evidence: [{ room: ROOM, observationId: "x", at: at(1) }] }))
+    expect(sync(a, b)).toEqual([])
+    await b.say([{ type: "message", from: "pat", text: "only b heard this", at: at(3) }], 3)
+    await forget(a.friends, a.living, { about: { room: ROOM }, now: new Date(at(10)) })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.said()).toEqual([])
+    expect((await b.living.getImpressions(PAT)).find((item) => item.id === "i-met")).toMatchObject({ evidence: [] })
+    await agree()
+  })
+
+  it("forgets a message that had already left a full log", async () => {
+    const heard = (await a.living.getRoom(ROOM))!.observations[0]
+    await shared(thought("plans Sundays", { id: "i-sundays", evidence: [{ room: ROOM, observationId: heard.id, at: heard.at }, { room: "group:unknown", observationId: "x", at: at(0) }] }))
+    await a.say(Array.from({ length: 500 }, (_, n): ObserveEvent => ({ type: "message", from: "pat", text: `m${n}`, at: at(1 + n) })))
+    expect(await a.said()).not.toContain("who's in on Sunday?")
+    await forget(a.friends, a.living, { about: PAT, impression: "i-sundays" })
+    await a.living.noteForgotten({ room: ROOM, observations: [heard.id] })
+    await a.living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(-5) }))
+    await b.say([{ type: "message", from: "pat", text: "b too", at: at(600) }], 600)
+    expect(sync(a, b)).toEqual([])
+    const said = await b.said()
+    expect(said).not.toContain("who's in on Sunday?")
+    expect(said).toContain("b too")
+  })
+
+  it("reads what the other copy heard before the last thing this one read", async () => {
+    const think = async () => "[]"
+    await b.say([{ type: "message", from: "pat", text: "don't tell Vera", at: at(5) }], 5)
+    await a.say([{ type: "message", from: "pat", text: "see you", at: at(10) }], 10)
+    expect(await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(11)) }, think)).toMatchObject({ status: "reflected", unreflected: 0 })
+    expect(sync(a, b)).toEqual([])
+    const brief = await reflect(b.friends, b.living, { room: ROOM, now: new Date(at(20)) })
+    expect(brief).toMatchObject({ status: "needs_thought" })
+    const { prompt } = brief as { prompt: string }
+    expect(prompt).toContain("don't tell Vera")
+    expect(prompt).not.toContain("see you")
+    // More arrives from the other copy between the brief and its answer, and waits for the next.
+    await a.say([{ type: "message", from: "pat", text: "one more thing", at: at(4) }], 4)
+    expect(sync(a, b)).toEqual([])
+    expect(await reflect(b.friends, b.living, { room: ROOM, proposals: [], now: new Date(at(21)) })).toMatchObject({ status: "reflected", unreflected: 0 })
+    expect(sync(a, b)).toEqual([])
+    expect(await reflect(a.friends, a.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
+    await agree()
+  })
+
+  it("knows how far each copy read, when both read on by themselves", async () => {
+    const think = async () => "[]"
+    await a.say([{ type: "message", from: "pat", text: "a says", at: at(5) }], 5)
+    await b.say([{ type: "message", from: "pat", text: "b says", at: at(6) }], 6)
+    await reflect(a.friends, a.living, { room: ROOM }, think)
+    // One only renamed the room, then both read.
+    await b.living.updateRoom(ROOM, (room) => ({ ...room!, name: "Walks" }))
+    expect(sync(a, b)).toEqual([])
+    expect(await a.living.getRoom(ROOM)).toMatchObject({ read: { [(await a.living.getRoom(ROOM))!.observations[1].by!]: at(5) } })
+    await a.say([{ type: "message", from: "pat", text: "a again", at: at(7) }], 7)
+    await b.say([{ type: "message", from: "pat", text: "b again", at: at(8) }], 8)
+    for (const copy of [a, b]) expect(await reflect(copy.friends, copy.living, { room: ROOM }, think)).toMatchObject({ unreflected: 0 })
+    expect(sync(a, b)).toEqual([])
+    expect(await reflect(a.friends, a.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
+    await agree()
+  })
+
+  it("keeps the dream rhythm someone chose, not the other copy's default", async () => {
+    await reflect(b.friends, b.living, { every: "off" })
+    await dream(a, 5)
+    expect(sync(a, b)).toEqual([])
+    expect(await a.living.getState()).toEqual({ dreamEveryHours: 0, lastDreamAt: at(5) })
+  })
+})
+
+describe("someone's time zone", () => {
+  const zoneFile = (copy: Copy) => copy.file("_rhythms", "pat.json")
+  /** What Ouro does with it: reads it as JSON, changes the zone and writes it back a value a line. */
+  const harnessSets = (copy: Copy, timeZone: string, minutes: number, more = {}) => {
+    const found = existsSync(zoneFile(copy)) ? (JSON.parse(readFileSync(zoneFile(copy), "utf8")) as object) : { schemaVersion: 1, friendId: "pat" }
+    const next = { ...found, timeZone, timeZoneBasis: "stated", timeZoneSource: "person", updatedAt: at(minutes).replace(".000", ""), ...more }
+    writeFileSync(zoneFile(copy), JSON.stringify(Object.fromEntries(Object.entries(next).sort(([x], [y]) => (x < y ? -1 : 1))), null, 2) + "\n")
+  }
+  const zoneOf = async (copy: Copy) => (await copy.living.getRhythm("pat"))?.timeZone
+
+  it("is the one stated last when each copy got another, and is still JSON before anyone tidies it", async () => {
+    await a.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Europe/Dublin", new Date(at(1))))
+    expect(sync(a, b)).toEqual([])
+    await a.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Asia/Tokyo", new Date(at(5))))
+    harnessSets(b, "Europe/Paris", 4)
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) expect(["Asia/Tokyo", "Europe/Paris"]).toContain(JSON.parse(readFileSync(zoneFile(copy), "utf8")).timeZone)
+    expect(await zoneOf(a)).toBe("Asia/Tokyo")
+    expect(await zoneOf(b)).toBe("Asia/Tokyo")
+    expect(JSON.parse(readFileSync(zoneFile(a), "utf8"))).toEqual({ friendId: "pat", schemaVersion: 1, timeZone: "Asia/Tokyo", timeZoneBasis: "stated", timeZoneSource: "person", updatedAt: at(5), zEnd: true })
+    harnessSets(a, "Asia/Seoul", 8, { note: "kept" })
+    harnessSets(b, "Asia/Manila", 9)
+    expect(sync(a, b)).toEqual([])
+    expect(await zoneOf(a)).toBe("Asia/Manila")
+    expect(await zoneOf(b)).toBe("Asia/Manila")
+    expect(JSON.parse(readFileSync(zoneFile(a), "utf8"))).toMatchObject({ note: "kept" })
+    await agree()
+  })
+
+  it("is found when a harness wrote it anew on both, however git leaves that", async () => {
+    harnessSets(a, "Europe/Dublin", 1)
+    harnessSets(b, "Asia/Tokyo", 2)
+    expect(sync(a, b)).toEqual([])
+    expect(["Europe/Dublin", "Asia/Tokyo"]).toContain(await zoneOf(a))
+    await agree()
+    expect(JSON.parse(readFileSync(zoneFile(a), "utf8"))).toMatchObject({ zEnd: true })
+  })
+
+  it("is forgotten though the other copy set it before then, and starts again after", async () => {
+    await a.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Europe/Dublin", new Date(at(1))))
+    expect(sync(a, b)).toEqual([])
+    await a.living.deleteRhythm("pat")
+    harnessSets(b, "Asia/Tokyo", 5)
+    expect(sync(a, b)).toEqual([])
+    expect(await zoneOf(a)).toBeUndefined()
+    expect(JSON.parse(readFileSync(zoneFile(a), "utf8"))).toEqual({ friendId: "pat", schemaVersion: 1, zEnd: true })
+    await agree()
+    await b.living.updateRhythm("pat", (rhythm) => restate(rhythm, "pat", "Asia/Tokyo", new Date(at(9))))
+    expect(sync(a, b)).toEqual([])
+    expect(await zoneOf(a)).toBe("Asia/Tokyo")
+  })
+
+  it("is guessed on each copy without a conflict", async () => {
+    await a.say(Array.from({ length: 60 }, (_, n): ObserveEvent => ({ type: "message", from: "pat", text: "x", at: at(Math.floor(n / 6) * DAY_MINUTES + (n % 6) * 60) })))
+    expect(sync(a, b)).toEqual([])
+    const guess = await zoneOf(a)
+    expect(guess).toMatch(/^Etc/)
+    await a.say(Array.from({ length: 6 }, (_, n): ObserveEvent => ({ type: "message", from: "pat", text: "y", at: at(11 * DAY_MINUTES + 360 + n * 60) })))
+    await b.say(Array.from({ length: 6 }, (_, n): ObserveEvent => ({ type: "message", from: "pat", text: "z", at: at(11 * DAY_MINUTES - 60 - n * 60) })))
+    expect(await zoneOf(a)).not.toBe(await zoneOf(b))
+    expect(sync(a, b)).toEqual([])
+    await agree()
+  })
+})
+
 describe("files an older version wrote", () => {
   const seen = (id: string, text: string, minutes: number): Observation => ({ id, at: at(minutes), type: "message", from: "pat", text })
   /** What 0.1.0-alpha.58 kept, one JSON value to a file. */
@@ -295,13 +570,14 @@ describe("files an older version wrote", () => {
       mkdirSync(copy.file(dir), { recursive: true })
       writeFileSync(copy.file(dir, name), JSON.stringify(value, null, 2) + "\n")
     }
-    save("_rooms", "4be31e72d9f0a1b2c3d4e5f60718293a.json", { id: ROOM, kind: "group", name: "Hikes", observations, seq: observations.length, createdAt: at(0), updatedAt: at(messages) })
-    save("_impressions", "95cb07c28477e24aede2fe8ec07380a2.json", impressions)
+    save("_rooms", `${shortHash(ROOM, 32)}.json`, { id: ROOM, kind: "group", name: "Hikes", observations, seq: observations.length, createdAt: at(0), updatedAt: at(messages) })
+    save("_impressions", `${PATS}.json`, impressions)
     save("_living", "state.json", { dreamEveryHours: 6, lastDreamAt: at(messages) })
     const utcHourCounts = new Array(24).fill(0)
     utcHourCounts[16] = messages
     save("_rhythms", "pat.json", { schemaVersion: 1, friendId: "pat", timeZone: "Europe/Dublin", timeZoneBasis: "stated", timeZoneSource: "person", quietHours: { start: 1 }, utcHourCounts, messages, activeDays: 1, lastDay: 20807, lastSeenAt: at(messages), updatedAt: at(messages) })
   }
+  const PATS = shortHash("person:pat", 32)
   const first = [seen("o1", "one", 1)]
   const early = thought("likes early starts", { id: "i-early" })
   let c: Copy
@@ -327,7 +603,7 @@ describe("files an older version wrote", () => {
     expect(room.observations[2].id).toMatch(/^o2-/)
     expect((await c.living.listImpressions()).map((item) => item.text).sort()).toEqual(["c thinks", "d thinks", "likes early starts"])
     expect(await c.living.getRhythm("pat")).toMatchObject({ timeZone: "Europe/Dublin", messages: 3, activeDays: 1, lastSeenAt: at(3) })
-    expect(JSON.parse(readFileSync(c.file("_rhythms", "pat.json"), "utf8"))).toEqual({ schemaVersion: 1, friendId: "pat", timeZone: "Europe/Dublin", timeZoneBasis: "stated", timeZoneSource: "person" })
+    expect(JSON.parse(readFileSync(c.file("_rhythms", "pat.json"), "utf8"))).toEqual({ schemaVersion: 1, friendId: "pat", timeZone: "Europe/Dublin", timeZoneBasis: "stated", timeZoneSource: "person", updatedAt: at(3), zEnd: true })
     expect(await d.living.getState()).toEqual({ dreamEveryHours: 6, lastDreamAt: at(3) })
   })
 
@@ -335,21 +611,41 @@ describe("files an older version wrote", () => {
     c.open()
     await c.living.listImpressions()
     older(d, first, [early, thought("d thinks", { id: "i-d" })], 1)
-    expect(sync(c, d)).toEqual(["friends/_impressions/95cb07c28477e24aede2fe8ec07380a2.json"])
+    expect(sync(c, d)).toEqual([`friends/_impressions/${PATS}.json`])
     d.open()
     await d.living.listImpressions()
     expect(sync(c, d)).toEqual([])
     expect((await c.living.listImpressions()).map((item) => item.text)).toEqual(["likes early starts", "d thinks"])
   })
 
-  it("tells a forgotten message from another that had its number", () => {
-    const head = { room: ROOM, kind: "group" as const, createdAt: at(0) }
-    const lines = (forgotten: object[]) => [head, seen("o2", "theirs", 3), ...forgotten] as RoomLine[]
-    const gone = joinRoom([head, seen("o2", "mine", 2)])!
-    expect(gone.room.observations).toHaveLength(1)
-    expect(joinRoom([...lines([]), seen("o2", "mine", 2), seen("o2", "mine", 2)])!.room.observations.map((o) => o.text)).toEqual(["mine", "theirs"])
-    expect(joinRoom([seen("o2", "mine", 2)])).toBeNull()
-    expect(joinRoom([head, seen("o2", "mine", 2), { ...seen("o2", "at once", 2), from: "juno" }])!.room.observations).toHaveLength(2)
+  it("tells a forgotten message from another that had its number, and what cites it", async () => {
+    const cites = (id: string, text: string, minutes: number) => thought(text, { id, evidence: [{ room: ROOM, observationId: "o2", at: at(minutes), quote: text }] })
+    older(c, [...first, seen("o2", "from c", 2), { ...seen("o3", "c again", 5), replyTo: "o2" }, { ...seen("m9", "named", 6), replyTo: "elsewhere" }], [early, cites("i-c", "from c", 2)], 2)
+    older(d, [...first, seen("o2", "from d", 3)], [early, cites("i-d", "from d", 3)], 3)
+    // The first thing each hears moves everything over.
+    writeFileSync(c.file("_impressions", "broken.json"), "{")
+    for (const copy of [c, d]) await observe(copy.open().friends, copy.living, { room: { id: "dm:new" }, events: [{ type: "rest", from: "agent" }], now: T0 })
+    await expect(c.living.listImpressions()).rejects.toThrow("could not read")
+    rmSync(c.file("_impressions", "broken.json"))
+    await d.friends.put("pat", person)
+    expect(sync(c, d)).toEqual([])
+    expect(await forget(d.friends, d.living, { about: PAT, impression: "i-d" })).toMatchObject({ observations: 1 })
+    expect(sync(c, d)).toEqual([])
+    const room = (await c.living.getRoom(ROOM))!
+    expect(room.observations.map((o) => o.text)).toEqual(["one", "from c", "c again", "named"])
+    expect(room.observations[2].replyTo).toBe(room.observations[1].id)
+    expect(room.observations[3].replyTo).toBe("elsewhere")
+    // Older evidence that arrives later finds what it cites by when it was said, and else says no more than it must.
+    const arrives = async (evidence: Impression["evidence"][number]) => {
+      const file = `_impressions/${PATS}`
+      writeFileSync(c.file(`${file}.json`), JSON.stringify([thought("late", { id: `i-${evidence.observationId}-${evidence.at}`, evidence: [evidence] })]))
+      return (await c.living.listImpressions()).find((item) => item.id === `i-${evidence.observationId}-${evidence.at}`)!.evidence.map((e) => e.observationId)
+    }
+    expect(await arrives({ room: ROOM, observationId: "o2", at: at(2) })).toEqual([room.observations[1].id])
+    expect(await arrives({ room: ROOM, observationId: "o2", at: at(77) })).toEqual([])
+    expect(await arrives({ room: ROOM, observationId: "o3", at: at(78) })).toEqual([room.observations[2].id])
+    expect(await arrives({ room: ROOM, observationId: "o8", at: at(79) })).toEqual(["o8"])
+    expect(await arrives({ room: "nowhere", observationId: "o1", at: at(80) })).toEqual(["o1"])
   })
 
   it("reads a zone a harness wrote, with or without counts beside it", async () => {
@@ -358,37 +654,71 @@ describe("files an older version wrote", () => {
     expect(await a.living.getRhythm("juno")).toMatchObject({ timeZone: "Asia/Tokyo", messages: 0, updatedAt: at(1) })
     writeFileSync(a.file("_rhythms", "kit.json"), JSON.stringify({ friendId: "kit", utcHourCounts: "?" }))
     expect(await a.living.getRhythm("kit")).toMatchObject({ messages: 0, activeDays: 0 } satisfies Partial<PersonRhythm>)
+    // Nothing dates this one, and a harness that changes it leaves it so.
+    writeFileSync(a.file("_rhythms", "lou.json"), JSON.stringify({ friendId: "lou", timeZone: "Asia/Tokyo" }))
+    expect(await a.living.getRhythm("lou")).toMatchObject({ timeZone: "Asia/Tokyo", updatedAt: "" })
+    await a.living.updateRhythm("lou", (rhythm) => ({ ...rhythm!, timeZone: "Asia/Seoul" }))
+    expect(await a.living.getRhythm("lou")).toMatchObject({ timeZone: "Asia/Seoul" })
     writeFileSync(a.file("_living", "state.json"), JSON.stringify({ dreamEveryHours: 3 }))
     expect(await a.living.getState()).toEqual({ dreamEveryHours: 3 })
   })
 })
 
 describe("the files themselves", () => {
+  it("reads lines that a checkout gave Windows endings", async () => {
+    const [name] = readdirSync(a.file("_impressions"))
+    const file = a.file("_impressions", name)
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"))
+    expect(await a.thinks()).toEqual(["likes early starts"])
+  })
+
+  it("doesn't undo a change another store on the same folder makes while it tidies", async () => {
+    await add(a, thought("no calls", { id: "i-limit", kind: "limit" }))
+    const [name] = readdirSync(a.file("_impressions"))
+    const file = a.file("_impressions", name)
+    const lines = parseLines<Impression>(readFileSync(file, "utf8"))
+    writeFileSync(file, renderLines([...lines, { ...lines[0], confirmations: 2 }]))
+    const other = new FileLivingStore(a.friendsDir)
+    await Promise.all([other.getImpressions(PAT), drop(a, "i-limit")])
+    expect(await a.thinks()).toEqual(["likes early starts"])
+  })
+
+  it("lets another process's change stand when it lands while a read tidies", async () => {
+    const [name] = readdirSync(a.file("_impressions"))
+    const file = a.file("_impressions", name)
+    const lines = parseLines<Impression>(readFileSync(file, "utf8"))
+    writeFileSync(file, renderLines([...lines, { ...lines[0], confirmations: 2 }]))
+    const store = a.living as unknown as { text(file: string): Promise<string | null> }
+    const text = store.text.bind(store)
+    let reads = 0
+    store.text = async (which) => {
+      if (which === file && ++reads === 2) writeFileSync(file, renderLines([lines[0], thought("landed meanwhile")]))
+      return text(which)
+    }
+    await a.living.getImpressions(PAT)
+    expect(await a.thinks()).toEqual(["landed meanwhile", "likes early starts"])
+  })
+
   it("says which file it can't read", async () => {
     mkdirSync(a.file("_living", "state.jsonl"), { recursive: true })
     await expect(a.living.getState()).rejects.toThrow("EISDIR")
+    writeFileSync(a.file("_rooms", "empty.jsonl"), renderLines([]))
+    expect(await a.living.listRooms()).toHaveLength(1)
   })
 
-  it("keeps every wording when three copies reworded one in a circle", () => {
-    const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 8)
-    const circle = [["x", "y"], ["y", "z"], ["z", "x"]].map(([text, was], n) => thought(text, { id: "i", was: [hash(was)], lastConfirmedAt: at(n) }))
-    expect(joinImpressions(circle).impressions.map((item) => item.text).sort()).toEqual(["x", "y", "z"])
-  })
-
-  it("keeps a wording forgotten after both were kept, and one limit's secrecy when both sides agree on it", async () => {
-    const both = [thought("x", { id: "i", lastConfirmedAt: at(1) }), thought("y", { id: "i" })]
-    const older = joinImpressions(both).impressions[1]
-    expect(joinImpressions([...both, { id: older.id, forgotten: at(2) }]).impressions).toMatchObject([{ id: "i", text: "x" }])
-    // Each side reworded it from the same words, then both said the same thing.
-    const said = (n: number): Impression => thought("z", { id: "i", kind: "limit", secret: false, was: [`w${n}`], confirmations: n })
-    expect(joinImpressions([said(1), said(2)]).impressions).toMatchObject([{ secret: false, confirmations: 2, was: ["w1", "w2"] }])
-    expect(joinImpressions([said(1), { ...said(2), secret: true }]).impressions).toMatchObject([{ secret: true }])
+  it("keeps a limit's secrecy to what every copy, with all of it in view, agrees on", () => {
+    const cited = (...ids: string[]) => ids.map((id, n) => ({ room: ROOM, observationId: id, at: at(n) }))
+    const limit = (more: Partial<Impression>) => thought("z", { id: "i", kind: "limit", secret: false, ...more })
+    const secrecy = (...lines: Impression[]) => joinImpressions(lines).impressions.map((item) => item.secret)
+    expect(secrecy(limit({ evidence: cited("x") }), limit({ evidence: cited("x", "y") }))).toEqual([false])
+    expect(secrecy(limit({ evidence: cited("x") }), limit({ evidence: cited("y") }))).toEqual([undefined])
+    expect(secrecy(limit({}), limit({ secret: true, confirmations: 1 }))).toEqual([true])
   })
 
   it("asks git to keep both sides' lines, once, beside what the bundle already asks", () => {
     const file = a.file(".gitattributes")
     const asked = readFileSync(file, "utf8")
-    expect(asked.split("\n")).toContain("_impressions/*.jsonl merge=union")
+    expect(asked.split("\n")).toContain("_impressions/*.jsonl text eol=lf merge=union")
     a.open()
     expect(readFileSync(file, "utf8")).toBe(asked)
     writeFileSync(file, "*.png binary")
@@ -409,17 +739,43 @@ describe("the files themselves", () => {
       expect(read([...lines].reverse())).toEqual(read(lines))
       return read(lines)
     }
-    // Reworded there and back on each side.
-    const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 8)
-    const flipped = [thought("x", { id: "i", was: [hash("y")] }), thought("y", { id: "i", was: [hash("x")] })]
-    expect(same<ImpressionLine>((lines) => joinImpressions(lines).impressions.map((item) => item.text), flipped)).toEqual(["x"])
     const head = (name: string, more = {}) => ({ room: ROOM, kind: "group" as const, name, createdAt: at(0), ...more })
     const heard = (text: string): Observation => ({ id: "m1", at: at(1), type: "message", from: "pat", text })
     const room = (lines: RoomLine[]) => joinRoom(lines)!.room
     expect(same<RoomLine>(room, [head("A"), head("B"), heard("a"), heard("b")])).toMatchObject({ name: "A", observations: [{ text: "a" }] })
     expect(same<RoomLine>(room, [head("A", { timeZone: "Asia/Tokyo" }), head("B", { timeZone: "Europe/Dublin", timeZoneAt: at(1) })])).toMatchObject({ timeZone: "Europe/Dublin" })
     const count = (since: string, messages: number) => ({ copy: "c", since, utcHourCounts: new Array(24).fill(0), messages, activeDays: 1 })
-    expect(same<CountLine>((lines) => joinCounts(lines).counts, [count(at(1), 9), count(at(2), 2)])).toMatchObject([{ since: at(2), messages: 2 }])
+    expect(same<RhythmLine>((lines) => joinRhythm(lines).counts, [count(at(1), 9), count(at(2), 2)])).toMatchObject([{ since: at(2), messages: 2 }])
+    const zone = (timeZone: string, setAt: string, more: object) => ({ timeZone, setAt, ...more }) as RhythmLine
+    const zones = [zone("Asia/Tokyo", at(9), { timeZoneSource: "activity" }), zone("Asia/Seoul", at(8), { timeZoneSource: "agent" }), zone("Europe/Dublin", at(1), { timeZoneBasis: "stated" }), zone("Europe/Paris", at(1), { timeZoneBasis: "stated" })]
+    expect(same<RhythmLine>((lines) => joinRhythm(lines).zone?.timeZone, zones)).toBe("Europe/Dublin")
+    expect(same<RhythmLine>((lines) => joinRhythm(lines).zone?.timeZone, zones.slice(0, 2))).toBe("Asia/Seoul")
+  })
+
+  it("goes by the last time everything about someone was forgotten", () => {
+    const wiped = joinWiped([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(5) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])
+    expect(wiped).toEqual([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])
+    const about = (id: string, minutes: number, more: Partial<Impression>) => thought(id, { id, formedAt: at(minutes), lastConfirmedAt: at(minutes), ...more })
+    const vera = { person: "vera" }
+    const left = joinImpressions([
+      about("before", 8, {}),
+      about("after", 13, {}),
+      about("to vera", 8, { about: vera, kind: "relation", with: "pat" }),
+      about("vera's own", 8, { about: vera, kind: "relation", with: "juno" }),
+      about("vera asked before", 8, { kind: "limit", saidBy: "vera" }),
+      about("vera asked since", 11, { kind: "limit", saidBy: "vera" }),
+      about("their own limit", 11, { kind: "limit", saidBy: "pat" }),
+    ], wiped)
+    expect(left.impressions.map((item) => item.id)).toEqual(["after", "vera's own", "vera asked since"])
+  })
+
+  it("joins what two copies guessed, also once it was set apart on both", () => {
+    const guess = (more: Partial<Impression>) => thought("likes rain", { id: "i-1", of: "i", basis: "inferred", ...more })
+    expect(joinImpressions([guess({}), guess({ confirmations: 2 })]).impressions).toMatchObject([{ id: "i-1", of: "i", basis: "inferred", confirmations: 2 }])
+    const closed = (ruledOutBy: string) => guess({ kind: "follow_up", doneAt: at(1), ruledOutBy })
+    expect(joinImpressions([closed("y"), closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
+    const forgotten = { id: "x", forgotten: at(1), versions: ["a"] }
+    expect(joinImpressions([forgotten, { ...forgotten, versions: ["b"] }]).gone).toEqual([{ ...forgotten, versions: ["a", "b"] }])
   })
 
   it("comes to the same whichever side is read first", () => {
@@ -429,16 +785,18 @@ describe("the files themselves", () => {
       thought("three", { id: "i", lastConfirmedAt: at(1) }),
       { ...thought("four", { id: "k" }), formedAt: at(1) },
       { ...thought("four", { id: "k" }), formedAt: at(2), secret: false },
-      { id: "gone", forgotten: at(4) },
-      { id: "gone", forgotten: at(3) },
+      { id: "gone", forgotten: at(4), versions: ["b"] },
+      { id: "gone", forgotten: at(3), versions: ["a"], shared: at(1) },
+      { id: "faded", letGo: at(3), versions: ["a"] },
+      { id: "faded", letGo: at(5), versions: ["b"] },
     ]
     const read = (order: ImpressionLine[]) => {
-      const { impressions, forgotten } = joinImpressions(order)
-      return { impressions: impressions.sort((x, y) => x.id.localeCompare(y.id)), forgotten }
+      const { impressions, gone } = joinImpressions(order)
+      return { impressions: impressions.sort((x, y) => x.id.localeCompare(y.id)), gone: gone.sort((x, y) => x.id.localeCompare(y.id)) }
     }
     expect(read([...lines].reverse())).toEqual(read(lines))
     expect(read([...lines, ...lines])).toEqual(read(lines))
     expect(read(lines).impressions.map((item) => item.text).sort()).toEqual(["four", "one", "three", "two"])
-    expect(read(lines).forgotten).toEqual([{ id: "gone", forgotten: at(3) }])
+    expect(read(lines).gone).toEqual([{ id: "faded", letGo: at(5), versions: ["a", "b"] }, { id: "gone", forgotten: at(3), versions: ["a", "b"], shared: at(1) }])
   })
 })
