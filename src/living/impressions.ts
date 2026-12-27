@@ -157,7 +157,7 @@ export async function askImpressions(
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
 }
 
-function sameText(a: string, b: string): boolean {
+export function sameText(a: string, b: string): boolean {
   const normal = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
   return normal(a) === normal(b)
 }

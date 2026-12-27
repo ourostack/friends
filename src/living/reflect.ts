@@ -11,10 +11,10 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { IMPRESSION_KINDS, isImpressionKind, newImpression, TELLS_ABOUT_OTHERS } from "./impressions"
+import { IMPRESSION_KINDS, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS } from "./impressions"
 import { secretOf } from "./kinds"
-import { isWhereKind, names as mentions } from "./whereabouts"
-import { confirm, contradict, strengthAt, upcoming, LIVING_MATH } from "./math"
+import { isWhereKind, namesFriend } from "./whereabouts"
+import { confirm, contradict, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
@@ -39,6 +39,7 @@ export type Proposal =
   | { op: "confirm" | "contradict"; impression: string; evidence: Array<{ room: string; observationId: string }> }
   | { op: "merge"; impressions: string[]; text?: string }
   | { op: "drop"; impression: string }
+  | { op: "rule_out"; impression: string; limit: string }
 
 export interface ReflectInput {
   /** The room that just went quiet. Omit for every room with new observations: a quick pass (depth quick) or dreaming. */
@@ -60,7 +61,7 @@ export type ReflectResult =
       status: "reflected"
       depth: ThinkDepth
       room?: string
-      applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number; marked: number }
+      applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number; marked: number; ruledOut: number }
       letGo: number
       rejected: Array<{ index: number; reason: string }>
       /** Observations no pass has read yet, in the rooms this one covered. */
@@ -83,9 +84,12 @@ const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
   "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
   'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only","secret":true|false (limit only)}',
-  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}.',
+  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}, {"op":"rule_out","impression":follow_up id,"limit":limit id}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
-  "follow_up is something to ask about later (a trip, an interview, a hard week). Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
+  "follow_up is something to ask about later (a trip, an interview, a hard week).",
+  "A follow_up keeps to every limit under Current limits and in these observations. Before you add one, check it against each: never one to tell, ask or hint at what a limit keeps back, to the person it is kept from or in a room they are in, and never one to do what a limit asks you not to. That stands even when they asked for it or you promised it: a promise a limit rules out isn't kept, and isn't a follow_up. When part of it is allowed, write only that part and leave the rest unmentioned; when none is, write none. A follow_up a limit only delays gets a dueAt after the limit's end. A limit about one person never stops a follow_up with anyone else, such as asking whoever set it about their own news.",
+  "rule_out closes a current follow_up that a current limit doesn't allow; add the allowed part, if any, as a new one. Never write a follow_up listed as ruled out again, in any words.",
+  "Never judge anyone's worth, and never infer health, sexuality, religion or politics.",
   "whereabouts is where someone said a person is (\"I'm in Ireland till the 9th\": from/until when they gave dates; \"home in Leeds\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Theo's sister; has his spare key\").",
   "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. If a current limit is about the wrong person, add it again about the right one, citing where it was said. Every limit you add says secret: true when it keeps something from that person (\"don't tell her\"), false when it is only how to treat them and nothing in it or its evidence is to be kept from them (\"don't text her\"), and true when you can't tell; mark every current limit that says secret unknown. Never turn a limit into where someone is or whether they can be reached.",
@@ -93,7 +97,7 @@ const SYSTEM = [
 ].join(" ")
 
 const DEEP_EXTRA =
-  " This is the deep pass: merge duplicates, contradict what newer observations disprove, drop what no longer holds, and add follow-ups for people who have drifted."
+  " This is the deep pass: merge duplicates, contradict what newer observations disprove, drop what no longer holds, rule out follow-ups a current limit doesn't allow, and add follow-ups for people who have drifted."
 
 export async function reflect(friends: FriendStore, living: LivingStore, input: ReflectInput, think?: Think): Promise<ReflectResult> {
   const now = input.now ?? new Date()
@@ -122,7 +126,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   const own = input.proposals === undefined
   const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
   if (!proposals) {
-    if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop or mark items" }
+    if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop, mark or rule_out items" }
     for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil })
     return {
       ok: true,
@@ -139,8 +143,9 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   // Dreaming lets faded impressions go.
   let letGo = 0
   if (depth === "deep") {
-    for (const impression of await living.listImpressions()) {
-      if ((strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)) && !impression.doneAt) continue
+    const all = await living.listImpressions()
+    for (const impression of all) {
+      if ((strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)) && (!impression.doneAt || ruledOut(impression, all, now))) continue
       letGo += 1
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
     }
@@ -173,6 +178,11 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     unreflected,
     ...(next ? { nextDreamAt: next } : {}),
   }
+}
+
+/** Whether a follow-up was closed because of a limit that still holds. */
+function ruledOut(impression: Impression, all: readonly Impression[], now: Date): boolean {
+  return impression.ruledOutBy !== undefined && all.some((item) => item.id === impression.ruledOutBy && limitHolds(item, now))
 }
 
 /** A room's observations no pass has read, oldest first. */
@@ -236,19 +246,29 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
 
   // Someone can be told about without speaking: "don't tell Pia" needs Pia's id.
   const everyone = (await friends.listAll?.()) ?? []
-  const namedIn = (text: string[]) => everyone.filter((f) => f.name && [f.name, f.name.split(" ")[0]].some((name) => mentions(text.join("\n"), name)))
+  const namedIn = (text: string[]) => everyone.filter((f) => namesFriend(text.join("\n"), f))
   for (const { id } of namedIn(lines)) if (!subjects.some((s) => "person" in s && s.person === id)) subjects.push({ person: id })
 
+  // Every limit that holds is in every brief: a follow-up can break one about someone who said nothing here.
+  const all = await living.listImpressions()
+  const open = all.filter((item) => !item.doneAt && (item.kind !== "limit" || limitHolds(item, now)))
   const impressions: Impression[] = []
-  if (depth === "deep") impressions.push(...(await living.listImpressions()).sort((a, b) => Number(b.kind === "limit") - Number(a.kind === "limit")).slice(0, DEEP_IMPRESSIONS))
-  else for (const subject of subjects) impressions.push(...(await living.getImpressions(subject)))
-  const known: string[] = []
-  for (const impression of impressions) {
-    if (impression.doneAt) continue
-    const who = "person" in impression.about ? `person ${JSON.stringify(impression.about.person)} (${await nameOf(impression.about.person)})` : `room ${JSON.stringify(impression.about.room)}`
-    known.push(`- ${impression.id} about ${who}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (secret ${impression.secret ?? "unknown"}, said in ${JSON.stringify(impression.evidence)})` : ""}`)
+  if (depth === "deep") impressions.push(...open.sort((a, b) => Number(b.kind === "limit") - Number(a.kind === "limit")).slice(0, DEEP_IMPRESSIONS))
+  else {
+    const here = new Set(subjects.map(subjectKey))
+    impressions.push(...open.filter((item) => item.kind === "limit" || here.has(subjectKey(item.about))))
   }
-  for (const { id } of namedIn([...known, ...lines])) await nameOf(id)
+  const aboutWhom = async (about: Subject) => ("person" in about ? `person ${JSON.stringify(about.person)} (${await nameOf(about.person)})` : `room ${JSON.stringify(about.room)}`)
+  const known: string[] = []
+  const limits: string[] = []
+  for (const impression of impressions) {
+    const span = [impression.validFrom && `from ${impression.validFrom}`, impression.validUntil && `until ${impression.validUntil}`].filter(Boolean).join(" ")
+    const list = impression.kind === "limit" ? limits : known
+    list.push(`- ${impression.id} about ${await aboutWhom(impression.about)}: ${impression.kind}, ${impression.basis}, strength ${strengthAt(impression, now).toFixed(2)}: ${impression.text}${impression.kind === "limit" ? ` (${impression.saidBy ? `set by ${await nameOf(impression.saidBy)}, whose words these are, ` : ""}${span ? `holds ${span}, ` : ""}secret ${impression.secret ?? "unknown"}, said in ${JSON.stringify(impression.evidence)})` : ""}`)
+  }
+  const closed: string[] = []
+  for (const item of all) if (ruledOut(item, all, now)) closed.push(`- about ${await aboutWhom(item.about)}: ${item.text} (ruled out by ${item.ruledOutBy})`)
+  for (const { id } of namedIn([...known, ...limits, ...lines])) await nameOf(id)
 
   const people = [...names.entries()].filter(([id]) => id !== AGENT).map(([id, name]) => `${name} = ${JSON.stringify(id)}`)
   const prompt = [
@@ -256,8 +276,11 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     people.length > 0 ? `People (use these ids): ${people.join(", ")}.` : "",
     "# Current impressions",
     known.length > 0 ? known.join("\n") : "(none)",
+    ...(closed.length > 0 ? ["# Follow-ups ruled out", closed.join("\n")] : []),
     "# Observations since the last reflection",
     lines.length > 0 ? lines.join("\n") : "(none)",
+    // Last, where a cheap model still has them in mind, with who set each: "my plans" means nothing without it (#1052).
+    ...(limits.length > 0 ? ["# Current limits, which every follow_up keeps to", limits.join("\n")] : []),
   ]
     .filter(Boolean)
     .join("\n")
@@ -285,6 +308,8 @@ async function describe(o: Observation, nameOf: (party: string) => Promise<strin
       return `${o.id} ${o.at} you chose to stay quiet`
     case "followed_up":
       return `${o.id} ${o.at} you followed up on ${o.impressionId}`
+    case "ruled_out":
+      return `${o.id} ${o.at} you closed ${o.impressionId}, ruled out by ${o.limitId}`
     default:
       return `${o.id} ${o.at} ${from}${to}${reply}${said}${signals}`
   }
@@ -306,7 +331,7 @@ export function parseProposals(raw: unknown): unknown[] | null {
 }
 
 async function apply(friends: FriendStore, living: LivingStore, proposals: unknown[], logs: Map<string, RoomLog>, now: Date) {
-  const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0 }
+  const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0 }
   const rejected: Array<{ index: number; reason: string }> = []
   const all = new Map((await living.listImpressions()).map((impression) => [impression.id, impression]))
 
@@ -378,6 +403,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const secret = secretOf(p.secret)
         if (secret !== undefined) extra.secret = secret
       }
+      const everything = [...all.values()]
+      if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && item.saidBy === extra.saidBy)
         if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now)), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
@@ -430,8 +457,14 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       await update(target.about, (list) => list.filter((item) => item.id !== target.id))
       all.delete(target.id)
       applied.dropped += 1
+    } else if (p.op === "rule_out") {
+      const target = typeof p.impression === "string" ? all.get(p.impression) : undefined
+      const limit = typeof p.limit === "string" ? all.get(p.limit) : undefined
+      if (target?.kind !== "follow_up" || target.doneAt || !limit || !limitHolds(limit, now)) { reject("rule_out needs an open follow_up and a limit that holds, by their ids in the brief"); continue }
+      await update(target.about, (list) => list.map((item) => (item.id === target.id ? { ...item, doneAt: now.toISOString(), ruledOutBy: limit.id } : item)))
+      applied.ruledOut += 1
     } else {
-      reject("op must be add, confirm, contradict, merge, drop or mark")
+      reject("op must be add, confirm, contradict, merge, drop, mark or rule_out")
     }
   }
   return { applied, rejected }

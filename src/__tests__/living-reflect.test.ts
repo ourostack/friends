@@ -4,7 +4,7 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { PassThrough } from "stream"
 
-import { FileLivingStore, observe, reflect, parseProposals, correctImpression, strengthAt } from "../index"
+import { FileLivingStore, askImpressions, keepUp, observe, reflect, parseProposals, correctImpression, strengthAt } from "../index"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkRequest } from "../index"
 import { newImpression } from "../living/impressions"
 import { dispatchTool } from "../mcp/dispatch"
@@ -182,7 +182,7 @@ describe("quick pass", () => {
     ])
     const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
     if (r.status !== "reflected") throw new Error(r.status)
-    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0 })
+    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0 })
     expect(r.rejected.map((x) => x.reason)).toEqual([
       "no person zed is known",
       "no room group:nowhere is known",
@@ -196,8 +196,8 @@ describe("quick pass", () => {
       "merge needs two or more impression ids from the brief",
       "something said outright stays until they correct it or ask to forget it",
       "impression is not one of the ids in the brief",
-      "op must be add, confirm, contradict, merge, drop or mark",
-      "op must be add, confirm, contradict, merge, drop or mark",
+      "op must be add, confirm, contradict, merge, drop, mark or rule_out",
+      "op must be add, confirm, contradict, merge, drop, mark or rule_out",
     ])
     expect(await living.getImpressions({ person: "theo" })).toEqual([stated])
   })
@@ -356,6 +356,130 @@ describe("a room with more new observations than a pass reads", () => {
       expect(await reflect(friends, living, { room: ROOM, now: T0 }, forgetful)).toMatchObject({ status, ...(answer ? { unreflected: 0 } : {}) })
       expect(await living.getRoom(ROOM)).toBeNull()
     }
+  })
+})
+
+describe("follow-ups keep to the limits people set (#1052)", () => {
+  const limit = async (about: string, text: string, more: Partial<Parameters<typeof correctImpression>[2]> = {}) => {
+    const r = await correctImpression(friends, living, { about: { person: about }, kind: "limit", text, askedBy: "theo", secret: true, now: T0, ...more })
+    if (!r.ok || !("after" in r)) throw new Error(JSON.stringify(r))
+    return r.after.id
+  }
+  const followUp = async (text: string) => {
+    const made = newImpression({ about: { person: "juno" }, kind: "follow_up", text, basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "juno" }, (list) => [...list, made])
+    return made.id
+  }
+  const juno = () => living.getImpressions({ person: "juno" })
+
+  it("puts every limit that holds last in the brief, with who set it and for how long, and leaves out one that ended", async () => {
+    friends.records.set("sam", person("sam", "Sam"))
+    await limit("sam", "Keep my plans out of what you tell Sam", { from: "2026-12-19", until: "2026-12-30" })
+    await limit("sam", "Don't text Sam today", { until: "2026-12-19T00:00:00Z", now: days(-2) })
+    await living.updateImpressions({ person: "sam" }, (list) => [...list, newImpression({ about: { person: "sam" }, kind: "limit", text: "No calls", basis: "stated", evidence: [], now: T0 })])
+    // Sam said nothing in this room and nobody named them.
+    const { think, asked } = lane([])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    const [before, limits] = asked[0].prompt.split("# Current limits, which every follow_up keeps to\n")
+    expect(before).toContain("# Observations since the last reflection")
+    expect(limits).toContain('about person "sam" (Sam): limit, stated, strength 0.90: Keep my plans out of what you tell Sam (set by Theo, whose words these are, holds from 2026-12-19T00:00:00.000Z until 2026-12-31T00:00:00.000Z, secret true')
+    expect(limits).toContain("No calls (secret unknown")
+    expect(asked[0].prompt).not.toContain("Don't text Sam today")
+    expect(asked[0].prompt).toContain('Sam = "sam"')
+    expect(asked[0].system).toContain("a promise a limit rules out isn't kept")
+  })
+
+  it("closes a follow-up a limit rules out, and tells the next passes not to write it again while the limit holds", async () => {
+    const hold = await limit("juno", "Don't tell Juno about the job", { until: "2026-12-30" })
+    const ended = await limit("theo", "Quiet please", { until: "2026-12-19T00:00:00Z", now: days(-2) })
+    const tell = await followUp("Tell Juno about the job")
+    const trait = newImpression({ about: { person: "juno" }, kind: "trait", text: "kind", basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "juno" }, (list) => [...list, trait])
+    const { think, asked } = lane([
+      { op: "rule_out", impression: tell, limit: "i-none" },
+      { op: "rule_out", impression: tell, limit: ended },
+      { op: "rule_out", impression: tell },
+      { op: "rule_out", impression: trait.id, limit: hold },
+      { op: "rule_out", limit: hold },
+      { op: "rule_out", impression: tell, limit: hold },
+      { op: "rule_out", impression: tell, limit: hold },
+      { op: "add", about: { person: "juno" }, kind: "follow_up", text: "tell Juno about the job!", evidence: ev("o2") },
+      { op: "add", about: { person: "theo" }, kind: "follow_up", text: "Tell Juno about the job", evidence: ev("o1") },
+      { op: "add", about: { person: "juno" }, kind: "follow_up", text: "ask how the week went", evidence: ev("o2") },
+    ])
+    const r = await reflect(friends, living, { now: T0 }, think)
+    expect(r).toMatchObject({ applied: { ruledOut: 1, added: 2 } })
+    if (r.status !== "reflected") throw new Error(r.status)
+    expect(r.rejected.map((x) => x.index)).toEqual([0, 1, 2, 3, 4, 6, 7])
+    expect(r.rejected.at(-1)!.reason).toBe("a limit that still holds rules this follow-up out")
+    expect((await juno()).find((i) => i.id === tell)).toMatchObject({ ruledOutBy: hold })
+    expect(asked[0].prompt).not.toContain("# Follow-ups ruled out")
+
+    // The deep pass keeps it, the next brief lists it by its limit and not as an open one, and keep_up leaves it out.
+    await reflect(friends, living, { depth: "deep", now: days(2) }, think)
+    expect(asked[1].prompt).toContain(`# Follow-ups ruled out\n- about person "juno" (Juno): Tell Juno about the job (ruled out by ${hold})`)
+    expect(asked[1].prompt).not.toContain(tell)
+    expect((await keepUp(friends, living, { now: days(2) })).followUps.map((f) => f.id)).not.toContain(tell)
+
+    // Once the limit ends, a deep pass lets it go.
+    await reflect(friends, living, { depth: "deep", now: days(12), proposals: [] })
+    expect((await juno()).map((i) => i.id)).not.toContain(tell)
+  })
+
+  it("lets the agent close one itself, naming the limit, and only a limit that holds", async () => {
+    const hold = await limit("juno", "Don't tell Juno about the job")
+    const tell = await followUp("Tell Juno about the job")
+    const close = (limitId?: string) => observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", impressionId: tell, limitId, at: at(9) }], now: T0 })
+    expect(await close()).toMatchObject({ status: "invalid", message: expect.stringContaining("limitId") })
+    expect(await observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", limitId: hold }] })).toMatchObject({ status: "invalid" })
+    expect(await close("i-none")).toMatchObject({ closedFollowUps: [] })
+    expect(await close(hold)).toMatchObject({ closedFollowUps: [tell] })
+    expect((await juno()).find((i) => i.id === tell)).toMatchObject({ ruledOutBy: hold, doneAt: T0.toISOString() })
+    const { think, asked } = lane([])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(asked[0].prompt).toContain(`you closed ${tell}, ruled out by ${hold}`)
+  })
+
+  it("keep_up shows the limits beside an older follow-up, and says which are a secret", async () => {
+    friends.records.set("sam", person("sam", "Sam Reed"))
+    friends.records.set("blank", person("blank", ""))
+    const old = await followUp("Tell Juno about the job, and ask Sam along")
+    const plain = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask how the audition went", basis: "stated", evidence: [], now: T0 })
+    const group = newImpression({ about: { room: ROOM }, kind: "follow_up", text: "share the news", basis: "stated", evidence: [], now: T0 })
+    const elsewhere = newImpression({ about: { room: "group:gone" }, kind: "follow_up", text: "say hello", basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "theo" }, () => [plain])
+    const quiet = newImpression({ about: { room: ROOM }, kind: "limit", text: "No links in here", basis: "stated", evidence: [], now: T0, extra: { secret: false } })
+    await living.updateImpressions({ room: ROOM }, () => [group, quiet])
+    await living.updateImpressions({ room: "group:gone" }, () => [elsewhere])
+    const secret = await limit("juno", "Don't tell Juno about the job", { now: days(1) })
+    const manners = await limit("sam", "Don't text Sam", { secret: false, now: days(1) })
+    await say([{ type: "message", from: "theo", to: ["juno"], text: "hey", at: at(20) }])
+
+    const r = await keepUp(friends, living, { now: days(1) })
+    const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limits.map((l) => l.id).sort()
+    expect(limits(old)).toEqual([secret, manners].sort())
+    expect(limits(plain.id)).toEqual([])
+    expect(limits(group.id)).toEqual([secret, quiet.id].sort())
+    expect(limits(elsewhere.id)).toEqual([])
+    const lines = r.text.split("\n")
+    const from = lines.findIndex((l) => l.includes("Tell Juno about the job, and"))
+    expect(lines[from]).toContain("or ruled_out with it and the limitId when a limit below doesn't allow it")
+    expect(lines.slice(from + 1, from + 3).sort()).toEqual([
+      `  Keep to this about Juno: limit, in Theo's words: "Don't tell Juno about the job" (Theo said, Dec 21). Never let Juno know it, or that there is one. (limitId ${secret})`,
+      `  Keep to this about Sam Reed: limit, in Theo's words: "Don't text Sam" (Theo said, Dec 21). (limitId ${manners})`,
+    ])
+    expect(lines).toContain(`  Keep to this about the room: limit, in their words: "No links in here" (said outright, Dec 20). (limitId ${quiet.id})`)
+    expect(lines.find((l) => l.includes("audition went"))).not.toContain("ruled_out")
+
+    // Nobody Juno asks learns of it: her own view has neither the limit nor what it closed.
+    await observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", impressionId: old, limitId: secret }], now: days(1) })
+    const hers = await askImpressions(friends, living, { about: { person: "juno" }, askedBy: "juno", now: days(1) })
+    expect(JSON.stringify(hers)).not.toContain("job")
+
+    // A store that can't list people still shows the limits about the person.
+    const alone: FriendStore = { get: (id) => friends.get(id), put: async () => {}, delete: async () => {}, findByExternalId: async () => null }
+    const next = await followUp("Tell Juno the date")
+    expect((await keepUp(alone, living, { now: days(1) })).followUps.find((f) => f.id === next)!.limits.map((l) => l.id)).toEqual([secret])
   })
 })
 

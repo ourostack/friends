@@ -53,6 +53,11 @@ export function names(text: string, name: string): boolean {
   return new RegExp(edge ? `(?<!${edge})${word}(?!${edge})` : word, "iu").test(text.normalize("NFC"))
 }
 
+/** Whether a text names someone by their full or first name. */
+export function namesFriend(text: string, { name }: Pick<FriendRecord, "name">): boolean {
+  return [name, name.split(" ")[0]].some((part) => part !== "" && names(text, part))
+}
+
 /** Whether the room's recent messages touch something physical. */
 export function touchesPhysical(observations: readonly Observation[], window = 10): boolean {
   return observations
