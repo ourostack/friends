@@ -13,7 +13,7 @@ import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { evidenceOf, newImpression, withEvidence } from "./impressions"
-import { limitHolds } from "./math"
+import { lastSaid, limitHolds } from "./math"
 import { observationId } from "./observation-id"
 import { newestObservations } from "./join"
 import { toldAfter, waitingIn } from "./unread"
@@ -218,9 +218,9 @@ async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Obse
     if (!by || impression.kind !== "follow_up" || impression.doneAt) continue
     // Only a limit that still holds can rule one out.
     if (by.type === "ruled_out" && !all.some((item) => item.id === by.limitId && limitHolds(item, now))) continue
-    // What settled it is something else than it came from; with no such message and no words, nothing says it was settled.
+    // Words newer than any it came from settle it, or the agent's own; with neither, nothing says it was settled.
     const reply = target(by, room.observations)
-    const settled = reply && !impression.evidence.some((e) => e.room === room.id && e.observationId === reply.id) ? reply : by
+    const settled = reply?.text && reply.at > lastSaid(impression) ? reply : by
     if (by.type === "overtaken" && !settled.text) continue
     const change = (item: Impression): Impression => {
       const done = { ...item, doneAt: now.toISOString() }

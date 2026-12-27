@@ -417,6 +417,16 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(await b.thinks()).toEqual(["likes early starts"])
   })
 
+  it("keeps the limit that ruled out part of what the other copy's dream made, when another part was overtaken first", async () => {
+    await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
+    await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })
+    await change(a, "i-0", { doneAt: at(6), overtakenBy: "o-9" })
+    await pass(a, 7, "quick", { op: "rule_out", impression: "i-1", limit: "i-limit" })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "follow_up")).toMatchObject([{ id: "i-0", doneAt: at(6), overtakenBy: "o-9", ruledOutBy: "i-limit" }])
+    await agree()
+  })
+
   it("closes what one copy's dream made of a follow-up the other closed", async () => {
     await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
     await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })

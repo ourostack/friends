@@ -102,7 +102,7 @@ const SYSTEM = [
 ].join(" ")
 
 const DEEP_EXTRA =
-  " This is the deep pass: merge duplicates, end what is over, contradict what newer observations disprove, drop what no longer holds, rule out follow-ups a current limit doesn't allow, and add follow-ups for people who have drifted."
+  " This is the deep pass: merge duplicates, end what is over (a follow_up only once it is settled), contradict what newer observations disprove, drop what no longer holds, rule out follow-ups a current limit doesn't allow, and add follow-ups for people who have drifted."
 
 export async function reflect(friends: FriendStore, living: LivingStore, input: ReflectInput, think?: Think): Promise<ReflectResult> {
   const now = input.now ?? new Date()
@@ -241,22 +241,24 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
 
   const budget = depth === "quick" ? QUICK_OBSERVATIONS : DEEP_OBSERVATIONS
   const cutoff = new Map<string, string>()
+  const all = await living.listImpressions()
+  const stillOpen = new Set(all.filter((item) => !item.doneAt).map((item) => item.id))
   const lines: string[] = []
   const subjects: Subject[] = []
   let observations = 0
-  const waiting = [...logs.values()].map((log) => ({ log, all: waitingIn(log) })).filter(({ all }) => all.length > 0)
+  const waiting = [...logs.values()].map((log) => ({ log, unread: waitingIn(log) })).filter(({ unread }) => unread.length > 0)
   const share = Math.max(1, Math.floor(budget / waiting.length))
-  for (const { log, all } of waiting) {
+  for (const { log, unread } of waiting) {
     // Those told first, and every one of the last moment read, so what's left is all after the mark.
-    const until = toldAt(all[Math.min(share, all.length) - 1])
-    const fresh = all.filter((o) => toldAt(o) <= until).sort((a, b) => a.at.localeCompare(b.at))
+    const until = toldAt(unread[Math.min(share, unread.length) - 1])
+    const fresh = unread.filter((o) => toldAt(o) <= until).sort((a, b) => a.at.localeCompare(b.at))
     observations += fresh.length
     cutoff.set(log.id, until)
     subjects.push({ room: log.id })
     lines.push(`## Room ${JSON.stringify(log.id)}${log.name ? ` (${log.name})` : ""}, ${log.kind}`)
     for (const o of fresh) {
       if (o.from !== AGENT && !subjects.some((s) => "person" in s && s.person === o.from) && (await friends.get(o.from))) subjects.push({ person: o.from })
-      lines.push(await describe(o, nameOf))
+      lines.push(await describe(o, nameOf, stillOpen))
     }
   }
 
@@ -267,7 +269,6 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
 
   // Every limit that holds is in every brief: a follow-up can break one about someone who said nothing here.
   // So is every open follow-up that came from a room being read: anyone there can settle it (#1065).
-  const all = await living.listImpressions()
   const open = all.filter((item) => !item.doneAt && !ended(item, now) && (item.kind !== "limit" || limitHolds(item, now)))
   const here = new Set(subjects.map(subjectKey))
   const inBrief = (item: Impression) => depth === "deep" || here.has(subjectKey(item.about))
@@ -313,7 +314,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     ...(limits.length > 0 ? ["# Current limits, which every follow_up keeps to", limits.join("\n")] : []),
     // Last too, since a cheap model otherwise ends only what names the thing that is over (#1059).
     ...(impressions.some(canEnd) ? ["# Before you answer", "If someone above said that something temporary is over, take each current impression but the follow_ups in turn, the vaguest ones too: did it start with that? Then its id goes in end."] : []),
-    ...(impressions.some((item) => item.kind === "follow_up") ? ["# Follow-ups before you answer", "Take each current follow_up in turn: did anyone above call it off, or already tell what it was to ask? Then its id goes in end, citing them. If what it asks about has only happened, or was put off, leave it."] : []),
+    ...(impressions.some((item) => item.kind === "follow_up") ? ["# Follow-ups before you answer", "Take each current follow_up in turn: did anyone above call it off, already tell what it was to ask, or already do what it was to do? Then its id goes in end, citing them. If what it asks about has only happened, or was put off, leave it."] : []),
   ]
     .filter(Boolean)
     .join("\n")
@@ -328,12 +329,13 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   }
 }
 
-async function describe(o: Observation, nameOf: (party: string) => Promise<string>): Promise<string> {
+async function describe(o: Observation, nameOf: (party: string) => Promise<string>, stillOpen: ReadonlySet<string>): Promise<string> {
   const from = await nameOf(o.from)
   const to = o.to && o.to.length > 0 ? ` to ${(await Promise.all(o.to.map(nameOf))).join(", ")}` : ""
   const reply = o.replyTo ? ` (reply to ${o.replyTo})` : ""
   const said = o.text ? `: ${JSON.stringify(o.text)}` : ""
   const signals = o.signals && o.signals.length > 0 ? ` [${o.signals.join(", ")}]` : ""
+  const closed = stillOpen.has(o.impressionId ?? "") ? "tried to close, though it is still open," : "closed"
   switch (o.type) {
     case "reaction":
       return `${o.id} ${o.at} ${from} reacted ${o.reaction}${reply}`
@@ -342,9 +344,9 @@ async function describe(o: Observation, nameOf: (party: string) => Promise<strin
     case "followed_up":
       return `${o.id} ${o.at} you followed up on ${o.impressionId}`
     case "ruled_out":
-      return `${o.id} ${o.at} you closed ${o.impressionId}, ruled out by ${o.limitId}`
+      return `${o.id} ${o.at} you ${closed} ${o.impressionId}, ruled out by ${o.limitId}`
     case "overtaken":
-      return `${o.id} ${o.at} you closed ${o.impressionId}, settled some other way${reply}${said}`
+      return `${o.id} ${o.at} you ${closed} ${o.impressionId}, settled some other way${reply}${said}`
     default:
       return `${o.id} ${o.at} ${from}${to}${reply}${said}${signals}`
   }
@@ -516,7 +518,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (target.kind === "follow_up") {
           const settled = evidence.filter((e) => e.quote && e.at > lastSaid(target)).at(-1)
           if (!settled) { reject(`${id} came up again after those words, or they say nothing, so they can't settle it`); continue }
-          await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, doneAt: now.toISOString(), overtakenBy: settled.observationId }, evidence) : item)))
+          await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, doneAt: now.toISOString(), overtakenBy: settled.observationId }, [settled]) : item)))
           applied.ended += 1
           continue
         }

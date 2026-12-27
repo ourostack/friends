@@ -589,6 +589,32 @@ describe("a follow-up that was overtaken (#1065)", () => {
     expect(await close("nowhere")).toMatchObject({ closedFollowUps: [] })
     expect(await close("o1")).toMatchObject({ closedFollowUps: [] })
     expect(await open()).toEqual([audition.text])
+    const { think, asked } = lane([])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(asked[0].prompt).toContain(`you tried to close, though it is still open, ${audition.id}`)
+  })
+
+  it("is closed by the agent's own words about a photo, or by a message that already cast doubt on it", async () => {
+    const [audition, emojis] = [await followUp("Ask how the audition went"), await followUp("Ask whether emojis are still out", "o4")]
+    await tell({ type: "message", from: "juno", at: at(8) }, { type: "message", from: "juno", text: "emojis are back, Theo says", at: at(9) })
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "contradict", impression: emojis.id, evidence: ev("o6") }] })
+    const told = await tell(
+      { type: "overtaken", from: "agent", impressionId: audition.id, replyTo: "o5", text: "her photo shows it is cancelled", at: at(10) },
+      { type: "overtaken", from: "agent", impressionId: emojis.id, replyTo: "o6", at: at(11) },
+    )
+    expect(told).toMatchObject({ closedFollowUps: [audition.id, emojis.id] })
+    expect(await closed(audition.id)).toMatchObject({ overtakenBy: "o7" })
+    expect(await closed(emojis.id)).toMatchObject({ overtakenBy: "o6" })
+  })
+
+  it("takes only the message that settled it as its evidence, so the others stay when it is forgotten", async () => {
+    const audition = await followUp("Ask how the audition went")
+    await tell({ type: "message", from: "juno", text: "my play is cancelled", at: at(9) }, { type: "message", from: "juno", text: "so no auditions for anyone", at: at(10) })
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "end", impressions: [audition.id], evidence: [...ev("o5"), ...ev("o6")] }] })
+    expect((await closed(audition.id)).evidence.map((e) => e.observationId)).toEqual(["o1", "o6"])
+    await forget(friends, living, { about: { person: "theo" }, now: T0 })
+    const left = (await living.getRoom(ROOM))!.observations.map((o) => o.text)
+    expect(left).toEqual(expect.arrayContaining(["my play is cancelled", "so no auditions for anyone"]))
   })
 
   it("keeps someone else's message that settled it when the one it is about is forgotten, but not the agent's note", async () => {

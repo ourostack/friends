@@ -117,9 +117,13 @@ const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item
 /** Names a version of one impression among all of them. */
 const keyOf = (item: Impression) => `${rootOf(item)} ${versionOf(item)}`
 const pastOf = (item: Impression) => (item.past ?? []).map((version) => `${rootOf(item)} ${version}`)
-/** When a follow-up was closed, and why when it wasn't done. */
-const closingOf = ({ doneAt, ruledOutBy, overtakenBy }: Impression) => ({ doneAt, ruledOutBy, overtakenBy })
 const firstClosed = (a: Impression, b: Impression) => order(a.doneAt!, b.doneAt!) || byText(a, b)
+/** When a follow-up was first closed, and why when it wasn't done. A limit that ruled out any of these still keeps it from
+ * being written again. */
+const closingOf = (closed: readonly Impression[]) => {
+  const [first] = [...closed].sort(firstClosed)
+  return { doneAt: first.doneAt, ruledOutBy: first.ruledOutBy ?? closed.flatMap((item) => item.ruledOutBy ?? []).sort()[0], overtakenBy: first.overtakenBy }
+}
 /** After any time. */
 const FOREVER = "~"
 
@@ -142,9 +146,8 @@ function joinCopies(all: readonly Impression[]): Impression {
   joined.saidAt = sorted.map(lastSaid).sort().at(-1)
   const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
-  const closed = sorted.filter((item) => item.doneAt).sort(firstClosed)[0]
-  // A limit that ruled it out on any copy still keeps it from being written again.
-  if (closed) Object.assign(joined, closingOf(closed), { ruledOutBy: closed.ruledOutBy ?? sorted.flatMap((item) => item.ruledOutBy ?? []).sort()[0] })
+  const closed = sorted.filter((item) => item.doneAt)
+  if (closed.length > 0) Object.assign(joined, closingOf(closed))
   const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
   const since = sorted.map((item) => item.since).reduce(later, undefined)
   if (since) joined.since = since
@@ -230,7 +233,7 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   for (const item of written.filter(({ doneAt, kind }) => doneAt && kind === "follow_up").sort(firstClosed).reverse()) for (const version of [keyOf(item), ...(item.from ?? [])]) closed.set(version, item)
   const closing = (item: Impression) => {
     const by = item.kind === "follow_up" && !item.doneAt ? (item.from ?? [keyOf(item)]).map((version) => closed.get(version)) : []
-    return by.every((other) => other !== undefined) ? by.sort(firstClosed)[0] : undefined
+    return by.length > 0 && by.every((other) => other !== undefined) ? closingOf(by) : {}
   }
   const letGo = new Map<string, string>()
   for (const line of dreamt) for (const version of line.versions) letGo.set(`${rootOf(line)} ${version}`, later(letGo.get(`${rootOf(line)} ${version}`), line.letGo)!)
@@ -241,8 +244,7 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
     const key = keyOf(item)
     if (unwanted.has(key) || lastTouched(item) <= (letGo.get(key) ?? "")) continue
     if (isShare(item) && lastForgottenShare !== undefined && item.lastConfirmedAt <= lastForgottenShare) continue
-    const shut = closing(item)
-    versions.set(key, [...(versions.get(key) ?? []), shut ? { ...item, ...closingOf(shut) } : item])
+    versions.set(key, [...(versions.get(key) ?? []), { ...item, ...closing(item) }])
   }
   const joined = [...versions.values()].map(joinCopies)
     .filter((item) => lastSaid(item) > (replaced.get(keyOf(item)) ?? "") && !isOver(item))
