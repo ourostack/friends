@@ -576,6 +576,13 @@ describe("a follow-up that was overtaken (#1065)", () => {
     expect(await open()).toEqual([audition.text])
   })
 
+  it("is the only kind with its own way to close that end takes: where someone is stays", async () => {
+    const away = newImpression({ about: { person: "theo" }, kind: "whereabouts", text: "in Leeds", basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions({ person: "theo" }, () => [away])
+    const proposals = [{ op: "end", impressions: [away.id], evidence: ev("o1") }]
+    expect(await reflect(friends, living, { room: ROOM, now: T0, proposals })).toMatchObject({ applied: { ended: 0 }, rejected: [{ reason: `end is not for a whereabouts: ${away.id}` }] })
+  })
+
   it("stays open when the agent names no message that settled it", async () => {
     const audition = await followUp("Ask how the audition went")
     const close = (replyTo: string) => tell({ type: "overtaken", from: "agent", impressionId: audition.id, replyTo, at: at(10) })
