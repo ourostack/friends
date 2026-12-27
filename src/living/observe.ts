@@ -27,9 +27,10 @@ export interface ObserveEvent {
   from: string
   to?: string[]
   replyTo?: string
-  /** For the agent's own message or rest: every message it had read by then, by `messageId` or observation id. Of the
-   * messages with a `messageId`, it then answers those alone, whatever order friends is told in, and one left out stays
-   * owed. Without it, or for a message with no `messageId`, it answers all that friends was told of before it. */
+  /** For the agent's own message or rest: the messages it had read since its last one, by `messageId` or observation id.
+   * It then settles those alone, whatever order friends is told in. Lists add up, and one told again adds to its list, so
+   * a message with a `messageId` stays owed until one names it. Without a list, and for a message with no `messageId`, it
+   * settles all that friends was told of before it. */
   read?: string[]
   messageId?: string
   text?: string
@@ -138,9 +139,18 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     }
     const observations = [...log.observations]
     kept = []
+    let added = false
     for (const [index, { event, from, to }] of resolved.entries()) {
       // Told of again, as by a harness that restarted in the middle of answering it.
-      if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
+      const held = event.type === "message" && event.messageId ? observations.findIndex((o) => o.type === "message" && o.messageId === event.messageId && o.from === from) : -1
+      if (held >= 0) {
+        // The harness can know only now what it had read.
+        if (event.read) {
+          observations[held] = { ...observations[held], read: [...new Set([...(observations[held].read ?? []), ...event.read])] }
+          added = true
+        }
+        continue
+      }
       const at = new Date(times[index]).toISOString()
       const observation: Observation = {
         id: observationId(from, event, observations),
@@ -166,7 +176,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       observations.push(observation)
       kept.push({ event, from, observation })
     }
-    if (kept.length === 0) return log
+    if (kept.length === 0) return added ? { ...log, observations } : log
     return {
       ...log,
       name: input.room.name ?? log.name,

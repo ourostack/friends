@@ -562,6 +562,23 @@ describe("a message friends is told of late (#1066)", () => {
     expect(await owed()).toEqual([])
   })
 
+  it("takes what a reply had read when it is told of the reply again (#1081)", async () => {
+    const asks = (id: string, minute: number) => message("sam", minute, id, { messageId: id, to: ["agent"] })
+    const reply = (id: string, minute: number, read?: string[]) => message("agent", minute, id, { messageId: id, ...(read ? { read } : {}) })
+    const owed = async () => (await now()).owed.map(([quote]) => quote)
+    // It had read one friends hears of only now.
+    await tell(asks("m1", 0), reply("r1", 2))
+    await tell(asks("m1", 0), asks("m2", 1), reply("r1", 2, ["m1"]))
+    expect(await owed()).toEqual(["m2"])
+    await tell(reply("r1", 2, ["m2"]))
+    expect(await owed()).toEqual([])
+    // It hadn't read one friends had heard of.
+    await tell(asks("m3", 3), asks("m4", 4), reply("r2", 5))
+    expect(await owed()).toEqual([])
+    await tell(reply("r2", 5, ["m3"]))
+    expect(await owed()).toEqual(["m4"])
+  })
+
   it("stays in a full log, where the first ones told go", async () => {
     await tell(...Array.from({ length: 500 }, (_, k) => message("sam", 1 + k / 100, `${k}`)))
     await tell(message("jo", 0, "sent first, told last"))
