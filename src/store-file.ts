@@ -1,5 +1,5 @@
 // FileFriendStore -- filesystem adapter for FriendStore.
-// Stores each friend as one unified JSON file in bundle `friends/`.
+// One friend per file. A Git merge can leave more than one snapshot in the file.
 
 import * as fs from "fs"
 import * as fsPromises from "fs/promises"
@@ -8,9 +8,14 @@ import { createHash, randomUUID } from "crypto"
 import { capStructuredRecordString } from "./util/cap-string"
 import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
+import { resolveAgentIdentity } from "./identity"
 import { isSafeRecordId } from "./util/safe-id"
-import { StaleRecordError } from "./store"
+import { StaleRecordError, UnresolvedIdentityError } from "./store"
+import { changedFriend, identityKey, onlyReducesAccess, potentialMatches, readFriend, wasUnlinked } from "./friend-join"
+import type { StoredFriend } from "./friend-join"
+import { shortHash } from "./living/join"
 import type {
+  FriendListOptions,
   PutOptions,
   ExternalIdClaimInput,
   ExternalIdClaimResult,
@@ -58,6 +63,7 @@ type CommittedExternalIdClaim = ExternalIdClaimJournalBase & {
 type ExternalIdClaimJournal = PendingExternalIdClaim | CommittedExternalIdClaim
 
 const recordLocks = new Map<string, Promise<unknown>>()
+type Match = (candidate: FriendRecord) => boolean
 
 /** Runs `task` after every earlier task on the same file in this process, so the read-check-write of a
  * compare-and-set put can't interleave with another put to that record. */
@@ -74,13 +80,20 @@ async function withRecordLock<T>(key: string, task: () => Promise<T>): Promise<T
 }
 
 export class FileFriendStore implements ExternalIdClaimStore {
+  get unlinksOnPut(): boolean { return Boolean(this.shared) }
+
   private readonly friendsPath: string
+  private readonly writers = new Map<string, { id: string; writes: number }>()
   private readonly friendsDirectoryFd: number
   private readonly friendsDirectoryIdentity: { dev: number; ino: number }
   private claimsDirectoryFd?: number
   private claimsDirectoryIdentity?: { dev: number; ino: number }
 
-  constructor(friendsPath: string) {
+  /** Only a host with compatible readers on every copy may opt in. It owns the local Git rule and rollback. */
+  constructor(friendsPath: string, private readonly shared?: { sharedRecords: 1; maxSyncBytes: number }) {
+    if (shared && (shared.sharedRecords !== 1 || !Number.isSafeInteger(shared.maxSyncBytes) || shared.maxSyncBytes <= 0)) {
+      throw new Error("shared records require version 1 and a positive metadata byte budget")
+    }
     const absolutePath = path.resolve(friendsPath)
     if (fs.existsSync(absolutePath) && fs.lstatSync(absolutePath).isSymbolicLink()) {
       throw new Error("friends directory must not be a symbolic link")
@@ -125,29 +138,8 @@ export class FileFriendStore implements ExternalIdClaimStore {
 
     // Fallback: if id is a name (not UUID), scan for the one friend of that name. Two of the same name are ambiguous,
     // and a write by name must not land on whichever file is read first, so the name then finds nobody.
-    let match: FriendRecord | null = null
-    /* v8 ignore start -- name fallback: exercised by live proactive sends @preserve */
-    try {
-      this.assertFriendsDirectoryIdentity()
-      const entries = await fsPromises.readdir(this.friendsPath)
-      for (const entry of entries) {
-        if (!entry.endsWith(".json")) continue
-        const raw = await this.readJson(path.join(this.friendsPath, entry))
-        if (!raw) continue
-        const normalized = await this.normalizeWithClaims(raw)
-        if (normalized.name?.toLowerCase() === id.toLowerCase()) {
-          if (match) return null
-          match = normalized
-        }
-      }
-      this.assertFriendsDirectoryIdentity()
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-      throw error
-    }
-    /* v8 ignore stop */
-
-    return match
+    const matches = await this.listAll({ matchingName: id })
+    return matches.length === 1 ? matches[0] : null
   }
 
   async put(id: string, record: FriendRecord, options: PutOptions = {}): Promise<void> {
@@ -156,17 +148,14 @@ export class FileFriendStore implements ExternalIdClaimStore {
   }
 
   private async putLocked(id: string, record: FriendRecord, options: PutOptions): Promise<void> {
-    const existing = await this.readJson(path.join(this.friendsPath, `${id}.json`))
+    const existing = await this.readJson(path.join(this.friendsPath, `${id}.json`), { upgrading: Boolean(this.shared) })
     // A record from before generations were stamped reads as generation 0 and its next write is 1, so a reader that
     // saw 0 can't be confused with one that saw the first stamped write.
-    const storedGeneration = existing === null ? undefined
-      : Number.isSafeInteger(existing.recordGeneration) && (existing.recordGeneration as number) >= 0 ? existing.recordGeneration as number : 0
+    const storedGeneration = existing?.recordGeneration
     if (options.expectedGeneration !== undefined && options.expectedGeneration !== storedGeneration) {
       throw new StaleRecordError(id)
     }
-    const existingIncarnation = typeof existing?.recordIncarnation === "string" && existing.recordIncarnation
-      ? existing.recordIncarnation
-      : undefined
+    const existingIncarnation = existing?.recordIncarnation
     const existingGeneration = storedGeneration ?? -1
     await this.writeJson(
       path.join(this.friendsPath, `${id}.json`),
@@ -176,12 +165,19 @@ export class FileFriendStore implements ExternalIdClaimStore {
         recordIncarnation: existingIncarnation ?? randomUUID(),
         recordGeneration: existingGeneration + 1,
       }),
+      existing, options,
     )
+    if (this.shared && options.unlinked) await this.releaseExternalId(id, options.unlinked)
   }
 
   async delete(id: string): Promise<void> {
     if (!isSafeRecordId(id)) throw new Error("friend record id is invalid")
-    await this.removeFile(path.join(this.friendsPath, `${id}.json`))
+    const file = path.join(this.friendsPath, `${id}.json`)
+    await withRecordLock(file, async () => {
+      this.assertWritable(await this.readJson(file))
+      await fsPromises.rm(file, { force: true })
+      this.syncFriendsDirectory()
+    })
   }
 
   async findByExternalId(
@@ -189,36 +185,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
     externalId: string,
     tenantId?: string,
   ): Promise<FriendRecord | null> {
-    let entries: string[]
-    try {
-      this.assertFriendsDirectoryIdentity()
-      entries = await fsPromises.readdir(this.friendsPath)
-      this.assertFriendsDirectoryIdentity()
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-      throw error
-    }
-
-    const matches: FriendRecord[] = []
-    for (const entry of entries) {
-      if (!entry.endsWith(".json")) continue
-      const raw = await this.readJson(path.join(this.friendsPath, entry))
-      if (!raw) continue
-      const record = await this.normalizeWithClaims(raw)
-
-      const match = record.externalIds.some(
-        (ext) =>
-          ext.provider === provider &&
-          ext.externalId === externalId &&
-          (tenantId === undefined || ext.tenantId === tenantId),
-      )
-
-      if (match) {
-        matches.push(record)
-      }
-    }
-    if (matches.length > 1) throw new Error("external identity is ambiguously bound to multiple friends")
-    return matches[0] ?? null
+    return this.findIdentity(provider, externalId, tenantId, tenantId !== undefined)
   }
 
   async hasAnyFriends(): Promise<boolean> {
@@ -237,7 +204,14 @@ export class FileFriendStore implements ExternalIdClaimStore {
     return entries.some((entry) => entry.endsWith(".json"))
   }
 
-  async listAll(): Promise<FriendRecord[]> {
+  async listAll(options?: FriendListOptions): Promise<FriendRecord[]> {
+    if (!options) return this.scan()
+    if ("matchingDid" in options) return this.scan((r) => resolveAgentIdentity(r.agentMeta).did === options.matchingDid)
+    if ("matchingName" in options) return this.scan((r) => r.name?.toLowerCase() === options.matchingName.toLowerCase())
+    return this.scan(() => true)
+  }
+
+  private async scan(matches?: Match): Promise<FriendRecord[]> {
     let entries: string[]
     try {
       this.assertFriendsDirectoryIdentity()
@@ -251,15 +225,17 @@ export class FileFriendStore implements ExternalIdClaimStore {
     const records: FriendRecord[] = []
     for (const entry of entries) {
       if (!entry.endsWith(".json")) continue
-      const raw = await this.readJson(path.join(this.friendsPath, entry))
+      const raw = await this.readJson(path.join(this.friendsPath, entry), { scan: true, matches })
       if (!raw) continue
-      records.push(await this.normalizeWithClaims(raw))
+      const record = await this.normalizeWithClaims(raw)
+      if (!matches || matches(record)) records.push(record)
     }
     return records
   }
 
   async releaseExternalId(friendId: string, externalId: ExternalId): Promise<void> {
     if (!isSafeRecordId(friendId)) throw new Error("external identity claim target id is invalid")
+    this.assertWritable(await this.readJson(path.join(this.friendsPath, `${friendId}.json`)))
     const claimPath = this.pendingClaimPath(externalId)
     await this.ensureClaimsDirectory()
     const journal = await this.readClaimIfPresent(claimPath, externalId)
@@ -276,10 +252,11 @@ export class FileFriendStore implements ExternalIdClaimStore {
       await this.ensureClaimsDirectory()
       const journalPath = this.pendingClaimPath(input.externalId)
       const journal = await this.readClaimIfPresent(journalPath, input.externalId)
-      const existing = await this.findExactExternalId(
+      const existing = await this.findIdentity(
         input.externalId.provider,
         input.externalId.externalId,
         input.externalId.tenantId,
+        true,
       )
       const targetId = input.target.kind === "link" ? input.target.friendId : input.target.record.id
       if (existing && !journal) {
@@ -300,13 +277,21 @@ export class FileFriendStore implements ExternalIdClaimStore {
 
       const requestedTarget = await this.resolveRequestedTarget(input)
       if (!requestedTarget) return this.emitClaimResult(input, { ok: false, status: "not_found" })
+      const stored = await this.readJson(path.join(this.friendsPath, `${requestedTarget.id}.json`))
+      this.assertWritable(stored)
+      if (this.shared && !journal) {
+        // A durable pending claim is itself visible on reads. Check capacity before making that promise.
+        const externalIds = [...requestedTarget.externalIds, input.externalId]
+        await this.sharedSnapshot({ ...requestedTarget, externalIds, recordGeneration: requestedTarget.recordGeneration! + 1 }, stored, {})
+      }
       const pending = journal ?? await this.createOrReadPendingClaim(input, requestedTarget)
       phase = "journal_durable"
       const pendingTarget = await this.resolveJournalTarget(pending)
       if (!pendingTarget) {
         return this.emitClaimResult(input, { ok: false, status: "not_found" })
       }
-      const updated = await this.reconcileClaimedExternalIds(pendingTarget)
+      const updated = await withRecordLock(path.join(this.friendsPath, `${pendingTarget.id}.json`), () =>
+        this.reconcileClaimedExternalIds(pendingTarget, pending.externalId))
       phase = "friend_durable"
       await this.commitClaimIndex(pending)
       phase = "committed"
@@ -415,14 +400,15 @@ export class FileFriendStore implements ExternalIdClaimStore {
     }
   }
 
-  private async normalizeWithClaims(raw: FriendRecord): Promise<FriendRecord> {
+  private async normalizeWithClaims(raw: StoredFriend): Promise<FriendRecord> {
     const normalized = this.normalize(raw)
     if (!normalized.recordIncarnation) return normalized
     const claims = await this.readAllClaimsForTarget(normalized.id, normalized.recordIncarnation)
     if (claims.length === 0) return normalized
     const externalIds = [...normalized.externalIds]
     for (const claim of claims) {
-      if (!externalIds.some((candidate) => this.externalIdentityKey(candidate) === this.externalIdentityKey(claim.externalId))) {
+      if (wasUnlinked(raw, claim.externalId)) continue
+      if (!externalIds.some((candidate) => identityKey(candidate) === identityKey(claim.externalId))) {
         externalIds.push(claim.externalId)
       }
     }
@@ -497,27 +483,23 @@ export class FileFriendStore implements ExternalIdClaimStore {
     } as RelationshipPolicyPreference
   }
 
-  private async findExactExternalId(
+  private async findIdentity(
     provider: string,
     externalId: string,
-    tenantId?: string,
+    tenantId: string | undefined,
+    exact: boolean,
   ): Promise<FriendRecord | null> {
-    const records = await this.listAll()
-    const matches = records.filter((record) => record.externalIds.some((candidate) =>
+    const matches = await this.scan((record) => record.externalIds.some((candidate) =>
       candidate.provider === provider &&
       candidate.externalId === externalId &&
-      candidate.tenantId === tenantId,
+      (!exact || candidate.tenantId === tenantId),
     ))
-    if (matches.length > 1) throw new Error("external identity is ambiguously bound to multiple friends")
+    if (matches.length > 1) throw new UnresolvedIdentityError("external identity is ambiguously bound to multiple friends")
     return matches[0] ?? null
   }
 
-  private externalIdentityKey(externalId: ExternalIdClaimInput["externalId"]): string {
-    return JSON.stringify([externalId.provider, externalId.externalId, externalId.tenantId ?? null])
-  }
-
   private externalIdentityDigest(externalId: ExternalIdClaimInput["externalId"]): string {
-    return createHash("sha256").update(this.externalIdentityKey(externalId)).digest("hex")
+    return createHash("sha256").update(identityKey(externalId)).digest("hex")
   }
 
   private pendingClaimPath(externalId: ExternalIdClaimInput["externalId"]): string {
@@ -950,16 +932,19 @@ export class FileFriendStore implements ExternalIdClaimStore {
     return claims
   }
 
-  private async reconcileClaimedExternalIds(target: FriendRecord): Promise<FriendRecord> {
+  private async reconcileClaimedExternalIds(target: FriendRecord, requested: ExternalId): Promise<FriendRecord> {
     for (let attempt = 0; attempt < 32; attempt += 1) {
-      const current = await this.getExact(target.id) ?? target
+      const existing = await this.getExact(target.id, false)
+      const current = existing ?? target
       if (current.recordIncarnation !== target.recordIncarnation) {
         throw new Error("external identity claim target incarnation changed during commit")
       }
-      const claims = await this.readAllClaimsForTarget(target.id, target.recordIncarnation!)
+      const file = path.join(this.friendsPath, `${target.id}.json`)
+      const include = (claim: ExternalIdClaimJournal) => !existing || !wasUnlinked(existing, claim.externalId) || identityKey(claim.externalId) === identityKey(requested)
+      const claims = (await this.readAllClaimsForTarget(target.id, target.recordIncarnation!)).filter(include)
       const externalIds = [...current.externalIds]
       for (const claim of claims) {
-        if (!externalIds.some((candidate) => this.externalIdentityKey(candidate) === this.externalIdentityKey(claim.externalId))) {
+        if (!externalIds.some((candidate) => identityKey(candidate) === identityKey(claim.externalId))) {
           externalIds.push(claim.externalId)
         }
       }
@@ -969,10 +954,10 @@ export class FileFriendStore implements ExternalIdClaimStore {
         recordGeneration: current.recordGeneration! + 1,
         updatedAt: new Date().toISOString(),
       })
-      await this.writeJson(path.join(this.friendsPath, `${updated.id}.json`), updated)
+      await this.writeJson(file, updated, existing)
       const verified = await this.getExact(updated.id)
-      const latestClaims = await this.readAllClaimsForTarget(updated.id, updated.recordIncarnation!)
-      if (verified && latestClaims.every((claim) => verified.externalIds.some((candidate) => this.externalIdentityKey(candidate) === this.externalIdentityKey(claim.externalId)))) {
+      const latestClaims = (await this.readAllClaimsForTarget(updated.id, updated.recordIncarnation!)).filter(include)
+      if (verified && latestClaims.every((claim) => verified.externalIds.some((candidate) => identityKey(candidate) === identityKey(claim.externalId)))) {
         return verified
       }
     }
@@ -1109,22 +1094,35 @@ export class FileFriendStore implements ExternalIdClaimStore {
     return { url: r.url, handle: r.handle }
   }
 
-  private async readJson(filePath: string): Promise<FriendRecord | null> {
+  private async readJson(filePath: string, options: { upgrading?: boolean; scan?: boolean; matches?: Match } = {}): Promise<StoredFriend | null> {
     this.assertFriendsDirectoryIdentity()
     try {
       const handle = await fsPromises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
       try {
         const stat = await handle.stat()
-        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("friend record file is unsafe")
+        if (!stat.isFile() || stat.isSymbolicLink()) throw Object.assign(new Error("friend record file is unsafe"), { code: "EISDIR" })
         const text = await handle.readFile("utf-8")
-        let parsed: unknown
+        let record: StoredFriend | null
         try {
-          parsed = JSON.parse(text)
-        } catch {
+          record = readFriend(text, path.basename(filePath, ".json"), (raw) => this.normalize(raw))
+        } catch (error) {
+          if (!options.scan) throw error
+          emitNervesEvent({ component: "friends", event: "friends.record_refused", level: "warn", message: "skipped an unresolved friend record", meta: {} })
+          if (options.matches) {
+            const candidates = potentialMatches(text)
+            if (!candidates) throw new UnresolvedIdentityError("unresolved friend record could contain this identity")
+            for (const candidate of candidates) {
+              if (options.matches(await this.normalizeWithClaims(candidate))) throw new UnresolvedIdentityError("unresolved friend record matches this identity")
+            }
+          }
           return null
         }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
-        return parsed as FriendRecord
+        if (options.upgrading && record && !record.recordIncarnation) {
+          // Both clones must assign the same nonce to a shared legacy file. New records still get a fresh UUID.
+          const h = shortHash(text.replace(/\r\n/g, "\n"), 32)
+          return { ...record, recordIncarnation: `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20)}` }
+        }
+        return record
       } finally {
         await handle.close()
       }
@@ -1136,13 +1134,33 @@ export class FileFriendStore implements ExternalIdClaimStore {
     }
   }
 
-  private async getExact(id: string): Promise<FriendRecord | null> {
+  private async getExact(id: string, withClaims = true): Promise<StoredFriend | null> {
     const record = await this.readJson(path.join(this.friendsPath, `${id}.json`))
-    return record ? await this.normalizeWithClaims(record) : null
+    return record && withClaims ? await this.normalizeWithClaims(record) : record
   }
 
-  private async writeJson(filePath: string, data: FriendRecord): Promise<void> {
+  private assertWritable(existing: StoredFriend | null): void {
+    if (!this.shared && existing?._sync) throw new Error("shared friend records require a compatible writer; do not roll back in place")
+  }
+
+  private async sharedSnapshot(data: FriendRecord, existing: StoredFriend | null, options: PutOptions) {
+    // Never derive writer identity from a path or inode: a restored folder may have both and an older clock.
+    const last = this.writers.get(data.id)
+    const copy = last && existing?._sync?.copies[last.id]?.writes === last.writes ? last.id : randomUUID().replaceAll("-", "")
+    // Claims may be the only durable copy of a link. Check the effective record before changing its tombstones.
+    const before = existing && (options.unlinked || options.accessDecision) ? await this.normalizeWithClaims(existing) : existing && this.normalize(existing)
+    const stored = changedFriend(existing, data, copy, options)
+    if (Buffer.byteLength(JSON.stringify(stored._sync)) > this.shared!.maxSyncBytes
+      && !(before && options.usageId === undefined && onlyReducesAccess(before, data))) {
+      throw new Error("friend sync metadata exceeds the host budget; increase maxSyncBytes before retrying")
+    }
+    return { stored, copy }
+  }
+
+  private async writeJson(filePath: string, data: FriendRecord, existing: StoredFriend | null, options: PutOptions = {}): Promise<void> {
     this.assertFriendsDirectoryIdentity()
+    this.assertWritable(existing)
+    if (!this.shared && options.usageId !== undefined) throw new Error("usageId requires a shared friend record writer")
     const notes = Object.fromEntries(Object.entries(data.notes).map(([key, note]) => [
       key,
       {
@@ -1150,32 +1168,31 @@ export class FileFriendStore implements ExternalIdClaimStore {
         value: capStructuredRecordString(note.value),
       },
     ]))
+    let body: string
+    let writer: { id: string; writes: number } | undefined
+    if (this.shared) {
+      const { stored, copy } = await this.sharedSnapshot({ ...data, notes }, existing, options)
+      if (existing) writer = { id: copy, writes: stored._sync.copies[copy].writes }
+      body = `${JSON.stringify(stored)}\n`
+    } else {
+      body = JSON.stringify({ ...data, notes }, null, 2)
+    }
     const tempPath = `${filePath}.${randomUUID()}.tmp`
     try {
       const temp = await fsPromises.open(tempPath, "wx", 0o600)
       try {
-        await temp.writeFile(JSON.stringify({ ...data, notes }, null, 2), "utf-8")
+        await temp.writeFile(body, "utf-8")
         await temp.sync()
       } finally {
         await temp.close()
       }
       this.assertFriendsDirectoryIdentity()
       await fsPromises.rename(tempPath, filePath)
+      if (writer) this.writers.set(data.id, writer)
       this.syncFriendsDirectory()
     } finally {
       await fsPromises.rm(tempPath, { force: true })
       this.syncFriendsDirectory()
-    }
-  }
-
-  private async removeFile(filePath: string): Promise<void> {
-    this.assertFriendsDirectoryIdentity()
-    try {
-      await fsPromises.unlink(filePath)
-      this.syncFriendsDirectory()
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return
-      throw err
     }
   }
 }

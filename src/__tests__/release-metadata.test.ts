@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.65"
+const expectedVersion = "0.1.0-alpha.66"
 const expectedChanges = [
-  "When two copies reword one limit, correct and forget no longer use an ambiguous id to change the wrong wording (#1064). Pass the id and version from impressions together. A stale reply leaves everything in place and lists the choices the caller can change.",
-  "For harnesses: an unambiguous id still works alone. Stores that sync copies can pass a second argument to the updateImpressions callback, a function that tells whether an impression had a competing wording that is now gone. The files stay the same.",
+  "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
+  "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
 ]
 
 describe("release metadata", () => {

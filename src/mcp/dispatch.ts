@@ -253,8 +253,9 @@ function invalidTrustLevel(level: string): DispatchResult {
 /** Usage record_interaction can count: an object whose output_tokens is a whole number of 0 or more. */
 function isUsage(usage: unknown): usage is UsageData {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return false
-  const tokens = (usage as { output_tokens?: unknown }).output_tokens
+  const { output_tokens: tokens, usageId } = usage as Record<string, unknown>
   return typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens >= 0
+    && (usageId === undefined || (typeof usageId === "string" && usageId.trim().length > 0))
 }
 
 /** An outcome record_interaction can save: a non-empty missionId, a result of success, partial or failed, and a note
@@ -430,7 +431,7 @@ export async function dispatchTool(
       // Bad input answers invalid before anything is saved, rather than reading as success (#214).
       if (args.usage !== undefined && !isUsage(usage)) {
         return {
-          result: { ok: false, status: "invalid", message: "usage must be an object whose output_tokens is a whole number of 0 or more" },
+          result: { ok: false, status: "invalid", message: "usage must have a whole output_tokens count of 0 or more and, if supplied, a non-empty string usageId" },
           isError: true,
         }
       }

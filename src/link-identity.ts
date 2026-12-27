@@ -67,7 +67,7 @@ export async function linkExternalId(
       record.externalIds.some(
         (ext) => ext.provider === input.provider && ext.externalId === input.externalId && (ext.tenantId === targetTenant || ext.tenantId === undefined),
       )
-    orphans = (await store.listAll()).filter((record) => record.id !== current.id && sameTenantHolds(record))
+    orphans = (await store.listAll({ requireComplete: true })).filter((record) => record.id !== current.id && sameTenantHolds(record))
     if (orphans.length === 0) {
       return { ok: true, status: "noop", message: "identity already linked", record: current }
     }
@@ -197,12 +197,10 @@ export async function unlinkExternalId(
   }
 
   const filtered = current.externalIds.filter((_, i) => i !== idx)
-  // Drop the claim-journal entry first: if the record write then fails, the id is
-  // still on the record and a retry works; the reverse order lets the journal
-  // bring the id back on the next read.
-  await store.releaseExternalId?.(current.id, current.externalIds[idx])
+  // Without a durable unlink marker the claim would bring the id back on the next read.
+  if (!store.unlinksOnPut) await store.releaseExternalId?.(current.id, current.externalIds[idx])
   const updated: FriendRecord = { ...current, externalIds: filtered, updatedAt: new Date().toISOString() }
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, unlinked: current.externalIds[idx] })
 
   return { ok: true, status: "unlinked", record: updated }
   })

@@ -155,7 +155,7 @@ export default defineActions(
       openInput: true,
       input: {
         friendId: field.string({ label: "Friend", description: "friend uuid or name" }),
-        usage: field.group({ label: "Usage", description: "token usage; only output_tokens is counted", optional: true, protocolOnly: true }),
+        usage: field.group({ label: "Usage", description: "Only output_tokens counts. With a shared record writer, pass the same non-empty usageId on every copy or retry of one turn to count it once. Omit usageId on ordinary stores.", optional: true, protocolOnly: true }),
         outcome: field.group({ label: "Outcome", description: "shared-mission outcome { missionId, result, note? }", optional: true, protocolOnly: true }),
         familiarityDelta: field.string({ label: "Familiarity", description: "how much to bump familiarity (default 1)", optional: true }),
         provenance: field.group({ label: "Provenance", description: "optional attribution for the outcome", optional: true, protocolOnly: true }),

@@ -39,7 +39,7 @@ export async function findFriendByDid(store: FriendStore, did: string): Promise<
   // record resolves to `undefined`, and `undefined !== undefined` is false → match).
   if (!did) return null
   if (typeof store.listAll !== "function") return null
-  const all = await store.listAll()
+  const all = await store.listAll({ matchingDid: did })
   let best: FriendRecord | null = null
   let matchCount = 0
   for (const f of all) {

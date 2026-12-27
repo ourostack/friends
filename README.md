@@ -146,8 +146,23 @@ read it. Someone's time zone stays in `_rhythms/<friendId>.json`, where a harnes
 - **To change or lift one limit**, take its `id` and `version` from `impressions`. Pass the `id` as `replaces` to `correct` or as `impression` to `forget`, along with `version`. An id alone still works when it is unambiguous. After two copies reword a limit or several versions expire, the id alone may no longer identify the words you saw. A `stale` reply leaves everything in place and lists the `choices` you can change. Pick the wording you meant and retry with its current `id` and `version`. Omit both from `forget` only to forget everything about the subject.
 - **Update every copy together.** An older version can't read the new files. Sync all copies first, then
   update them: something only one copy had forgotten, and hadn't synced yet, comes back from the other.
-- **Friend records can still conflict** (`<friendId>.json`), when both copies change one between syncs.
 - **A message both copies heard** is kept once, but counts twice towards how much someone writes.
+
+#### Sharing a friend record through Git
+
+**The shared writer is off by default.** `FileFriendStore(dir)`, `openFileBundle` and the standalone MCP server keep writing ordinary JSON. Neither store installs a Git union rule for friend records. This version can read shared records but refuses to overwrite or delete one in ordinary mode.
+
+**Release and rollback:** Ouro's sender lookup, roster, search and grant commands must first ship support for reading a merged file before Friends runs. Sync all copies and stop every older writer, including the Rust file store. Only then can the host opt in with `new FileFriendStore(dir, { sharedRecords: 1, maxSyncBytes })` and provide a clone-local `friends/[A-Za-z0-9]*.json text eol=lf merge=union` rule. Never distribute that rule to older writers: merging their indented JSON can silently duplicate keys. An older binary cannot enforce this guard. A downgrade requires stopping sync and all writers, resolving every record, retiring the rule on every clone and migrating to a common single-object baseline. There is no in-place downgrade.
+
+Each shared write replaces `friends/<friendId>.json` with one complete object on one line. Git can leave several lines. The store resolves them on read and writes one line on the next change. It joins preferences by key and retains both copies' notes, links and outcomes. Saving the same note twice does not make a second note or grant permission to share it. Different facts saved under one key get separate keys. A removal beats a concurrent edit. A fresh note or link after the removal can restore it. Conflicting trust decisions take the lower level, and revocation wins. A disputed identity pin needs resolution.
+
+`listAll()` omits unresolved files and emits `friends.record_refused`. Use `listAll({ requireComplete: true })` when a partial list could change an identity decision. A direct read of a refused record fails. Name, handle and DID searches can still resolve unrelated friends, but fail with `UnresolvedIdentityError` when a refused file might match or its identities cannot be read. For a Git conflict, the store reconstructs each side, including a diff3 base, from its changes and the common lines. Each side must yield a readable ordinary record or complete shared snapshots. They can only rule out a match. The store never chooses a side.
+
+**Disputed pins:** identical peer bindings with different `pinnedAt` timestamps keep the earliest recorded time. If the peer or key differs, stop writes and sync for that record and retain both snapshots. Have the owner verify the peer and key through a separate trusted channel. Resolve the binding on both branches with the host's verified pin or rotation process, preserving the history and any revocations, then merge and check that both cold readers agree before resuming. If the binding cannot be verified, leave the record unavailable. Never select a key by timestamp or line order.
+
+**History cost:** each store instance that updates a shared record adds one writer counter and entries for the keys it changes. Reuse the store across turns. Each distinct `usage.usageId` adds a digest and count. Use the same id for retries or when two copies can receive the same usage report. Without an id, calls count separately. `maxSyncBytes` is the host's per-record budget for the UTF-8 JSON of `_sync`. Merged input can exceed that budget and remains readable. Writes over budget must strictly reduce access or unlink an identity, with no unrelated edits. This lets a revocation take effect immediately and keeps its removal history. Raise the budget before retrying other changes; pruning counters, removals or ids can resurrect data or count a turn twice.
+
+**Reader check:** use [these two lines](fixtures/golden/merged-friend.jsonl) as `friends/pat.json`, in either order and repeated. Before any rewrite, Pat must be a stranger with revoked admission and no initiative, no linked identities, only the notes `drink: tea` and `game: chess`, 18 tokens (10 shared, plus 3 and 5) and generation 2. Reject duplicate JSON keys, different incarnations and different records at the same clock. Never take the first or last line. The [join code](src/friend-join.ts) defines the field clocks, removal markers and counters in `_sync`; keep that metadata out of the public record.
 
 ### 2. Connectivity — the git-backed mailbox fallback
 
@@ -659,7 +674,7 @@ logic, not of the filesystem.
 `crates/ouro-friends` is a Rust implementation of the data model, `FileFriendStore` (atomic writes,
 compare-and-set on `recordGeneration`, a strict safe-id allowlist, fail-closed first imprint),
 `FileGrantStore`, `FriendResolver`, and the JCS-canonical Ed25519 signed / X25519 sealed A2A
-envelopes. It reads and writes the same `.ouro/friends/` JSON and the same wire bytes as this package.
+envelopes. It shares the legacy single-object JSON format and wire bytes with this package. It does not yet support [Git-merged friend records](#sharing-a-friend-record-through-git).
 `fixtures/golden/` holds vectors generated by the TypeScript implementation (`node scripts/gen-golden.cjs`
 after `npm run build`); `cargo test` and `vitest` both replay them, so neither language can drift.
 

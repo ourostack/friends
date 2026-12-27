@@ -633,6 +633,8 @@ describe("tools/call dispatch", () => {
       { outcome: "{bad json" },
       { usage: "{bad json" },
       { usage: { output_tokens: -3 } },
+      { usage: { output_tokens: 3, usageId: " " } },
+      { usage: { output_tokens: 3, usageId: 42 } },
       { usage: { output_tokens: "10" } },
       { usage: { input_tokens: 10 } },
       { outcome: { missionId: "", result: "success" } },
@@ -661,13 +663,15 @@ describe("tools/call dispatch", () => {
   it("record_interaction: a friend named rather than given by uuid is recorded (#213)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "friends-mcp-byname-"))
     try {
-      const store = new FileFriendStore(join(dir, "friends"))
+      const store = new FileFriendStore(join(dir, "friends"), { sharedRecords: 1, maxSyncBytes: 16_384 })
       const owner = ownerRecord()
       await store.put(owner.id, owner)
       start(store)
-      const r = await h.tool("record_interaction", { friendId: owner.name, usage: { output_tokens: 7 } })
+      const usage = { output_tokens: 7, usageId: "turn-1" }
+      const r = await h.tool("record_interaction", { friendId: owner.name, usage })
       expect(r.isError).toBe(false)
       expect(r.payload).toMatchObject({ ok: true, status: "recorded", tokensAccumulated: true })
+      expect((await h.tool("record_interaction", { friendId: owner.id, usage })).payload).toMatchObject({ tokensAccumulated: false })
       expect((await store.get(owner.id))?.totalTokens).toBe(7)
       const note = await h.tool("save_note", { friendId: owner.name, type: "note", key: "k", content: "v" })
       expect(note.isError).toBe(false)

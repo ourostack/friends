@@ -238,7 +238,7 @@ async function resolveSubject(
   // the seeded record instead of seeding a duplicate. This is import dedupe, never
   // sender resolution.
   if (typeof store.listAll === "function") {
-    const all = await store.listAll()
+    const all = await store.listAll({ requireComplete: true })
     return all.find((record) => (record.importedExternalIds ?? []).some((claim) =>
       claim.assertedBy.agentId === fromAgentId &&
       envelope.subject.externalIds.some((ext) =>

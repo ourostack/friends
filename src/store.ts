@@ -27,7 +27,18 @@ export type ExternalIdClaimResult =
  * can never overwrite a concurrent change such as a trust downgrade. */
 export interface PutOptions {
   expectedGeneration?: number
+  /** Stable turn id when two copies can report the same token use. */
+  usageId?: string
+  /** An explicit unlink must also retire a claim that returns from another copy. */
+  unlinked?: ExternalId
+  /** An explicit decision counts even when it reaffirms the current standing. */
+  accessDecision?: boolean
 }
+
+export class AlreadyCounted extends Error {}
+export class UnresolvedIdentityError extends Error {}
+
+export type FriendListOptions = { requireComplete: true } | { matchingDid: string } | { matchingName: string }
 
 /** A compare-and-set write lost the race: the stored record changed since the caller read it. Re-read and retry. */
 export class StaleRecordError extends Error {
@@ -49,8 +60,11 @@ export interface FriendStore {
    * the next read. Stores that keep a claim journal implement it; unlink calls it
    * before rewriting the record. */
   releaseExternalId?(friendId: string, externalId: ExternalId): Promise<void>
+  /** A store with durable unlink markers can release the claim after saving the marker, inside put. */
+  readonly unlinksOnPut?: boolean
   hasAnyFriends?(): Promise<boolean>
-  listAll?(): Promise<FriendRecord[]>
+  /** Display lists may omit refused files. Identity decisions need a complete set of potential matches. */
+  listAll?(options?: FriendListOptions): Promise<FriendRecord[]>
 }
 
 export interface ExternalIdClaimStore extends FriendStore {

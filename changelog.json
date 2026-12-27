@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.66",
+      "changes": [
+        "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
+        "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.65",
       "changes": [
         "When two copies reword one limit, correct and forget no longer use an ambiguous id to change the wrong wording (#1064). Pass the id and version from impressions together. A stale reply leaves everything in place and lists the choices the caller can change.",

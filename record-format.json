@@ -273,6 +273,27 @@
       },
       "updatedAt": "string"
     },
+    "<id>.json (shared: additional _sync field)": {
+      "copies": {
+        "<string>": {
+          "familiarity": "number",
+          "tokens": "number",
+          "writes": "number"
+        }
+      },
+      "unlinked?": [
+        "string"
+      ],
+      "uses": {
+        "<string>": "number"
+      },
+      "v": "1",
+      "versions": {
+        "<string>": {
+          "<string>": "number"
+        }
+      }
+    },
     "_audit/control.jsonl": {
       "action": {
         "one of": [
@@ -1784,6 +1805,10 @@
       "  \"schemaVersion\": 1,",
       "  \"kind\": \"human\"",
       "}"
+    ],
+    "pat.json (shared)": [
+      "{\"id\":\"pat\",\"recordIncarnation\":\"<uuid>\",\"recordGeneration\":1,\"name\":\"Pat\",\"role\":\"friend\",\"trustLevel\":\"friend\",\"admissionState\":\"active\",\"initiativePolicy\":\"proactive\",\"relationshipPolicy\":{\"schemaVersion\":1,\"version\":1,\"preferences\":{\"tone\":{\"value\":\"short\",\"provenance\":\"stated\",\"version\":1,\"source\":\"pat\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}}},\"capabilityProfileId\":\"profile\",\"delegationGrant\":{\"scope\":\"principal_commands\",\"grantedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"owner\"},\"connections\":[{\"name\":\"Sam\",\"relationship\":\"sibling\"}],\"externalIds\":[{\"provider\":\"aad\",\"externalId\":\"pat@example.com\",\"tenantId\":\"tenant\",\"linkedAt\":\"2026-01-02T03:04:05.000Z\"}],\"tenantMemberships\":[\"tenant\"],\"toolPreferences\":{\"ado\":\"short\"},\"notes\":{\"tea\":{\"value\":\"likes tea\",\"savedAt\":\"2026-01-02T03:04:05.000Z\",\"provenance\":{\"origin\":\"imported\",\"importedAt\":\"2026-01-02T03:04:05.000Z\",\"assertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"},\"source\":{\"channel\":\"cli\",\"sourceId\":\"s-1\",\"observedAt\":\"2026-01-02T03:04:05.000Z\",\"assertingFriendId\":\"sam\"}},\"shareable\":true}},\"importedNotes\":{\"agent-b\":{\"tea\":{\"value\":\"likes tea\",\"importedAt\":\"2026-01-02T03:04:05.000Z\",\"assertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"},\"originallyAssertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"}}}},\"importedExternalIds\":[{\"provider\":\"aad\",\"externalId\":\"pat@example.org\",\"tenantId\":\"tenant\",\"assertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"},\"importedAt\":\"2026-01-02T03:04:05.000Z\"}],\"importedOutcomes\":{\"agent-b\":[{\"missionId\":\"hike\",\"result\":\"success\",\"timestamp\":\"2026-01-02T03:04:05.000Z\",\"note\":\"went well\",\"importedAt\":\"2026-01-02T03:04:05.000Z\",\"assertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"}}]},\"trustReset\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"reason\":\"did_changed\",\"previousDid\":\"did:key:a\",\"previousTrust\":\"friend\"},\"totalTokens\":1,\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"updatedAt\":\"2026-01-02T03:04:05.000Z\",\"schemaVersion\":1,\"kind\":\"agent\",\"agentMeta\":{\"bundleName\":\"pat\",\"familiarity\":1,\"sharedMissions\":[\"hike\"],\"outcomes\":[{\"missionId\":\"hike\",\"result\":\"success\",\"timestamp\":\"2026-01-02T03:04:05.000Z\",\"note\":\"went well\",\"provenance\":{\"origin\":\"imported\",\"importedAt\":\"2026-01-02T03:04:05.000Z\",\"assertedBy\":{\"agentId\":\"agent-b\",\"agentName\":\"B\"},\"source\":{\"channel\":\"cli\",\"sourceId\":\"s-1\",\"observedAt\":\"2026-01-02T03:04:05.000Z\",\"assertingFriendId\":\"sam\"}}}],\"identity\":{\"did\":\"did:key:b\",\"pinnedKey\":\"key\",\"handle\":\"pat\",\"pinnedAt\":\"2026-01-02T03:04:05.000Z\"},\"a2a\":{\"cardUrl\":\"https://example.com/card\",\"endpointUrl\":\"https://example.com/a2a\",\"agentId\":\"did:key:b\",\"protocolVersion\":\"1\",\"relay\":{\"url\":\"https://example.com/relay\",\"handle\":\"pat\"},\"did\":\"did:key:b\"},\"mailbox\":{\"repo\":\"example/mailbox\",\"selfOutboxAgentId\":\"pat\"}},\"_sync\":{\"v\":1,\"copies\":{\"base\":{\"writes\":0,\"tokens\":1,\"familiarity\":1},\"<writer>\":{\"writes\":1,\"tokens\":0,\"familiarity\":0}},\"uses\":{},\"versions\":{}}}",
+      ""
     ]
   }
 }

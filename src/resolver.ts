@@ -5,6 +5,7 @@
 import { randomUUID } from "crypto"
 import { userInfo } from "os"
 import type { FriendStore, ExternalIdClaimStore, ExternalIdClaimInput } from "./store"
+import { UnresolvedIdentityError } from "./store"
 import type { IdentityProvider, FriendRecord, ResolvedContext, ExternalId } from "./types"
 import { getChannelCapabilities } from "./channel"
 import { emitNervesEvent } from "./observability"
@@ -110,7 +111,8 @@ export class FriendResolver {
         this.params.externalId,
         this.params.tenantId,
       )
-    } catch {
+    } catch (error) {
+      if (error instanceof UnresolvedIdentityError) throw error
       // Store search failure -- fall through to create new (D16)
     }
 
@@ -121,7 +123,7 @@ export class FriendResolver {
     /* v8 ignore start -- migration path: only fires when legacy hostname-format friend exists @preserve */
     if (this.params.provider === "local" && !this.params.externalId.includes("@")) {
       try {
-        const all = typeof this.store.listAll === "function" ? await this.store.listAll() : []
+        const all = typeof this.store.listAll === "function" ? await this.store.listAll({ requireComplete: true }) : []
         /* v8 ignore start -- migration path: only fires when legacy hostname-format friend exists @preserve */
         const migrationMatch = all.find((f) =>
           f.externalIds.some(
@@ -153,7 +155,8 @@ export class FriendResolver {
           return migrated
         }
         /* v8 ignore stop */
-      } catch {
+      } catch (error) {
+        if (error instanceof UnresolvedIdentityError) throw error
         // fall through to create new
       }
     }

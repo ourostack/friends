@@ -23,7 +23,7 @@ export interface SetFriendTrustContext {
   sink?: AuditSink
 }
 
-const TRUST_RANK: Record<TrustLevel, number> = { stranger: 1, acquaintance: 2, friend: 3, family: 4 }
+export const TRUST_RANK: Record<TrustLevel, number> = { stranger: 1, acquaintance: 2, friend: 3, family: 4 }
 
 export async function setFriendTrust(
   store: FriendStore,
@@ -61,7 +61,7 @@ export async function setFriendTrust(
     role: level,
     updatedAt,
   }
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, accessDecision: true })
 
   // Bug B — append one control-plane audit record on the successful mutation. The
   // `targetDid` is the record's durable identity DID (identity.did, falling back to

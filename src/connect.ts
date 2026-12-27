@@ -123,7 +123,7 @@ async function resolvePeer(store: FriendStore, peer: ConnectPeer): Promise<Resol
  * listAll yields null (best-effort, never a throw). */
 async function findByName(store: FriendStore, name: string): Promise<FriendRecord | null> {
   if (typeof store.listAll !== "function") return null
-  const all = await store.listAll()
+  const all = await store.listAll({ matchingName: name })
   const lower = name.toLowerCase()
   const agents = all.filter((f) => f.name.toLowerCase() === lower && agentIdOf(f) !== undefined)
   return agents.length === 1 ? agents[0] : null
