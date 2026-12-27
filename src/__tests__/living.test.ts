@@ -729,7 +729,7 @@ describe("keep_up", () => {
     expect(r.followUps.map((f) => f.name).slice(0, 1)).toEqual(["Theo"])
     expect(r.followUps.map((f) => f.name).sort()).toEqual(["Theo", "Weekend hikes", "ghost", "group:gone"])
     expect(r.text).toContain("Theo: quiet for 16 days (usually every 1). What matters to them: his recital.")
-    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done)`)
+    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way)`)
 
     const closed = await say([{ type: "followed_up", from: "agent", impressionId: due.id }, { type: "followed_up", from: "agent", impressionId: "i-none" }], days(21))
     expect(closed.closedFollowUps).toEqual([due.id])

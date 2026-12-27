@@ -11,8 +11,8 @@ import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, shortHash, subjectKey } from "./join"
 import type { LivingStore } from "./store"
-import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
-import { AGENT } from "./types"
+import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
+import { AGENT, QUOTE_LIMIT } from "./types"
 import { isWhereKind } from "./kinds"
 
 export interface ImpressionView {
@@ -172,6 +172,17 @@ function impressionId({ about, kind, text, evidence }: { about: Subject; kind: I
   const quoted = evidence.filter((e) => e.quote?.includes(text))
   const from = (quoted.length > 0 ? quoted : evidence).map((e) => `${e.room} ${e.observationId}`).sort()
   return `i-${shortHash(JSON.stringify([subjectKey(about), kind, text, from]), 32)}`
+}
+
+/** An observation as the reason for an impression. */
+export function evidenceOf(room: string, { id, at, text }: Observation): Evidence {
+  return { room, observationId: id, at, ...(text ? { quote: text.slice(0, QUOTE_LIMIT) } : {}) }
+}
+
+/** An impression with more evidence, each observation once. */
+export function withEvidence(impression: Impression, evidence: Evidence[]): Impression {
+  const seen = new Set(impression.evidence.map((e) => `${e.room}\u0000${e.observationId}`))
+  return { ...impression, evidence: latest([...impression.evidence, ...evidence.filter((e) => !seen.has(`${e.room}\u0000${e.observationId}`))]) }
 }
 
 export function newImpression(input: {
@@ -442,13 +453,19 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   // The observations to drop, by room.
   const drop = new Map<string, Set<string>>()
   const setsLimit = ({ room, observationId }: Evidence) => held.some((limit) => limit.evidence.some((e) => e.room === room && e.observationId === observationId))
-  for (const evidence of doomed.flatMap((impression) => impression.evidence)) {
+  const rooms = await living.listRooms()
+  // What someone else said that settled a follow-up is their own news, so it stays.
+  const settledBy = ({ overtakenBy, about }: Impression, { room, observationId }: Evidence) => {
+    const from = observationId === overtakenBy ? rooms.find(({ id }) => id === room)?.observations.find((o) => o.id === observationId)?.from : undefined
+    return from !== undefined && from !== AGENT && !("person" in about && about.person === from)
+  }
+  for (const evidence of doomed.flatMap((impression) => impression.evidence.filter((e) => !settledBy(impression, e)))) {
     if (setsLimit(evidence)) continue
     drop.set(evidence.room, (drop.get(evidence.room) ?? new Set()).add(evidence.observationId))
   }
   let observations = 0
   const wholeRoom = !input.impression && "room" in input.about ? input.about.room : undefined
-  for (const room of await living.listRooms()) {
+  for (const room of rooms) {
     const ids = drop.get(room.id)
     const gone = (o: { id: string; from: string }) =>
       room.id === wholeRoom || ids?.has(o.id) === true || (!input.impression && "person" in input.about && o.from === input.about.person)

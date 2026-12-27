@@ -5,15 +5,15 @@ import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { isIdentityProvider } from "../types"
 import type { LivingStore } from "./store"
-import { feedbackSignals, isToAgent } from "./room-read"
-import type { FeedbackSignal, Observation, ObservationType, PartyRef, PersonRhythm, RoomKind, RoomLog } from "./types"
+import { feedbackSignals, isToAgent, target } from "./room-read"
+import type { FeedbackSignal, Impression, Observation, ObservationType, PartyRef, PersonRhythm, RoomKind, RoomLog } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
 import { dreamDue } from "./rhythm"
 import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
-import { newImpression } from "./impressions"
-import { limitHolds } from "./math"
+import { evidenceOf, newImpression, withEvidence } from "./impressions"
+import { lastSaid, limitHolds } from "./math"
 import { observationId } from "./observation-id"
 import { newestObservations } from "./join"
 import { toldAfter, waitingIn } from "./unread"
@@ -58,7 +58,7 @@ export type ObserveResult =
     }
   | { ok: false; status: "invalid"; message: string }
 
-const TYPES: ReadonlySet<string> = new Set<ObservationType>(["message", "reaction", "rest", "followed_up", "ruled_out"])
+const TYPES: ReadonlySet<string> = new Set<ObservationType>(["message", "reaction", "rest", "followed_up", "ruled_out", "overtaken"])
 
 /** A party as stored: the agent, a known friend's id, or the handle as given. */
 export async function resolveParty(store: FriendStore, raw: string): Promise<PartyRef> {
@@ -86,7 +86,7 @@ function invalid(message: string): ObserveResult {
 function checkEvent(event: ObserveEvent, index: number): string | null {
   const where = `events[${index}]`
   if (!event || typeof event !== "object") return `${where} must be an object`
-  if (!TYPES.has(event.type)) return `${where}.type must be message, reaction, rest, followed_up or ruled_out`
+  if (!TYPES.has(event.type)) return `${where}.type must be message, reaction, rest, followed_up, ruled_out or overtaken`
   if (typeof event.from !== "string" || event.from.trim() === "") return `${where}.from must name who did it: agent, a friend id or provider:externalId`
   if (event.at !== undefined && Number.isNaN(Date.parse(event.at))) return `${where}.at must be an ISO time`
   if (event.to !== undefined && (!Array.isArray(event.to) || event.to.some((to) => typeof to !== "string"))) return `${where}.to must be a list of parties`
@@ -94,6 +94,7 @@ function checkEvent(event: ObserveEvent, index: number): string | null {
   if (event.timeZone !== undefined && (typeof event.timeZone !== "string" || !isTimeZone(event.timeZone))) return `${where}.timeZone must be an IANA time zone such as America/Los_Angeles`
   if (event.type === "followed_up" && typeof event.impressionId !== "string") return `${where} is followed_up: give the follow-up's impressionId`
   if (event.type === "ruled_out" && (typeof event.impressionId !== "string" || typeof event.limitId !== "string")) return `${where} is ruled_out: give the follow-up's impressionId and the limitId of the limit that doesn't allow it`
+  if (event.type === "overtaken" && (typeof event.impressionId !== "string" || (!event.replyTo && (typeof event.text !== "string" || !event.text.trim())))) return `${where} is overtaken: give the follow-up's impressionId, and replyTo (the message that settled it) or text (why it no longer matters)`
   return null
 }
 
@@ -181,7 +182,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     )
   }
 
-  const closedFollowUps = await closeFollowUps(living, recorded, now)
+  const closedFollowUps = await closeFollowUps(living, room, recorded, now)
   const whereabouts = await noteLocationShares(friends, living, roomId, kept)
   const unreflected = waitingIn(room).length
 
@@ -205,8 +206,10 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
   }
 }
 
-async function closeFollowUps(living: LivingStore, recorded: Observation[], now: Date): Promise<string[]> {
-  const closing = new Map(recorded.filter((o) => o.type === "followed_up" || o.type === "ruled_out").map((o) => [o.impressionId!, o]))
+const CLOSES: ReadonlySet<string> = new Set<ObservationType>(["followed_up", "ruled_out", "overtaken"])
+
+async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Observation[], now: Date): Promise<string[]> {
+  const closing = new Map(recorded.filter((o) => CLOSES.has(o.type)).map((o) => [o.impressionId!, o]))
   if (closing.size === 0) return []
   const closed: string[] = []
   const all = await living.listImpressions()
@@ -215,8 +218,16 @@ async function closeFollowUps(living: LivingStore, recorded: Observation[], now:
     if (!by || impression.kind !== "follow_up" || impression.doneAt) continue
     // Only a limit that still holds can rule one out.
     if (by.type === "ruled_out" && !all.some((item) => item.id === by.limitId && limitHolds(item, now))) continue
-    const change = { doneAt: now.toISOString(), ...(by.type === "ruled_out" ? { ruledOutBy: by.limitId } : {}) }
-    await living.updateImpressions(impression.about, (list) => list.map((item) => (item.id === impression.id ? { ...item, ...change } : item)))
+    // Words newer than any it came from settle it, or the agent's own; with neither, nothing says it was settled.
+    const reply = target(by, room.observations)
+    const settled = reply?.text && reply.at > lastSaid(impression) ? reply : by
+    if (by.type === "overtaken" && !settled.text) continue
+    const change = (item: Impression): Impression => {
+      const done = { ...item, doneAt: now.toISOString() }
+      if (by.type === "ruled_out") return { ...done, ruledOutBy: by.limitId }
+      return by.type === "overtaken" ? withEvidence({ ...done, overtakenBy: settled.id }, [evidenceOf(room.id, settled)]) : done
+    }
+    await living.updateImpressions(impression.about, (list) => list.map((item) => (item.id === impression.id ? change(item) : item)))
     closed.push(impression.id)
   }
   return closed

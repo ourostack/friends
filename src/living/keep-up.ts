@@ -129,7 +129,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   for (const d of drifting) {
     text.push(`${d.name}: quiet for ${d.silentDays} days (usually every ${d.usualGapDays}).${d.matters.length > 0 ? ` What matters to them: ${d.matters.map((m) => m.text).join("; ")}.` : ""}`, ...(await limitLines(d.limits)))
   }
-  for (const f of followUps) text.push(`Follow up with ${f.name}${f.dueAt ? ` by ${f.dueAt.slice(0, 10)}` : ""}: ${f.text} (observe followed_up with impressionId ${f.id} when done${f.limits.length > 0 ? ", or ruled_out with it and the limitId when a limit below doesn't allow it" : ""})`, ...(await limitLines(f.limits)))
+  for (const f of followUps) text.push(`Follow up with ${f.name}${f.dueAt ? ` by ${f.dueAt.slice(0, 10)}` : ""}: ${f.text} (observe followed_up with impressionId ${f.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way${f.limits.length > 0 ? ", or ruled_out with it and the limitId when a limit below doesn't allow it" : ""})`, ...(await limitLines(f.limits)))
   if (text.length === 0) text.push("Nobody has drifted and no follow-ups are due.")
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })

@@ -417,6 +417,16 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(await b.thinks()).toEqual(["likes early starts"])
   })
 
+  it("keeps the limit that ruled out part of what the other copy's dream made, when another part was overtaken first", async () => {
+    await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
+    await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })
+    await change(a, "i-0", { doneAt: at(6), overtakenBy: "o-9" })
+    await pass(a, 7, "quick", { op: "rule_out", impression: "i-1", limit: "i-limit" })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "follow_up")).toMatchObject([{ id: "i-0", doneAt: at(6), overtakenBy: "o-9", ruledOutBy: "i-limit" }])
+    await agree()
+  })
+
   it("closes what one copy's dream made of a follow-up the other closed", async () => {
     await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
     await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })
@@ -1162,6 +1172,10 @@ describe("the files themselves", () => {
     expect(joinImpressions([guess({}), guess({ confirmations: 2 })]).impressions).toMatchObject([{ id: "i-1", of: "i", basis: "inferred", confirmations: 2 }])
     const closed = (ruledOutBy: string) => guess({ kind: "follow_up", doneAt: at(1), ruledOutBy })
     expect(joinImpressions([closed("y"), closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
+    const settled = guess({ kind: "follow_up", doneAt: at(0), overtakenBy: "o-9" })
+    for (const lines of [[closed("x"), settled], [settled, guess({ kind: "follow_up" })]]) expect(joinImpressions(lines).impressions).toMatchObject([{ doneAt: at(0), overtakenBy: "o-9" }])
+    // The limit that ruled it out on one copy still keeps it from being written again.
+    expect(joinImpressions([settled, closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
     const forgotten = { id: "x", forgotten: at(1), versions: ["a"] }
     expect(joinImpressions([forgotten, { ...forgotten, versions: ["b"] }]).gone).toEqual([{ ...forgotten, versions: ["a", "b"] }])
   })
