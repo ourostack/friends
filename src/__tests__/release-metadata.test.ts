@@ -3,11 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.63"
+const expectedVersion = "0.1.0-alpha.64"
 const expectedChanges = [
-  "Reflection closes a follow-up that something else settled, such as a plan called off or a question answered before the agent asked (#1065). Anyone in the room can settle it, and overtakenBy keeps which message did. Before, it stayed open and the agent could still ask.",
-  "An agent can close one itself: observe takes an overtaken event with impressionId and the message that settled it (replyTo or text).",
-  "Needs Ouro 2.0.2 or later. A LivingStore of your own has to keep overtakenBy.",
+  "A time later than now, as from a clock that runs ahead, is taken as now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",
+  "For harnesses: events in one call keep their order, so one dated later than now comes just before the next. What a room already holds with a time still to come stays as it is.",
 ]
 
 describe("release metadata", () => {
