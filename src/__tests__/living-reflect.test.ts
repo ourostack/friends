@@ -768,11 +768,13 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     expect(again).toMatchObject({ applied: { added: 1, ended: 0, confirmed: 0, merged: 0 }, rejected: [{ index: 0 }, { index: 1 }, { index: 2 }] })
     expect((await living.getImpressions({ room: ROOM })).filter((i) => i.text === "No rehearsals")).toHaveLength(2)
 
+    await correctImpression(friends, living, { about: { room: ROOM }, kind: "norm", text: "Texts only", until: "2026-12-30", evidence: { room: ROOM, observationId: "o4" }, now: T0 })
     const { think, asked } = lane([])
     await reflect(friends, living, { now: later }, think)
     const section = asked[0].prompt.split("# Already over")[1].split("# Observations")[0]
     expect(section).toContain(`about room ${JSON.stringify(ROOM)}: No rehearsals (over: {"room":${JSON.stringify(ROOM)},"observationId":"o5"`)
     expect(asked[0].prompt).not.toContain("Rings first")
+    expect(asked[0].prompt).toContain('Texts only (from "no emojis please", said 2026-12-20T16:00Z, holds until 2026-12-31T00:00:00.000Z)')
     expect((await living.getImpressions({ room: ROOM })).filter((i) => i.text === "No rehearsals")).toHaveLength(1)
     await say([{ type: "message", from: "juno", text: "Morning", at: days(1.6).toISOString() }], days(1.7))
     await reflect(friends, living, { room: ROOM, now: days(1.7) }, think)
