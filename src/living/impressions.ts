@@ -7,7 +7,7 @@ import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { bandOf, confirm, inSpan, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
-import { isTimeZone } from "./clock"
+import { dayIn, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
 import type { LivingStore } from "./store"
@@ -96,10 +96,13 @@ function pick<K extends keyof Impression>(impression: Impression, keys: readonly
   return out
 }
 
+/** Whether a kind is what someone is like and likes, or how a room works, rather than something to do or where people are. */
+export const ofTheirs = (kind: ImpressionKind): boolean => kind !== "follow_up" && !isWhereKind(kind)
+
 /** Whether it is what someone likes or how a room works, and held only for a while that has run out. A limit that ran out
  * isn't one: whoever it kept something from still shouldn't read it. */
 export function ranOut(impression: Pick<Impression, "kind" | "validFrom" | "validUntil">, now: Date): boolean {
-  return impression.kind !== "follow_up" && !isWhereKind(impression.kind) && !inSpan(impression, now) && !upcoming(impression, now)
+  return ofTheirs(impression.kind) && !inSpan(impression, now) && !upcoming(impression, now)
 }
 
 function holds(item: ImpressionView, now: Date): Holds {
@@ -130,6 +133,7 @@ export async function liveImpressions(friends: FriendStore, living: LivingStore,
         strength: 1,
         confirmations: preference.version,
         lastConfirmedAt: friend!.updatedAt,
+        ...(preference.expiresAt ? { validUntil: preference.expiresAt } : {}),
         why: [{ room: "relationship policy", observationId: preference.source, at: friend!.updatedAt }],
       })
     }
@@ -207,33 +211,39 @@ export async function askImpressions(
   const lines: string[] = []
   const held: Impression[] = []
   const others = new Map<string, string>()
+  let untold = 0
   for (const about of subjects) {
     const may = (await checkSubject(friends, living, about)) ?? (await mayAccess(friends, living, about, input.askedBy, now, "see"))
     if (typeof may !== "function") return may
+    const zone = "person" in about ? (await living.getRhythm(about.person))?.timeZone : (await living.getRoom(about.room))?.timeZone
     for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
       if (topic && !onTopic(item, topic)) {
         if (item.topic) others.set(item.topic.toLowerCase(), item.topic)
+        else if (ofTheirs(item.kind)) untold += 1
         continue
       }
       const shown: ImpressionView = { ...item, ...(subjects.length > 1 ? { about } : {}), ...(topic ? { holds: holds(item, now) } : {}) }
       impressions.push(shown)
-      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now)}`)
+      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, zone)}`)
     }
     // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
     held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
   }
   if (topic && impressions.length === 0) lines.push(`Nothing about ${JSON.stringify(topic)}.`)
   if (others.size > 0) lines.push(`Other topics: ${[...others.values()].sort().join(", ")}.`)
+  if (untold > 0) lines.push(`${untold} more ${untold === 1 ? "has" : "have"} no topic; ask without one to see ${untold === 1 ? "it" : "them"}.`)
   if (held.length > 0) lines.push(`Left out: ${held.length} they may not see${kept(held)}.`)
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
 }
 
-async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date): Promise<string> {
+async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone = "UTC"): Promise<string> {
   const where = isWhereKind(item.kind)
   if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
   if (where) return `${label}: ${await describeImpression(item, names, now)}`
-  const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : item.validUntil ? `, until ${shortDate(lastDay(item.validUntil))}` : ""
+  // The last day it held, where they are.
+  const last = item.validUntil && (item.validUntil.endsWith("T00:00:00.000Z") ? lastDay(item.validUntil) : dayIn(new Date(Date.parse(item.validUntil) - 1), zone))
+  const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${shortDate(last)}` : ""
   return `${label}${span}: ${item.text}`
 }
 
@@ -397,7 +407,7 @@ async function teller(friends: FriendStore, living: LivingStore, subject: Subjec
   return typeof may === "function" ? { saidBy: asker, aboutOther: false } : may
 }
 
-export function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
+function isoOrUndefined(value: string | undefined, endOfDay = false): string | undefined | null {
   if (value === undefined) return undefined
   if (Number.isNaN(Date.parse(value))) return null
   // "until the 9th" means through the 9th.
@@ -448,13 +458,13 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   }
 
   // Someone else's words can't become what this person likes, unless whoever said them is telling you about this person.
-  if ("person" in input.about && input.evidence && (kind === "preference" || (topic && !isWhereKind(kind)))) {
+  if ("person" in input.about && input.evidence && kind !== "follow_up" && !isWhereKind(kind)) {
     const { room, observationId } = input.evidence
     const from = (await living.getRoom(room))?.observations.find((o) => o.id === observationId)?.from
     if (from && from !== AGENT && from !== input.about.person && from !== who.saidBy) {
       const names = await nameLookup(friends)
       const name = await names(from)
-      return { ok: false, status: "refused", message: `${name} said that, not ${await names(input.about.person)}. If it is what ${name} likes, save it with person "${from}". If ${name} was telling you about ${await names(input.about.person)}, pass askedBy "${from}"` }
+      return { ok: false, status: "refused", message: `${name} said that, not ${await names(input.about.person)}. If it is about ${name}, save it with person "${from}". If ${name} was telling you about ${await names(input.about.person)}, pass askedBy "${from}"` }
     }
   }
 
@@ -488,7 +498,9 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (same) {
     // The span is what they said this time.
     const { validFrom: _from, validUntil: _until, ...confirmed } = confirm(same, "stated", now)
-    after = { ...confirmed, ...extra, secret, evidence: latest([...same.evidence, ...evidence]) }
+    // Something asked for once doesn't end what they always want; replaces does.
+    const lasting = ofTheirs(same.kind) && !same.validUntil && validUntil && validUntil > now.toISOString()
+    after = { ...confirmed, ...extra, ...(lasting ? { validFrom: undefined, validUntil: undefined } : {}), secret, evidence: latest([...same.evidence, ...evidence]) }
     status = replaced ? "corrected" : "confirmed"
   } else {
     after = newImpression({ about: input.about, kind, text, basis: "stated", evidence, now, extra: { ...extra, secret } })

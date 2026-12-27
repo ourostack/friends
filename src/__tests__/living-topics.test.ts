@@ -8,6 +8,8 @@ import { observe } from "./_told"
 import type { FriendRecord, Impression, ObserveEvent } from "../index"
 import { newImpression } from "../living/impressions"
 import { joinImpressions } from "../living/join"
+import { onTopic } from "../living/kinds"
+import { endOfDay } from "../living/clock"
 import { dispatchTool } from "../mcp/dispatch"
 
 vi.mock("../living/observation-id", () => import("./_numbered-observations"))
@@ -89,6 +91,8 @@ describe("what someone said about one topic", () => {
     const kits = await heard(TEAM, "kit", "I like long subject lines")
     const about = await heard(TEAM, "kit", "Nora hates long subject lines")
     const like = { op: "add", about: NORA, kind: "preference", topic: "email" }
+    expect(await think(TEAM, [{ ...like, kind: "trait", text: "likes long subject lines", evidence: kits }])).toMatchObject({ applied: { added: 0 } })
+    expect(await correctImpression(friends, living, { about: NORA, text: "likes long subject lines", evidence: kits[0] })).toMatchObject({ status: "refused" })
     const r = await think(TEAM, [{ ...like, text: "likes long subject lines", evidence: kits }, { ...like, text: "hates long subject lines", evidence: about }])
     expect(r).toMatchObject({ applied: { added: 1 }, rejected: [{ index: 0, reason: expect.stringContaining("someone else's words") }] })
     const [guess] = (await ask({ about: NORA, topic: "email" })).impressions
@@ -134,6 +138,58 @@ describe("what someone said about one topic", () => {
       expect(r.summary).toBe(`Nothing about "${topic}".\n${held}`)
     }
     expect((await ask({ about: NORA, askedBy: "nora", topic: "party" }, days(5))).summary).toBe('Nothing about "party".')
+  })
+
+  it("tells of untagged ones it left out, and an end a friend record gives", async () => {
+    await correctImpression(friends, living, { about: NORA, text: "short subject lines", kind: "preference", now: T0 })
+    await friends.put("nora", { ...record("nora", "Nora"), relationshipPolicy: { schemaVersion: 1, version: 1, preferences: { writing: { value: "no replies needed", provenance: "stated", version: 1, source: "s", expiresAt: "2026-12-25T00:00:00.000Z" } } } })
+    expect((await ask({ about: NORA, topic: "writing" })).summary).toBe("for now, until Dec 24: writing: no replies needed\n1 more has no topic; ask without one to see it.")
+  })
+
+  it("finds a word and its plural, and never news for new", () => {
+    for (const [a, b] of [["movies", "movie"], ["cookies", "cookie"], ["parties", "party"], ["lunches", "lunch"], ["Emails", "e-mail"]]) {
+      expect(onTopic({ topic: a, text: "x" }, b)).toBe(true)
+      expect(onTopic({ topic: b, text: "x" }, a)).toBe(true)
+    }
+    expect(onTopic({ text: "loves new places" }, "news")).toBe(false)
+  })
+
+  it("a remark never ends what they always want, and lasting words outlast a remark", async () => {
+    const like = (evidence: unknown, until?: string, text = "skip the greeting") => ({ op: "add", about: NORA, kind: "preference", text, topic: "email", evidence, until })
+    const holdsNow = async () => (await ask({ about: NORA, topic: "email" })).impressions.map((i) => i.holds)
+    const always = await heard(CHAT, "nora", "always skip the greeting")
+    await think(CHAT, [like(always)])
+    const once = await heard(CHAT, "nora", "skip the greeting this time", days(0.1))
+    await think(CHAT, [like(once, "2026-12-20")], days(0.1))
+    expect(await holdsNow()).toEqual(["always"])
+    await correctImpression(friends, living, { about: NORA, text: "skip the greeting", until: "2026-12-21", now: days(0.1) })
+    expect(await holdsNow()).toEqual(["always"])
+
+    await living.updateImpressions(NORA, () => [])
+    await think(CHAT, [like(always, "2026-12-20")])
+    await think(CHAT, [like(once)], days(0.1))
+    expect(await holdsNow()).toEqual(["always"])
+
+    for (const text of ["no greeting", "drop greetings", "greetings are not needed"]) {
+      await living.updateImpressions(NORA, () => [])
+      await think(CHAT, [like(always, undefined, text), like(once, "2026-12-20")])
+      const ids = (await living.getImpressions(NORA)).map((i) => i.id)
+      expect(await think(CHAT, [{ op: "merge", impressions: ids, text: "never use a greeting" }])).toMatchObject({ applied: { merged: 1 } })
+      expect(await holdsNow()).toEqual(["always"])
+    }
+  })
+
+  it("today ends at midnight where they are, and an end it can't read is refused", async () => {
+    await correctImpression(friends, living, { about: NORA, text: "America/Los_Angeles", kind: "time_zone", now: T0 })
+    const evidence = await heard(CHAT, "nora", "no emails today")
+    const remark = { op: "add", about: NORA, kind: "preference", text: "no emails", evidence }
+    expect(await think(CHAT, [{ ...remark, until: "end of day" }])).toMatchObject({ applied: { added: 0 }, rejected: [{ reason: expect.stringContaining("until") }] })
+    await think(CHAT, [{ ...remark, until: "2026-12-20" }])
+    const later = (time: string) => ask({ about: NORA, topic: "email" }, new Date(time))
+    expect((await later("2026-12-21T07:59:00.000Z")).summary).toBe("for now, until Dec 20: no emails")
+    expect((await later("2026-12-21T08:00:00.000Z")).summary).toBe("past, until Dec 20: no emails")
+    expect(endOfDay("2026-03-28", "Europe/Paris")).toBe("2026-03-28T23:00:00.000Z")
+    expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")
   })
 
   it("two copies keep the topic either one gave, without making a second version", () => {

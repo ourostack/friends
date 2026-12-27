@@ -11,8 +11,9 @@ export function secretOf(value: unknown): boolean | undefined {
   return ({ true: true, false: false } as Record<string, boolean | undefined>)[String(value)]
 }
 
+/** One form for a word and its plural. Only ever compared, never shown. */
 const singular = (word: string) =>
-  word.length < 4 || word.endsWith("ss") ? word : word.replace(/ies$/, "y").replace(/(ch|sh|x|ss)es$/, "$1").replace(/s$/, "")
+  (word.length < 4 || word.endsWith("ss") || word === "news" ? word : word.replace(/(ch|sh|x|ss)es$/, "$1").replace(/s$/, "")).replace(/(ie|y)$/, "i")
 
 /** The words of a topic or a text, so "Emails" and "e-mail" are one topic. */
 export function topicWords(text: string): string[] {

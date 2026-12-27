@@ -11,8 +11,9 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { evidenceOf, IMPRESSION_KINDS, isoOrUndefined, ranOut, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, withEvidence } from "./impressions"
+import { evidenceOf, IMPRESSION_KINDS, ofTheirs, ranOut, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, withEvidence } from "./impressions"
 import { secretOf, topicOf } from "./kinds"
+import { dayIn, endOfDay } from "./clock"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
 import { confirm, contradict, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
@@ -89,8 +90,8 @@ const SYSTEM = [
   'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","topic":"a word or two","evidence":[{"room":id,"observationId":id}],"dueAt":"ISO, follow_up only","from":"ISO","until":"ISO","with":"friend id, relation only","secret":true|false (limit only)}',
   '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}, {"op":"rule_out","impression":follow_up id,"limit":limit id}, {"op":"end","impressions":[ids],"evidence":[...]}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
-  "Give a preference or a norm a topic: what it is about, in the plain word people would ask for it by (email, food, meetings). Use a topic a current impression already has when it fits. A preference is about whoever said it: never put what one person likes on another. How a team or a group wants things done where they talk is a norm of that room, even when one of them said it once.",
-  "Tell a rule from a remark. Something asked for once (\"skip the greeting this time\", \"not today\") is not how they always want it: add it with until, the end of the day or the time it was for. With no until, it holds from now on.",
+  "Give a preference or a norm a topic: what it is about, in the plain word people would ask for it by (email, food, meetings). Use a topic a current impression already has when it fits. A trait or a preference is about whoever said it: never put what one person likes on another, and when someone tells you about another person, cite words that name them. How a team or a group wants things done where they talk is a norm of that room, even when one of them said it once.",
+  "Tell a rule from a remark. Something asked for once (\"skip the greeting this time\", \"not today\") is not how they always want it: add it with until: the day it was for (2026-12-20, which lasts to the end of that day where they are) or an ISO time. With no until, it holds from now on.",
   "follow_up is something to ask about later (a trip, an interview, a hard week).",
   "Some of what you know rests on something temporary (a repair, a visit, a pause). When you add one of those, say in its text what it rests on (\"no deliveries while the lift is repaired\"), and when it stops if they gave a day. When observations say something temporary is over, go through every current impression but the follow_ups, one by one, with the words it came from and when they were said, and end in one item all that rested on it, citing where they said so. Many never name it: something stopped, switched off, skipped, held back or done differently, said in the same talk as it began, rested on it too. Leave alone what holds for another reason, what would hold anyway even if it was first said in that time, and what rests on another part that goes on; when they say only that some of it is over, end only that. Never end something because it may be over or was due to be: someone has to have said it is.",
   "A follow_up keeps to every limit under Current limits and in these observations. Before you add one, check it against each: never one to tell, ask or hint at what a limit keeps back, to the person it is kept from or in a room they are in, and never one to do what a limit asks you not to. That stands even when they asked for it or you promised it: a promise a limit rules out isn't kept, and isn't a follow_up. When part of it is allowed, write only that part and leave the rest unmentioned; when none is, write none. A follow_up a limit only delays gets a dueAt after the limit's end. A limit about one person never stops a follow_up with anyone else, such as asking whoever set it about their own news.",
@@ -196,7 +197,7 @@ function ruledOut(impression: Impression, all: readonly Impression[], now: Date)
 /** Whether an impression can be ended by someone saying that what it rested on is over: what you think of a person or how
  * a room works. Follow-ups close, and where someone is, a relation and a limit have their own ways to end. */
 function canEnd(impression: Pick<Impression, "kind">): boolean {
-  return impression.kind !== "follow_up" && !isWhereKind(impression.kind)
+  return ofTheirs(impression.kind)
 }
 
 /** Whether it held for a while and that is over, so it is no longer anything to confirm, merge or tell. */
@@ -429,7 +430,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       // someone is, who they are to someone and their limits, when one person said it who may tell about others.
       const trusted = teller !== undefined && teller !== AGENT && TELLS_ABOUT_OTHERS.has((await friends.get(teller))?.trustLevel ?? "")
       const stated = "person" in subject && ([...speakers].every((s) => s === subject.person) || (isWhereKind(kind) && trusted))
-      if (kind === "preference" && "person" in subject && !(await theirs(subject.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
+      if (LIKES.has(kind) && "person" in subject && !(await theirs(subject.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
       const extra: Partial<Impression> = {}
       const topic = topicOf(p.topic)
       if (topic) extra.topic = topic
@@ -446,10 +447,14 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       }
       if (canEnd({ kind })) {
         const from = isoTime(p.from)
-        let until = typeof p.until === "string" ? isoOrUndefined(p.until, true) : undefined
+        let until = isoTime(p.until)
+        // Without its end, a remark would be how they always want it.
+        if (p.until && !until) { reject("until must be an ISO time or day, such as 2026-12-22"); continue }
+        const zone = (await zoneOf(living, subject, teller)) ?? "UTC"
+        if (until && /^\d{4}-\d{2}-\d{2}$/.test(String(p.until).trim())) until = endOfDay(until.slice(0, 10), zone)
         // A remark holds for the day it was made at least. An end at the moment it was said would read as someone saying it's over.
         const last = evidence.at(-1)!.at
-        if (until && until <= last) until = isoOrUndefined(last.slice(0, 10), true)
+        if (until && until <= last) until = endOfDay(dayIn(new Date(last), zone), zone)
         if (until) extra.validUntil = until
         if (from && !(until && until <= from)) extra.validFrom = from
       }
@@ -469,7 +474,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && item.saidBy === extra.saidBy)
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, secret: secretAgain(item, extra.secret) }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...(canEnd(item) ? spanAgain(item, extra, stated, evidence.at(-1)!.at) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })
         // The same words from the same messages, already run out, are nothing new.
         return list.some((item) => item.id === made.id && ended(item, now)) ? list : [...list, made]
@@ -482,7 +487,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const { evidence, speakers } = await evidenceFor(p.evidence)
       const op = p.op
       if (evidence.length === 0) { reject(`${p.op} needs evidence: observation ids from the brief`); continue }
-      if (op === "confirm" && target.kind === "preference" && "person" in target.about && !(await theirs(target.about.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
+      if (op === "confirm" && LIKES.has(target.kind) && "person" in target.about && !(await theirs(target.about.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
       const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
         list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now), evidence.at(-1)!.at), secret: secretAgain(item) } : contradict(item, now), evidence))),
@@ -501,6 +506,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const merged: Impression = {
         ...keep,
         text,
+        ...(canEnd(keep) ? widestSpan(items) : {}),
         topic: keep.topic ?? items.find((item) => item.topic)?.topic,
         ...(outright ? { basis: outright.basis, saidBy: outright.saidBy } : {}),
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
@@ -581,7 +587,31 @@ function isoTime(value: unknown): string | undefined {
   return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : undefined
 }
 
-const OTHERS_WORDS = "a preference can't rest on someone else's words unless they name the person: put what someone likes on whoever said it"
+/** What someone's words can say about whoever said them, and about nobody else they don't name. */
+const LIKES: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["preference", "trait"])
+
+type Span = Pick<Impression, "validFrom" | "validUntil">
+
+/** The span of something said again: a remark doesn't end what they always want, and newer words with no end make it last. */
+function spanAgain(item: Impression, said: Span, stated: boolean, at: string): Span {
+  if (!item.validUntil) return { validFrom: item.validFrom, validUntil: undefined }
+  if (!said.validUntil && at > lastSaid(item) && (stated || item.basis === "inferred")) return { validFrom: undefined, validUntil: undefined }
+  return { validFrom: said.validFrom ?? item.validFrom, validUntil: said.validUntil ?? item.validUntil }
+}
+
+/** The span of several made one: it lasts when any of them does. */
+function widestSpan(items: readonly Impression[]): Span {
+  const all = (key: keyof Span) => (items.every((item) => item[key]) ? items.map((item) => item[key]!).sort() : [])
+  return { validFrom: all("validFrom")[0], validUntil: all("validUntil").at(-1) }
+}
+
+/** The time zone a day is meant in: of whoever said it, or else of whom or where it is about. */
+async function zoneOf(living: LivingStore, subject: Subject, teller: string | undefined): Promise<string | undefined> {
+  const said = teller && teller !== AGENT ? (await living.getRhythm(teller))?.timeZone : undefined
+  return said ?? ("person" in subject ? await living.getRhythm(subject.person) : await living.getRoom(subject.room))?.timeZone
+}
+
+const OTHERS_WORDS = "a trait or a preference can't rest on someone else's words unless they name the person: put it on whoever said it"
 const LIMIT_STAYS = "a limit stays in the words it was set in until whoever set it lifts it"
 
 /** The sentence of a quote (or several in a row) that is exactly `text`, ignoring case, quotation marks, curly
