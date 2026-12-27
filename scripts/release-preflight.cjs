@@ -217,7 +217,7 @@ function assessRecordFormat(base, head) {
       message:
         `record-format.json changed, so this release writes records an older Ouro may not read: raise engines["ouro-v2"] above >=${before}, ` +
         "to the oldest Ouro release that reads them, in package.json and package-lock.json. If every release does, name the newest. If that is already " +
-        "the one named, name the next one: Ouro's updater waits until it is out",
+        "the one named, wait for the next one: Ouro's updater takes no Friends release at all while the latest names an Ouro that isn't out",
     }
   }
   return { ok: true, message: `record format: pass (needs Ouro >=${now})` }

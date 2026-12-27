@@ -125,7 +125,9 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   them, follow-ups that are due, and what matters to each. The limits people set stand beside both,
   since a follow-up can be older than the limit that rules it out. `reflect` writes follow-ups that
   keep to those limits. One a limit doesn't allow is closed with `ruled_out` rather than
-  `followed_up`, and isn't written again while the limit holds.
+  `followed_up`, and isn't written again while the limit holds. One whose subject was called off or
+  settled some other way is closed as `overtaken`, by the agent or by reflection, with the message
+  that settled it.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
   learns changes trust. People can ask what the agent thinks of them (`impressions` with
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions
@@ -413,7 +415,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name; the link lands at `stranger` unless a trust level is given, and `family` additionally needs `operatorConfirmed: true`, an explicit step by the owner rather than something a model can supply). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
-| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done or ruled out by a limit), with no model. Learns each sender's time zone. |
+| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. Learns each sender's time zone. |
 | `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
 | `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
 | `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `time_zone` sets their time zone. |

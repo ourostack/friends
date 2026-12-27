@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileLivingStore, correctImpression, forget, observe, reflect, restate } from "../index"
+import { FileLivingStore, correctImpression, forget, observe, perceive, reflect, restate } from "../index"
 import type { Impression, ObserveEvent } from "../index"
 import { askImpressions, newImpression } from "../living/impressions"
 import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
@@ -521,6 +521,16 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(await b.thinks()).toEqual(["likes early starts"])
   })
 
+  it("keeps the limit that ruled out part of what the other copy's dream made, when another part was overtaken first", async () => {
+    await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
+    await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })
+    await change(a, "i-0", { doneAt: at(6), overtakenBy: "o-9" })
+    await pass(a, 7, "quick", { op: "rule_out", impression: "i-1", limit: "i-limit" })
+    expect(sync(a, b)).toEqual([])
+    expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "follow_up")).toMatchObject([{ id: "i-0", doneAt: at(6), overtakenBy: "o-9", ruledOutBy: "i-limit" }])
+    await agree()
+  })
+
   it("closes what one copy's dream made of a follow-up the other closed", async () => {
     await shared(limit(), ...["call her Sunday", "phone on Sunday"].map((text, i) => thought(text, { id: `i-${i}`, kind: "follow_up" })))
     await pass(b, 5, "deep", { op: "merge", impressions: ["i-0", "i-1"] })
@@ -820,6 +830,40 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(said).toContain("b too")
   })
 
+  it("reads something new when the last thing it read was forgotten since", async () => {
+    await a.say([{ type: "message", from: "pat", text: "bye", at: at(60) }], 60)
+    await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(61)) }, async () => "[]")
+    await a.living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(0, -1) }))
+    expect(await a.say([{ type: "message", from: "pat", text: "one from before", at: at(50) }], 62)).toMatchObject({ unreflected: 1 })
+  })
+
+  it("owes what one copy heard late, whatever another wrote before that without having heard it (#1066)", async () => {
+    const owed = async () => {
+      const picture = await perceive(a.friends, a.living, { room: ROOM, now: new Date(at(90)) })
+      return picture.ok && picture.now.owed.map((o) => o.quote)
+    }
+    const asked: ObserveEvent = { type: "message", from: "pat", text: "is the bridge open?", to: ["agent"], messageId: "m-1", at: at(62) }
+    await b.say([{ type: "message", from: "pat", text: "hello again", at: at(63) }], 63)
+    await a.say([{ type: "message", from: "agent", text: "morning all", at: at(65) }], 65)
+    await b.say([asked], 70)
+    expect(sync(a, b)).toEqual([])
+    expect(await owed()).toEqual(["is the bridge open?"])
+    await a.say([{ type: "message", from: "agent", text: "it is", at: at(75) }], 75)
+    expect(await owed()).toEqual([])
+  })
+
+  it("doesn't owe what one copy heard in time and answered, when the other heard it late (#1066)", async () => {
+    const asked: ObserveEvent = { type: "message", from: "pat", text: "is the bridge open?", to: ["agent"], messageId: "m-1", at: at(62) }
+    await a.say([asked], 62)
+    await a.say([{ type: "message", from: "agent", text: "it is", at: at(64) }], 64)
+    await b.say([{ type: "message", from: "pat", text: "hello again", at: at(66) }], 66)
+    // The other's harness gives it a slightly earlier time.
+    await b.say([{ ...asked, at: at(61) }], 70)
+    expect(sync(a, b)).toEqual([])
+    const picture = await perceive(a.friends, a.living, { room: ROOM, now: new Date(at(90)) })
+    expect(picture.ok && picture.now.owed).toEqual([])
+  })
+
   it("reads what the other copy heard before the last thing this one read", async () => {
     const think = async () => "[]"
     await b.say([{ type: "message", from: "pat", text: "don't tell Vera", at: at(5) }], 5)
@@ -834,9 +878,14 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     // More arrives from the other copy between the brief and its answer, and waits for the next.
     await a.say([{ type: "message", from: "pat", text: "one more thing", at: at(4) }], 4)
     expect(sync(a, b)).toEqual([])
-    expect(await reflect(b.friends, b.living, { room: ROOM, proposals: [], now: new Date(at(21)) })).toMatchObject({ status: "reflected", unreflected: 0 })
+    expect(await reflect(b.friends, b.living, { room: ROOM, proposals: [], now: new Date(at(21)) })).toMatchObject({ status: "reflected", unreflected: 1 })
     expect(sync(a, b)).toEqual([])
-    expect(await reflect(a.friends, a.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
+    const next = await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(22)) })
+    expect((next as { prompt: string }).prompt).toContain("one more thing")
+    expect((next as { prompt: string }).prompt).not.toContain("don't tell Vera")
+    expect(await reflect(a.friends, a.living, { room: ROOM, proposals: [], now: new Date(at(22)) })).toMatchObject({ unreflected: 0 })
+    expect(sync(a, b)).toEqual([])
+    expect(await reflect(b.friends, b.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
     await agree()
   })
 
@@ -1227,6 +1276,10 @@ describe("the files themselves", () => {
     expect(joinImpressions([guess({}), guess({ confirmations: 2 })]).impressions).toMatchObject([{ id: "i-1", of: "i", basis: "inferred", confirmations: 2 }])
     const closed = (ruledOutBy: string) => guess({ kind: "follow_up", doneAt: at(1), ruledOutBy })
     expect(joinImpressions([closed("y"), closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
+    const settled = guess({ kind: "follow_up", doneAt: at(0), overtakenBy: "o-9" })
+    for (const lines of [[closed("x"), settled], [settled, guess({ kind: "follow_up" })]]) expect(joinImpressions(lines).impressions).toMatchObject([{ doneAt: at(0), overtakenBy: "o-9" }])
+    // The limit that ruled it out on one copy still keeps it from being written again.
+    expect(joinImpressions([settled, closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
     const forgotten = { id: "x", forgotten: at(1), versions: ["a"] }
     expect(joinImpressions([forgotten, { ...forgotten, versions: ["b"] }]).gone).toEqual([{ ...forgotten, versions: ["a", "b"] }])
   })

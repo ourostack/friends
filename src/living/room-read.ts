@@ -5,6 +5,7 @@
 // yet answered is owed; and when nobody picked you, you may speak only if you'd add something no one else will.
 import type { FeedbackSignal, Observation, RoomKind } from "./types"
 import { AGENT } from "./types"
+import { toldAt } from "./unread"
 
 const FEEDBACK: readonly [FeedbackSignal, RegExp][] = [
   ["thanks", /\b(ty|tysm|thx|thanks|thank you|appreciate it)\b/i],
@@ -142,7 +143,7 @@ export interface Turn {
   addressing?: Addressing
   /** Who the latest message was addressed to. */
   addressedTo: string[]
-  /** Messages that picked the agent since it last spoke or chose silence, oldest first. */
+  /** Messages that picked the agent and that it hadn't read when it last spoke or chose silence, oldest first. */
   owed: Observation[]
   speak?: Verdict
 }
@@ -159,9 +160,16 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
   const messages = log.filter((o) => o.type === "message")
   const last = messages[messages.length - 1]
   if (!last) return { addressedTo: [], owed: [] }
-  const lastOwn = [...log].reverse().find((o) => o.from === AGENT && (o.type === "message" || o.type === "rest"))
-  const sinceOwn = lastOwn ? log.slice(log.indexOf(lastOwn) + 1) : log
-  const owed = sinceOwn.filter((o) => o.type === "message" && o.from !== AGENT && addressing(o, log, selfName, kind) === "you")
+  const own = log.filter((o) => o.from === AGENT && (o.type === "message" || o.type === "rest"))
+  const lastOwn = own.at(-1)
+  const named = new Set(own.map((mine) => target(mine, log)))
+  // From the latest back: one the agent wrote after, having been told of it before, is one it had read.
+  const owed: Observation[] = []
+  let read = ""
+  for (const o of [...log].reverse()) {
+    if (o.from === AGENT && toldAt(o) > read && (o.type === "message" || o.type === "rest")) read = toldAt(o)
+    if (o.type === "message" && o.from !== AGENT && toldAt(o) > read && !named.has(o) && addressing(o, log, selfName, kind) === "you") owed.unshift(o)
+  }
   const addressed = last.from === AGENT ? undefined : addressing(last, log, selfName, kind)
   const replied = target(last, log)
   const to = last.to ?? (replied ? [replied.from] : [])

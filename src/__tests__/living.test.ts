@@ -455,6 +455,59 @@ describe("perceive", () => {
   })
 })
 
+describe("a message friends is told of late (#1066)", () => {
+  const ROOM = "group:late"
+  let friends: MemoryStore
+  let living: FileLivingStore
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "late-"))
+    friends = new MemoryStore()
+    living = new FileLivingStore(dir)
+  })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+  const tell = (...events: ObserveEvent[]) => observe(friends, living, { room: { id: ROOM, name: "Late", kind: "group" }, events, now: new Date(at(30)) })
+  const message = (from: string, minute: number, text: string, more: Partial<ObserveEvent> = {}): ObserveEvent => ({ type: "message", from, text, at: at(minute), ...more })
+  const now = async () => {
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(30)) })
+    if (!picture.ok) throw new Error(picture.message)
+    return { owed: picture.now.owed.map((o) => [o.quote, o.ageSeconds / 60]), speak: picture.now.speak }
+  }
+
+  it("is owed when the agent wrote or rested before it was told, dated when it was sent", async () => {
+    await tell(message("sam", 0, "hi"), message("agent", 0, "it is noted"), message("agent", 5, "the blue one too"))
+    await tell(message("jo", 2, "what about the green one?"))
+    expect(await now()).toEqual({ owed: [["what about the green one?", 28]], speak: { verdict: "answer" } })
+    await tell({ type: "rest", from: "agent", at: at(6) })
+    expect((await now()).owed).toEqual([])
+    await tell(message("jo", 5, "@agent and the red one?", { to: ["agent"] }))
+    expect((await now()).owed).toEqual([["@agent and the red one?", 25]])
+    // Its answer is told late as well, and names what it answers.
+    const { observations } = (await living.getRoom(ROOM))!
+    await tell(message("agent", 4, "red is gone", { replyTo: observations.find((o) => o.text?.includes("red"))!.id }))
+    expect((await now()).owed).toEqual([])
+  })
+
+  it("is not owed when all of it is told at once in the order it was read, as after a restart", async () => {
+    await tell(message("sam", 0, "agent, hi", { to: ["agent"] }), message("agent", 1, "hello"), message("jo", 2, "any news?", { to: ["agent"] }), message("agent", 5, "not yet"))
+    expect(await now()).toEqual({ owed: [], speak: { verdict: "wait", why: "you_spoke_last" } })
+  })
+
+  it("is owed when what the agent wrote before it was sent is what is told late", async () => {
+    await tell(message("jo", 7, "any news?", { to: ["agent"] }))
+    await tell(message("agent", 5, "back soon"))
+    expect((await now()).owed).toEqual([["any news?", 23]])
+  })
+
+  it("stays in a full log, where the first ones told go", async () => {
+    await tell(...Array.from({ length: 500 }, (_, k) => message("sam", 1 + k / 100, `${k}`)))
+    await tell(message("jo", 0, "sent first, told last"))
+    const { observations } = (await living.getRoom(ROOM))!
+    expect(observations).toHaveLength(500)
+    expect(observations.slice(0, 2).map((o) => o.text)).toEqual(["sent first, told last", "1"])
+  })
+})
+
 describe("perceive: the rest of the picture", () => {
   it("says in every case whether to speak, and why", async () => {
     const picture = async (room: string, events: Partial<ObserveEvent>[], minutesLater = 1) => {
@@ -782,7 +835,7 @@ describe("keep_up", () => {
     expect(r.followUps.map((f) => f.name).slice(0, 1)).toEqual(["Theo"])
     expect(r.followUps.map((f) => f.name).sort()).toEqual(["Theo", "Weekend hikes", "ghost", "group:gone"])
     expect(r.text).toContain("Theo: quiet for 16 days (usually every 1). What matters to them: his recital.")
-    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done)`)
+    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way)`)
 
     const closed = await say([{ type: "followed_up", from: "agent", impressionId: due.id }, { type: "followed_up", from: "agent", impressionId: "i-none" }], days(21))
     expect(closed.closedFollowUps).toEqual([due.id])

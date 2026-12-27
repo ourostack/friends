@@ -753,6 +753,7 @@
           "lastContradictedAt?": "string",
           "of?": "string",
           "over?": "string",
+          "overtakenBy?": "string",
           "past?": [
             "string"
           ],
@@ -1170,10 +1171,12 @@
           "to?": [
             "string"
           ],
+          "told?": "string",
           "type": {
             "one of": [
               "\"followed_up\"",
               "\"message\"",
+              "\"overtaken\"",
               "\"reaction\"",
               "\"rest\"",
               "\"ruled_out\""
@@ -1257,6 +1260,7 @@
     "_impressions/c813dee54e6ef4d504334bc25b9ae086.jsonl": [
       "[",
       "{\"id\":\"i-1\",\"about\":{\"person\":\"pat\"},\"kind\":\"limit\",\"text\":\"no calls after six\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}]},",
+      "{\"id\":\"i-4\",\"about\":{\"person\":\"pat\"},\"kind\":\"follow_up\",\"text\":\"ask about the hut\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}],\"doneAt\":\"2026-01-02T03:04:05.000Z\",\"overtakenBy\":\"o-1\"},",
       "{\"id\":\"i-2\",\"versions\":[\"100feb8d\"],\"forgotten\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"id\":\"i-3\",\"versions\":[\"100feb8d\"],\"letGo\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"id\":\"end\"}]",
@@ -1552,6 +1556,7 @@
       "{\"room\":\"group:hikes\",\"name\":\"Hikes\",\"kind\":\"group\",\"timeZone\":\"Europe/Paris\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"lastReflectedAt\":\"2026-01-02T03:04:05.000Z\",\"read\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"briefedUntil\":\"2026-01-02T03:04:05.000Z\",\"briefed\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"timeZoneAt\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"observations\":\"oldest first\"},",
       "{\"type\":\"message\",\"from\":\"pat\",\"at\":\"2026-01-02T03:04:05.000Z\",\"to\":[\"agent\"],\"replyTo\":\"o-0\",\"messageId\":\"m-1\",\"text\":\"hello\",\"reaction\":\"heart\",\"signals\":[\"thanks\"],\"impressionId\":\"i-1\",\"limitId\":\"i-1\",\"id\":\"o-1\",\"by\":\"<copy>\"},",
+      "{\"type\":\"message\",\"from\":\"pat\",\"at\":\"2026-01-02T03:04:05.000Z\",\"id\":\"o-3\",\"told\":\"2026-01-02T03:04:05.000Z\",\"text\":\"late\",\"by\":\"<copy>\"},",
       "{\"id\":\"o-2\",\"forgotten\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"id\":\"end\"}]",
       ""

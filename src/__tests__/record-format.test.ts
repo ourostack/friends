@@ -111,10 +111,10 @@ async function samples(root: string): Promise<Record<string, string[]>> {
   await rosters.putPin({ accountId: "home", rosterKey: "key", pinnedAt: NOW })
   const heard = { type: "message" as const, from: "pat", at: NOW }
   const full = { ...heard, to: ["agent"], replyTo: "o-0", messageId: "m-1", text: "hello", reaction: "heart", signals: ["thanks" as const], impressionId: "i-1", limitId: "i-1" }
-  await living.updateRoom("group:hikes", () => ({ id: "group:hikes", name: "Hikes", kind: "group", timeZone: "Europe/Paris", createdAt: NOW, lastReflectedAt: NOW, read: { pat: NOW }, briefedUntil: NOW, briefed: { pat: NOW }, observations: [{ ...full, id: "o-1" }, { ...heard, id: "o-2", text: "bye" }] }))
-  await living.updateRoom("group:hikes", (room) => ({ ...room!, observations: room!.observations.slice(0, 1) }))
+  await living.updateRoom("group:hikes", () => ({ id: "group:hikes", name: "Hikes", kind: "group", timeZone: "Europe/Paris", createdAt: NOW, lastReflectedAt: NOW, read: { pat: NOW }, briefedUntil: NOW, briefed: { pat: NOW }, observations: [{ ...full, id: "o-1" }, { ...heard, id: "o-2", text: "bye" }, { ...heard, id: "o-3", told: NOW, text: "late" }] }))
+  await living.updateRoom("group:hikes", (room) => ({ ...room!, observations: room!.observations.filter(({ id }) => id !== "o-2") }))
   const limit: Impression = { id: "i-1", about: { person: "pat" }, kind: "limit", text: "no calls after six", basis: "stated", strength: 1, confirmations: 1, formedAt: NOW, lastConfirmedAt: NOW, lastContradictedAt: NOW, contradictions: 1, saidAt: NOW, saidBy: "pat", secret: true, validFrom: NOW, validUntil: NOW, evidence: [{ room: "group:hikes", observationId: "o-1", at: NOW, quote: "hello" }] }
-  await living.updateImpressions({ person: "pat" }, () => [limit, { ...limit, id: "i-2" }, { ...limit, id: "i-3" }])
+  await living.updateImpressions({ person: "pat" }, () => [limit, { ...limit, id: "i-2" }, { ...limit, id: "i-3" }, { ...limit, id: "i-4", kind: "follow_up", text: "ask about the hut", doneAt: NOW, overtakenBy: "o-1" }])
   await living.updateImpressions({ person: "pat" }, (all) => all.filter(({ id }) => id !== "i-2"))
   await living.updateImpressions({ person: "pat" }, (all) => all.filter(({ id }) => id !== "i-3"), "let go")
   await living.updateRhythm("pat", () => ({ schemaVersion: 1, friendId: "pat", timeZone: "Europe/Paris", timeZoneBasis: "stated", timeZoneSource: "person", updatedAt: NOW, utcHourCounts: new Array<number>(24).fill(0), messages: 1, activeDays: 1 }))

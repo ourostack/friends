@@ -3,10 +3,11 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.61"
+const expectedVersion = "0.1.0-alpha.63"
 const expectedChanges = [
-  "The package says which Ouro can read what it writes: engines[\"ouro-v2\"] in package.json, now \">=2.0.0\", for Ouro's updater to wait for (#1063). npm and other harnesses ignore it. Nothing about the records changes in this release.",
-  "A release that changes those records has to name a newer Ouro. record-format.json has the fields of each kind of record and a sample of each file, and the release preflight fails when it changes and engines[\"ouro-v2\"] stays the same.",
+  "Reflection closes a follow-up that something else settled, such as a plan called off or a question answered before the agent asked (#1065). Anyone in the room can settle it, and overtakenBy keeps which message did. Before, it stayed open and the agent could still ask.",
+  "An agent can close one itself: observe takes an overtaken event with impressionId and the message that settled it (replyTo or text).",
+  "Needs Ouro 2.0.2 or later. A LivingStore of your own has to keep overtakenBy.",
 ]
 
 describe("release metadata", () => {
