@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { bandOf, confirm, inSpan, movedOn, startStrength, strengthAt, upcoming } from "./math"
+import { bandOf, confirm, inSpan, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
@@ -131,10 +131,12 @@ async function mayAccess(friends: FriendStore, living: LivingStore, subject: Sub
   }
   const theirRooms = new Set((await living.listRooms()).filter((room) => room.observations.some((o) => o.from === asker)).map((room) => room.id))
   if ("room" in subject && !theirRooms.has(subject.room)) return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
-  const limits = ("person" in subject ? all : await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker && (inSpan(item, now) || upcoming(item, now)))
+  const others = ("person" in subject ? all : await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker)
+  const limits = others.filter((item) => limitHolds(item, now))
   const safe = (item: Impression) => item.saidBy === asker || (!item.saidBy && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
   const guarded = act !== "forget_all" && limits.some((item) => item.secret !== false) ? all.filter((item) => !safe(item)) : []
-  const held = new Set([...guarded, ...(act === "see" ? [] : limits)].map((item) => item.id))
+  // Expiry lifts the restriction, but doesn't let the subject read the original words through an edit.
+  const held = new Set([...guarded, ...(act === "see" ? [] : act === "change" ? others : limits)].map((item) => item.id))
   return (item) => !held.has(item.id)
 }
 
@@ -177,8 +179,8 @@ export function sameText(a: string, b: string): boolean {
 const saysSame = (a: Impression, b: Impression) => rootOf(a) !== rootOf(b) && a.kind === b.kind && a.saidBy === b.saidBy && a.with === b.with && sameText(a.text, b.text)
 
 /** A saved id may now name another copy's wording. Offer only the versions this caller can change, never their evidence. */
-function stale(list: Impression[], held: Impression[], root: string, action: "correct" | "forget"): Stale | Refusal {
-  const family = list.filter((item) => rootOf(item) === root)
+function stale(list: Impression[], held: Impression[], root: string, action: "correct" | "forget", now: Date): Stale | Refusal {
+  const family = list.filter((item) => rootOf(item) === root && (item.kind !== "limit" || limitHolds(item, now)))
   if (!family.length) return { ok: false, status: "not_found", message: `no impression '${root}' about this subject; call impressions to see their ids` }
   const choices = family.filter((item) => !held.includes(item)).map((item) => ({
     id: item.id, version: versionOf(item), text: item.text, ...pick(item, ["saidBy", "validFrom", "validUntil"]),
@@ -204,7 +206,7 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
   const named = current.find((item) => item.id === id)
   if (id) {
     const split = named?.split || named?.of || current.some((item) => item.of === id)
-    if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action)
+    if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action, now)
   }
 
   // Access, duplicate detection and the evidence to erase all depend on the same snapshot.
@@ -221,7 +223,7 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
     if (!moved) return saved
     const allowed = await mayAccess(friends, living, about, askedBy, now, "change", saved)
     if (typeof allowed !== "function") return allowed
-    return stale(saved, saved.filter((item) => !allowed(item)), moved, action)
+    return stale(saved, saved.filter((item) => !allowed(item)), moved, action, now)
   }
   return { current, named, held, update }
 }

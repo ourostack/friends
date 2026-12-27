@@ -342,6 +342,26 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     const kept = (await a.living.getImpressions(PAT)).sort((x, y) => (x.id < y.id ? -1 : 1))
     expect(kept).toMatchObject([{ id: "i-early" }, { id: "i-limit", validUntil: at(90 * DAY_MINUTES) }, { id: "i-tea", confirmations: 1 }])
     await agree()
+    // Only one copy changed it. Letting go of its predecessor didn't make the id ambiguous.
+    expect(await forget(a.friends, a.living, { about: PAT, impression: "i-limit", askedBy: "pat" })).toMatchObject({ ok: true, impressions: 1 })
+  })
+
+  it("still checks a bare id when the competing wording expired and a dream let it go before the first sync", async () => {
+    await shared(limit())
+    const who = { about: PAT, askedBy: "pat" }
+    const early = await correctImpression(a.friends, a.living, { ...who, replaces: "i-limit", text: "no calls during lunch", now: new Date(at(1)), until: at(5) })
+    const late = await correctImpression(b.friends, b.living, { ...who, replaces: "i-limit", text: "no calls on Sundays", now: new Date(at(2)) })
+    if (!early.ok || !("after" in early) || !late.ok || !("after" in late)) throw new Error("expected two wordings")
+    const id = early.after.id
+    expect(await dream(a, 10)).toMatchObject({ letGo: 1 })
+    expect(sync(a, b)).toEqual([])
+    const lifted = await forget(a.friends, a.living, { ...who, impression: id })
+    const corrected = await correctImpression(b.friends, b.living, { ...who, replaces: id, text: "no calls on Mondays" })
+    const stale = { ok: false, status: "stale", choices: [{ id, text: late.after.text, version: late.after.version }] }
+    expect([lifted, corrected]).toMatchObject([stale, stale])
+    expect(await a.thinks()).toEqual(["likes early starts", late.after.text])
+    expect(await b.thinks()).toEqual(await a.thinks())
+    expect(await forget(a.friends, a.living, { ...who, impression: id, version: late.after.version })).toMatchObject({ ok: true, impressions: 1 })
   })
 
   it("doesn't bring back what was over or corrected once a dream lets it go, though the other copy confirmed the old words", async () => {
