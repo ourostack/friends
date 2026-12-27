@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.61",
+      "changes": [
+        "The package says which Ouro can read what it writes: engines[\"ouro-v2\"] in package.json, now \">=2.0.0\", for Ouro's updater to wait for (#1063). npm and other harnesses ignore it. Nothing about the records changes in this release.",
+        "A release that changes those records has to name a newer Ouro. record-format.json has the fields of each kind of record and a sample of each file, and the release preflight fails when it changes and engines[\"ouro-v2\"] stays the same."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.60",
       "changes": [
         "Two copies of one agent can share rooms, impressions, rhythms and the dream rhythm through git without a conflict (#994). Each record is one line of a .jsonl file, friends adds a .gitattributes to the friends directory that has git keep both sides' lines, and the next read joins them. What each copy heard or came to think is kept, and what either forgot stays forgotten: that covers what the other copy had heard before someone asked you to forget everything. When both changed what one impression says, both versions stay, one under a new id. An impression that a dream let go stays if the other copy has confirmed or changed it since. What both copies learn from one message is one impression, so a limit lifted on one is lifted on both. What someone said was over on one copy is over on both, unless they said it again since.",
