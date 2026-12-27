@@ -1,0 +1,1394 @@
+{
+  "records": {
+    "<id>.json": {
+      "admissionState?": {
+        "one of": [
+          "\"active\"",
+          "\"revoked\"",
+          "\"unverified\""
+        ]
+      },
+      "agentMeta?": {
+        "a2a?": {
+          "agentId?": "string",
+          "cardUrl?": "string",
+          "did?": "string",
+          "endpointUrl?": "string",
+          "protocolVersion?": "string",
+          "relay?": {
+            "handle": "string",
+            "url": "string"
+          }
+        },
+        "bundleName": "string",
+        "familiarity": "number",
+        "identity?": {
+          "did": "string",
+          "handle?": "string",
+          "pinnedAt?": "string",
+          "pinnedKey?": "string"
+        },
+        "mailbox?": {
+          "repo": "string",
+          "selfOutboxAgentId": "string"
+        },
+        "outcomes": [
+          {
+            "missionId": "string",
+            "note?": "string",
+            "provenance?": {
+              "assertedBy?": {
+                "agentId?": "string",
+                "agentName?": "string"
+              },
+              "importedAt?": "string",
+              "origin?": {
+                "one of": [
+                  "\"first_party\"",
+                  "\"imported\""
+                ]
+              },
+              "source?": {
+                "assertingFriendId?": "string",
+                "channel": "string",
+                "observedAt": "string",
+                "sourceId": "string"
+              }
+            },
+            "result": {
+              "one of": [
+                "\"failed\"",
+                "\"partial\"",
+                "\"success\""
+              ]
+            },
+            "timestamp": "string"
+          }
+        ],
+        "sharedMissions": [
+          "string"
+        ]
+      },
+      "capabilityProfileId?": "string",
+      "connections?": [
+        {
+          "name": "string",
+          "relationship": "string"
+        }
+      ],
+      "createdAt": "string",
+      "delegationGrant?": {
+        "grantedAt": "string",
+        "scope": "\"principal_commands\"",
+        "source": "string"
+      },
+      "externalIds": [
+        {
+          "externalId": "string",
+          "linkedAt": "string",
+          "provider": {
+            "one of": [
+              "\"a2a-agent\"",
+              "\"aad\"",
+              "\"email-address\"",
+              "\"github\"",
+              "\"imessage-handle\"",
+              "\"local\"",
+              "\"teams-conversation\"",
+              "\"telegram-user\""
+            ]
+          },
+          "tenantId?": "string"
+        }
+      ],
+      "id": "string",
+      "importedExternalIds?": [
+        {
+          "assertedBy": {
+            "agentId?": "string",
+            "agentName?": "string"
+          },
+          "externalId": "string",
+          "importedAt": "string",
+          "provider": {
+            "one of": [
+              "\"a2a-agent\"",
+              "\"aad\"",
+              "\"email-address\"",
+              "\"github\"",
+              "\"imessage-handle\"",
+              "\"local\"",
+              "\"teams-conversation\"",
+              "\"telegram-user\""
+            ]
+          },
+          "tenantId?": "string"
+        }
+      ],
+      "importedNotes?": {
+        "<string>": {
+          "<string>": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt": "string",
+            "originallyAssertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "value": "string"
+          }
+        }
+      },
+      "importedOutcomes?": {
+        "<string>": [
+          {
+            "assertedBy": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt": "string",
+            "missionId": "string",
+            "note?": "string",
+            "result": {
+              "one of": [
+                "\"failed\"",
+                "\"partial\"",
+                "\"success\""
+              ]
+            },
+            "timestamp": "string"
+          }
+        ]
+      },
+      "initiativePolicy?": {
+        "one of": [
+          "\"none\"",
+          "\"proactive\"",
+          "\"reactive_only\"",
+          "\"request_follow_up_only\""
+        ]
+      },
+      "kind?": {
+        "one of": [
+          "\"agent\"",
+          "\"human\""
+        ]
+      },
+      "name": "string",
+      "notes": {
+        "<string>": {
+          "provenance?": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt?": "string",
+            "origin?": {
+              "one of": [
+                "\"first_party\"",
+                "\"imported\""
+              ]
+            },
+            "source?": {
+              "assertingFriendId?": "string",
+              "channel": "string",
+              "observedAt": "string",
+              "sourceId": "string"
+            }
+          },
+          "savedAt": "string",
+          "shareable?": {
+            "one of": [
+              "false",
+              "true"
+            ]
+          },
+          "value": "string"
+        }
+      },
+      "recordGeneration?": "number",
+      "recordIncarnation?": "string",
+      "relationshipPolicy?": {
+        "preferences": {
+          "<string>": {
+            "expiresAt?": "string",
+            "provenance": {
+              "one of": [
+                "\"default\"",
+                "\"observed\"",
+                "\"stated\""
+              ]
+            },
+            "source": "string",
+            "value": {
+              "one of": [
+                "false",
+                "number",
+                "string",
+                "true"
+              ]
+            },
+            "version": "number"
+          }
+        },
+        "schemaVersion": "1",
+        "version": "number"
+      },
+      "role?": "string",
+      "schemaVersion": "number",
+      "tenantMemberships": [
+        "string"
+      ],
+      "toolPreferences": {
+        "<string>": "string"
+      },
+      "totalTokens": "number",
+      "trustLevel?": {
+        "one of": [
+          "\"acquaintance\"",
+          "\"family\"",
+          "\"friend\"",
+          "\"stranger\""
+        ]
+      },
+      "trustReset?": {
+        "at": "string",
+        "previousDid?": "string",
+        "previousTrust": {
+          "one of": [
+            "\"acquaintance\"",
+            "\"family\"",
+            "\"friend\"",
+            "\"stranger\""
+          ]
+        },
+        "reason": {
+          "one of": [
+            "\"did_adopted\"",
+            "\"did_changed\""
+          ]
+        }
+      },
+      "updatedAt": "string"
+    },
+    "_audit/control.jsonl": {
+      "action": {
+        "one of": [
+          "\"connect\"",
+          "\"set_access\"",
+          "\"set_trust\""
+        ]
+      },
+      "actor": "string",
+      "admissionState?": {
+        "one of": [
+          "\"active\"",
+          "\"revoked\"",
+          "\"unverified\""
+        ]
+      },
+      "basis?": {
+        "one of": [
+          "\"direct\"",
+          "\"same_account\"",
+          "\"shared_group\"",
+          "\"unknown\""
+        ]
+      },
+      "capabilityProfileId?": "string",
+      "initiativePolicy?": {
+        "one of": [
+          "\"none\"",
+          "\"proactive\"",
+          "\"reactive_only\"",
+          "\"request_follow_up_only\""
+        ]
+      },
+      "level": {
+        "one of": [
+          "\"acquaintance\"",
+          "\"family\"",
+          "\"friend\"",
+          "\"stranger\""
+        ]
+      },
+      "originSense?": "string",
+      "targetDid?": "string",
+      "targetId": "string",
+      "ts": "string"
+    },
+    "_external-id-claims/<digest>.json": {
+      "one of": [
+        {
+          "createRecord": {
+            "admissionState?": {
+              "one of": [
+                "\"active\"",
+                "\"revoked\"",
+                "\"unverified\""
+              ]
+            },
+            "agentMeta?": {
+              "a2a?": {
+                "agentId?": "string",
+                "cardUrl?": "string",
+                "did?": "string",
+                "endpointUrl?": "string",
+                "protocolVersion?": "string",
+                "relay?": {
+                  "handle": "string",
+                  "url": "string"
+                }
+              },
+              "bundleName": "string",
+              "familiarity": "number",
+              "identity?": {
+                "did": "string",
+                "handle?": "string",
+                "pinnedAt?": "string",
+                "pinnedKey?": "string"
+              },
+              "mailbox?": {
+                "repo": "string",
+                "selfOutboxAgentId": "string"
+              },
+              "outcomes": [
+                {
+                  "missionId": "string",
+                  "note?": "string",
+                  "provenance?": {
+                    "assertedBy?": {
+                      "agentId?": "string",
+                      "agentName?": "string"
+                    },
+                    "importedAt?": "string",
+                    "origin?": {
+                      "one of": [
+                        "\"first_party\"",
+                        "\"imported\""
+                      ]
+                    },
+                    "source?": {
+                      "assertingFriendId?": "string",
+                      "channel": "string",
+                      "observedAt": "string",
+                      "sourceId": "string"
+                    }
+                  },
+                  "result": {
+                    "one of": [
+                      "\"failed\"",
+                      "\"partial\"",
+                      "\"success\""
+                    ]
+                  },
+                  "timestamp": "string"
+                }
+              ],
+              "sharedMissions": [
+                "string"
+              ]
+            },
+            "capabilityProfileId?": "string",
+            "connections?": [
+              {
+                "name": "string",
+                "relationship": "string"
+              }
+            ],
+            "createdAt": "string",
+            "delegationGrant?": {
+              "grantedAt": "string",
+              "scope": "\"principal_commands\"",
+              "source": "string"
+            },
+            "externalIds": [
+              {
+                "externalId": "string",
+                "linkedAt": "string",
+                "provider": {
+                  "one of": [
+                    "\"a2a-agent\"",
+                    "\"aad\"",
+                    "\"email-address\"",
+                    "\"github\"",
+                    "\"imessage-handle\"",
+                    "\"local\"",
+                    "\"teams-conversation\"",
+                    "\"telegram-user\""
+                  ]
+                },
+                "tenantId?": "string"
+              }
+            ],
+            "id": "string",
+            "importedExternalIds?": [
+              {
+                "assertedBy": {
+                  "agentId?": "string",
+                  "agentName?": "string"
+                },
+                "externalId": "string",
+                "importedAt": "string",
+                "provider": {
+                  "one of": [
+                    "\"a2a-agent\"",
+                    "\"aad\"",
+                    "\"email-address\"",
+                    "\"github\"",
+                    "\"imessage-handle\"",
+                    "\"local\"",
+                    "\"teams-conversation\"",
+                    "\"telegram-user\""
+                  ]
+                },
+                "tenantId?": "string"
+              }
+            ],
+            "importedNotes?": {
+              "<string>": {
+                "<string>": {
+                  "assertedBy?": {
+                    "agentId?": "string",
+                    "agentName?": "string"
+                  },
+                  "importedAt": "string",
+                  "originallyAssertedBy?": {
+                    "agentId?": "string",
+                    "agentName?": "string"
+                  },
+                  "value": "string"
+                }
+              }
+            },
+            "importedOutcomes?": {
+              "<string>": [
+                {
+                  "assertedBy": {
+                    "agentId?": "string",
+                    "agentName?": "string"
+                  },
+                  "importedAt": "string",
+                  "missionId": "string",
+                  "note?": "string",
+                  "result": {
+                    "one of": [
+                      "\"failed\"",
+                      "\"partial\"",
+                      "\"success\""
+                    ]
+                  },
+                  "timestamp": "string"
+                }
+              ]
+            },
+            "initiativePolicy?": {
+              "one of": [
+                "\"none\"",
+                "\"proactive\"",
+                "\"reactive_only\"",
+                "\"request_follow_up_only\""
+              ]
+            },
+            "kind?": {
+              "one of": [
+                "\"agent\"",
+                "\"human\""
+              ]
+            },
+            "name": "string",
+            "notes": {
+              "<string>": {
+                "provenance?": {
+                  "assertedBy?": {
+                    "agentId?": "string",
+                    "agentName?": "string"
+                  },
+                  "importedAt?": "string",
+                  "origin?": {
+                    "one of": [
+                      "\"first_party\"",
+                      "\"imported\""
+                    ]
+                  },
+                  "source?": {
+                    "assertingFriendId?": "string",
+                    "channel": "string",
+                    "observedAt": "string",
+                    "sourceId": "string"
+                  }
+                },
+                "savedAt": "string",
+                "shareable?": {
+                  "one of": [
+                    "false",
+                    "true"
+                  ]
+                },
+                "value": "string"
+              }
+            },
+            "recordGeneration?": "number",
+            "recordIncarnation?": "string",
+            "relationshipPolicy?": {
+              "preferences": {
+                "<string>": {
+                  "expiresAt?": "string",
+                  "provenance": {
+                    "one of": [
+                      "\"default\"",
+                      "\"observed\"",
+                      "\"stated\""
+                    ]
+                  },
+                  "source": "string",
+                  "value": {
+                    "one of": [
+                      "false",
+                      "number",
+                      "string",
+                      "true"
+                    ]
+                  },
+                  "version": "number"
+                }
+              },
+              "schemaVersion": "1",
+              "version": "number"
+            },
+            "role?": "string",
+            "schemaVersion": "number",
+            "tenantMemberships": [
+              "string"
+            ],
+            "toolPreferences": {
+              "<string>": "string"
+            },
+            "totalTokens": "number",
+            "trustLevel?": {
+              "one of": [
+                "\"acquaintance\"",
+                "\"family\"",
+                "\"friend\"",
+                "\"stranger\""
+              ]
+            },
+            "trustReset?": {
+              "at": "string",
+              "previousDid?": "string",
+              "previousTrust": {
+                "one of": [
+                  "\"acquaintance\"",
+                  "\"family\"",
+                  "\"friend\"",
+                  "\"stranger\""
+                ]
+              },
+              "reason": {
+                "one of": [
+                  "\"did_adopted\"",
+                  "\"did_changed\""
+                ]
+              }
+            },
+            "updatedAt": "string"
+          },
+          "externalId": {
+            "externalId": "string",
+            "linkedAt": "string",
+            "provider": {
+              "one of": [
+                "\"a2a-agent\"",
+                "\"aad\"",
+                "\"email-address\"",
+                "\"github\"",
+                "\"imessage-handle\"",
+                "\"local\"",
+                "\"teams-conversation\"",
+                "\"telegram-user\""
+              ]
+            },
+            "tenantId?": "string"
+          },
+          "friendId": "string",
+          "identityDigest": "string",
+          "recordIncarnation": "string",
+          "schemaVersion": "1",
+          "state": "\"pending\"",
+          "targetKind": "\"create\""
+        },
+        {
+          "externalId": {
+            "externalId": "string",
+            "linkedAt": "string",
+            "provider": {
+              "one of": [
+                "\"a2a-agent\"",
+                "\"aad\"",
+                "\"email-address\"",
+                "\"github\"",
+                "\"imessage-handle\"",
+                "\"local\"",
+                "\"teams-conversation\"",
+                "\"telegram-user\""
+              ]
+            },
+            "tenantId?": "string"
+          },
+          "friendId": "string",
+          "identityDigest": "string",
+          "recordIncarnation": "string",
+          "schemaVersion": "1",
+          "state": "\"committed\"",
+          "targetKind": {
+            "one of": [
+              "\"create\"",
+              "\"link\""
+            ]
+          }
+        },
+        {
+          "externalId": {
+            "externalId": "string",
+            "linkedAt": "string",
+            "provider": {
+              "one of": [
+                "\"a2a-agent\"",
+                "\"aad\"",
+                "\"email-address\"",
+                "\"github\"",
+                "\"imessage-handle\"",
+                "\"local\"",
+                "\"teams-conversation\"",
+                "\"telegram-user\""
+              ]
+            },
+            "tenantId?": "string"
+          },
+          "friendId": "string",
+          "identityDigest": "string",
+          "recordIncarnation": "string",
+          "schemaVersion": "1",
+          "state": "\"pending\"",
+          "targetKind": "\"link\""
+        }
+      ]
+    },
+    "_grants/<id>.json": {
+      "expiresAt?": "string",
+      "grantedAt": "string",
+      "id": "string",
+      "recipientAgentId": "string",
+      "revokedAt?": "string",
+      "scope": {
+        "one of": [
+          "\"coordinate\"",
+          "\"identity\"",
+          "\"mission\"",
+          "\"name\"",
+          "\"notes:all\"",
+          "\"notes:safe\"",
+          "\"outcomes\""
+        ]
+      },
+      "subjectKey": "string"
+    },
+    "_impressions/<subject>.jsonl": {
+      "one of": [
+        {
+          "about": {
+            "one of": [
+              {
+                "person": "string"
+              },
+              {
+                "room": "string"
+              }
+            ]
+          },
+          "basis": {
+            "one of": [
+              "\"inferred\"",
+              "\"stated\""
+            ]
+          },
+          "confirmations": "number",
+          "contradictions?": "number",
+          "doneAt?": "string",
+          "dueAt?": "string",
+          "evidence": [
+            {
+              "at": "string",
+              "observationId": "string",
+              "quote?": "string",
+              "room": "string"
+            }
+          ],
+          "formedAt": "string",
+          "from?": [
+            "string"
+          ],
+          "id": "string",
+          "kind": {
+            "one of": [
+              "\"follow_up\"",
+              "\"limit\"",
+              "\"matters\"",
+              "\"norm\"",
+              "\"preference\"",
+              "\"relation\"",
+              "\"trait\"",
+              "\"whereabouts\"",
+              "\"works_on\""
+            ]
+          },
+          "lastConfirmedAt": "string",
+          "lastContradictedAt?": "string",
+          "of?": "string",
+          "over?": "string",
+          "past?": [
+            "string"
+          ],
+          "place?": {
+            "lat": "number",
+            "lon": "number"
+          },
+          "ruledOutBy?": "string",
+          "saidAt?": "string",
+          "saidBy?": "string",
+          "secret?": {
+            "one of": [
+              "false",
+              "true"
+            ]
+          },
+          "since?": "string",
+          "source?": {
+            "one of": [
+              "\"said\"",
+              "\"shared_location\""
+            ]
+          },
+          "strength": "number",
+          "text": "string",
+          "validFrom?": "string",
+          "validUntil?": "string",
+          "with?": "string"
+        },
+        {
+          "forgotten": "string",
+          "from?": [
+            "string"
+          ],
+          "id": "string",
+          "of?": "string",
+          "shared?": "string",
+          "versions": [
+            "string"
+          ]
+        },
+        {
+          "from?": [
+            "string"
+          ],
+          "id": "string",
+          "into?": [
+            "string"
+          ],
+          "letGo": "string",
+          "of?": "string",
+          "over?": "string",
+          "past?": [
+            "string"
+          ],
+          "versions": [
+            "string"
+          ]
+        }
+      ]
+    },
+    "_living/forgotten.jsonl": {
+      "forgotten": "string",
+      "id": "string",
+      "keepsLimits?": "true"
+    },
+    "_living/state.jsonl": {
+      "one of": [
+        {
+          "dreamEveryHours": "number",
+          "setAt": "string"
+        },
+        {
+          "lastDreamAt": "string"
+        }
+      ]
+    },
+    "_missions/<id>.json": {
+      "coordination?": {
+        "assignedAt?": "string",
+        "assignee?": {
+          "agentId?": "string",
+          "agentName?": "string"
+        },
+        "log": [
+          {
+            "at": "string",
+            "fromAgentId": "string",
+            "intent": {
+              "one of": [
+                "\"accept\"",
+                "\"decline\"",
+                "\"handoff\"",
+                "\"offer\"",
+                "\"request\""
+              ]
+            },
+            "note?": "string",
+            "proposedAssignee?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "provenance?": {
+              "assertedBy?": {
+                "agentId?": "string",
+                "agentName?": "string"
+              },
+              "importedAt?": "string",
+              "origin?": {
+                "one of": [
+                  "\"first_party\"",
+                  "\"imported\""
+                ]
+              },
+              "source?": {
+                "assertingFriendId?": "string",
+                "channel": "string",
+                "observedAt": "string",
+                "sourceId": "string"
+              }
+            }
+          }
+        ]
+      },
+      "createdAt": "string",
+      "delegations?": {
+        "<string>": {
+          "assignee?": {
+            "agentId?": "string",
+            "agentName?": "string"
+          },
+          "provenance": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt?": "string",
+            "origin?": {
+              "one of": [
+                "\"first_party\"",
+                "\"imported\""
+              ]
+            },
+            "source?": {
+              "assertingFriendId?": "string",
+              "channel": "string",
+              "observedAt": "string",
+              "sourceId": "string"
+            }
+          },
+          "task": {
+            "details?": "string",
+            "inputs?": {
+              "<string>": "string"
+            },
+            "requestId": "string",
+            "summary": "string"
+          }
+        }
+      },
+      "id": "string",
+      "importedDelegations?": {
+        "<string>": {
+          "<string>": {
+            "provenance": {
+              "assertedBy?": {
+                "agentId?": "string",
+                "agentName?": "string"
+              },
+              "importedAt?": "string",
+              "origin?": {
+                "one of": [
+                  "\"first_party\"",
+                  "\"imported\""
+                ]
+              },
+              "source?": {
+                "assertingFriendId?": "string",
+                "channel": "string",
+                "observedAt": "string",
+                "sourceId": "string"
+              }
+            },
+            "task": {
+              "details?": "string",
+              "inputs?": {
+                "<string>": "string"
+              },
+              "requestId": "string",
+              "summary": "string"
+            }
+          }
+        }
+      },
+      "importedLearnings?": {
+        "<string>": {
+          "<string>": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt": "string",
+            "originallyAssertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "value": "string"
+          }
+        }
+      },
+      "importedResults?": {
+        "<string>": {
+          "<string>": {
+            "artifact?": "string",
+            "outputs?": {
+              "<string>": "string"
+            },
+            "provenance?": {
+              "assertedBy?": {
+                "agentId?": "string",
+                "agentName?": "string"
+              },
+              "importedAt?": "string",
+              "origin?": {
+                "one of": [
+                  "\"first_party\"",
+                  "\"imported\""
+                ]
+              },
+              "source?": {
+                "assertingFriendId?": "string",
+                "channel": "string",
+                "observedAt": "string",
+                "sourceId": "string"
+              }
+            },
+            "requestId": "string",
+            "summary": "string"
+          }
+        }
+      },
+      "learnings": {
+        "<string>": {
+          "provenance?": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt?": "string",
+            "origin?": {
+              "one of": [
+                "\"first_party\"",
+                "\"imported\""
+              ]
+            },
+            "source?": {
+              "assertingFriendId?": "string",
+              "channel": "string",
+              "observedAt": "string",
+              "sourceId": "string"
+            }
+          },
+          "savedAt": "string",
+          "shareable?": {
+            "one of": [
+              "false",
+              "true"
+            ]
+          },
+          "value": "string"
+        }
+      },
+      "missionKey": "string",
+      "outcomes": [
+        {
+          "missionId": "string",
+          "note?": "string",
+          "provenance?": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt?": "string",
+            "origin?": {
+              "one of": [
+                "\"first_party\"",
+                "\"imported\""
+              ]
+            },
+            "source?": {
+              "assertingFriendId?": "string",
+              "channel": "string",
+              "observedAt": "string",
+              "sourceId": "string"
+            }
+          },
+          "result": {
+            "one of": [
+              "\"failed\"",
+              "\"partial\"",
+              "\"success\""
+            ]
+          },
+          "timestamp": "string"
+        }
+      ],
+      "participants": [
+        {
+          "agentId?": "string",
+          "agentName?": "string"
+        }
+      ],
+      "results?": {
+        "<string>": {
+          "artifact?": "string",
+          "outputs?": {
+            "<string>": "string"
+          },
+          "provenance?": {
+            "assertedBy?": {
+              "agentId?": "string",
+              "agentName?": "string"
+            },
+            "importedAt?": "string",
+            "origin?": {
+              "one of": [
+                "\"first_party\"",
+                "\"imported\""
+              ]
+            },
+            "source?": {
+              "assertingFriendId?": "string",
+              "channel": "string",
+              "observedAt": "string",
+              "sourceId": "string"
+            }
+          },
+          "requestId": "string",
+          "summary": "string"
+        }
+      },
+      "schemaVersion": "number",
+      "status": {
+        "one of": [
+          "\"abandoned\"",
+          "\"active\"",
+          "\"failed\"",
+          "\"partial\"",
+          "\"succeeded\""
+        ]
+      },
+      "title": "string",
+      "updatedAt": "string"
+    },
+    "_rhythms/<friendId>.json": {
+      "activeDays": "number",
+      "friendId": "string",
+      "lastDay?": "number",
+      "lastSeenAt?": "string",
+      "messages": "number",
+      "schemaVersion": "1",
+      "timeZone?": "string",
+      "timeZoneBasis?": {
+        "one of": [
+          "\"inferred\"",
+          "\"stated\""
+        ]
+      },
+      "timeZoneSource?": {
+        "one of": [
+          "\"activity\"",
+          "\"agent\"",
+          "\"person\"",
+          "\"sense\""
+        ]
+      },
+      "updatedAt": "string",
+      "utcHourCounts": [
+        "number"
+      ]
+    },
+    "_rhythms/<friendId>.jsonl": {
+      "one of": [
+        {
+          "activeDays": "number",
+          "copy": "string",
+          "lastDay?": "number",
+          "lastSeenAt?": "string",
+          "messages": "number",
+          "since": "string",
+          "utcHourCounts": [
+            "number"
+          ]
+        },
+        {
+          "forgotten": "string"
+        },
+        {
+          "setAt": "string",
+          "timeZone?": "string",
+          "timeZoneBasis?": {
+            "one of": [
+              "\"inferred\"",
+              "\"stated\""
+            ]
+          },
+          "timeZoneSource?": {
+            "one of": [
+              "\"activity\"",
+              "\"agent\"",
+              "\"person\"",
+              "\"sense\""
+            ]
+          }
+        }
+      ]
+    },
+    "_rooms/<room>.jsonl": {
+      "one of": [
+        {
+          "at": "string",
+          "by?": "string",
+          "from": "string",
+          "id": "string",
+          "impressionId?": "string",
+          "limitId?": "string",
+          "messageId?": "string",
+          "reaction?": "string",
+          "replyTo?": "string",
+          "signals?": [
+            {
+              "one of": [
+                "\"calm_down\"",
+                "\"correction\"",
+                "\"style_request\"",
+                "\"thanks\""
+              ]
+            }
+          ],
+          "since?": "string",
+          "text?": "string",
+          "to?": [
+            "string"
+          ],
+          "type": {
+            "one of": [
+              "\"followed_up\"",
+              "\"message\"",
+              "\"reaction\"",
+              "\"rest\"",
+              "\"ruled_out\""
+            ]
+          }
+        },
+        {
+          "briefed?": {
+            "<string>": "string"
+          },
+          "briefedUntil?": "string",
+          "createdAt": "string",
+          "kind": {
+            "one of": [
+              "\"direct\"",
+              "\"group\""
+            ]
+          },
+          "lastReflectedAt?": "string",
+          "name?": "string",
+          "read?": {
+            "<string>": "string"
+          },
+          "room": "string",
+          "timeZone?": "string",
+          "timeZoneAt?": "string"
+        },
+        {
+          "forgotten": "string",
+          "id": "string"
+        },
+        {
+          "observations": "\"oldest first\""
+        }
+      ]
+    },
+    "_rosters/<accountId>.pin.json": {
+      "accountId": "string",
+      "pinnedAt": "string",
+      "rosterKey": "string"
+    },
+    "_rosters/<accountId>.roster.json": {
+      "accountId": "string",
+      "epoch": "number",
+      "members": [
+        {
+          "did": "string",
+          "handle": "string"
+        }
+      ],
+      "sig": "string"
+    }
+  },
+  "files": {
+    ".gitattributes": [
+      "_rooms/*.jsonl text eol=lf merge=union",
+      "_impressions/*.jsonl text eol=lf merge=union",
+      "_rhythms/*.jsonl text eol=lf merge=union",
+      "_rhythms/*.json text eol=lf merge=union",
+      "_living/*.jsonl text eol=lf merge=union",
+      ""
+    ],
+    "_audit/control.jsonl": [
+      "{\"action\":\"set_trust\",\"targetId\":\"pat\",\"level\":\"friend\",\"actor\":\"owner\",\"ts\":\"2026-01-02T03:04:05.000Z\"}",
+      ""
+    ],
+    "_external-id-claims/7a2de8049be8ee8915bd604c0547b8232b4a7367758cc3638e93ee33c8a83b46.json": [
+      "{\"schemaVersion\":1,\"state\":\"committed\",\"identityDigest\":\"7a2de8049be8ee8915bd604c0547b8232b4a7367758cc3638e93ee33c8a83b46\",\"externalId\":{\"provider\":\"local\",\"externalId\":\"pat\",\"linkedAt\":\"2026-01-02T03:04:05.000Z\"},\"friendId\":\"pat\",\"recordIncarnation\":\"<nonce>\",\"targetKind\":\"link\"}"
+    ],
+    "_grants/grant.json": [
+      "{",
+      "  \"id\": \"grant\",",
+      "  \"subjectKey\": \"pat\",",
+      "  \"recipientAgentId\": \"agent-b\",",
+      "  \"scope\": \"name\",",
+      "  \"grantedAt\": \"2026-01-02T03:04:05.000Z\"",
+      "}"
+    ],
+    "_impressions/c813dee54e6ef4d504334bc25b9ae086.jsonl": [
+      "[",
+      "{\"id\":\"i-1\",\"about\":{\"person\":\"pat\"},\"kind\":\"limit\",\"text\":\"no calls after six\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"evidence\":[]},",
+      "{\"id\":\"i-2\",\"versions\":[\"91448740\"],\"forgotten\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"id\":\"i-3\",\"versions\":[\"91448740\"],\"letGo\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"id\":\"end\"}]",
+      ""
+    ],
+    "_living/forgotten.jsonl": [
+      "[",
+      "{\"id\":\"person:sam\",\"forgotten\":\"2026-01-02T03:04:05.000Z\",\"keepsLimits\":true},",
+      "{\"id\":\"end\"}]",
+      ""
+    ],
+    "_living/state.jsonl": [
+      "[",
+      "{\"dreamEveryHours\":12,\"setAt\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"lastDreamAt\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"id\":\"end\"}]",
+      ""
+    ],
+    "_missions/mission.json": [
+      "{",
+      "  \"id\": \"mission\",",
+      "  \"missionKey\": \"hike\",",
+      "  \"title\": \"Hike\",",
+      "  \"status\": \"active\",",
+      "  \"participants\": [],",
+      "  \"outcomes\": [],",
+      "  \"learnings\": {},",
+      "  \"createdAt\": \"2026-01-02T03:04:05.000Z\",",
+      "  \"updatedAt\": \"2026-01-02T03:04:05.000Z\",",
+      "  \"schemaVersion\": 1",
+      "}"
+    ],
+    "_rhythms/pat.json": [
+      "{",
+      "  \"friendId\": \"pat\",",
+      "  \"schemaVersion\": 1,",
+      "  \"timeZone\": \"Europe/Paris\",",
+      "  \"timeZoneBasis\": \"stated\",",
+      "  \"timeZoneSource\": \"person\",",
+      "  \"updatedAt\": \"2026-01-02T03:04:05.000Z\",",
+      "  \"zEnd\": true",
+      "}",
+      ""
+    ],
+    "_rhythms/pat.jsonl": [
+      "[",
+      "{\"timeZone\":\"Europe/Paris\",\"timeZoneBasis\":\"stated\",\"timeZoneSource\":\"person\",\"setAt\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"copy\":\"<copy>\",\"since\":\"2026-01-02T03:04:05.000Z\",\"utcHourCounts\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"messages\":1,\"activeDays\":1},",
+      "{\"id\":\"end\"}]",
+      ""
+    ],
+    "_rooms/8c694d675dc3075c30d67732dd11feb7.jsonl": [
+      "[",
+      "{\"room\":\"group:hikes\",\"kind\":\"group\",\"createdAt\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"observations\":\"oldest first\"},",
+      "{\"type\":\"message\",\"from\":\"pat\",\"at\":\"2026-01-02T03:04:05.000Z\",\"id\":\"o-1\",\"text\":\"hello\",\"by\":\"<copy>\"},",
+      "{\"id\":\"o-2\",\"forgotten\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"id\":\"end\"}]",
+      ""
+    ],
+    "_rosters/home.pin.json": [
+      "{",
+      "  \"accountId\": \"home\",",
+      "  \"rosterKey\": \"key\",",
+      "  \"pinnedAt\": \"2026-01-02T03:04:05.000Z\"",
+      "}"
+    ],
+    "_rosters/home.roster.json": [
+      "{",
+      "  \"accountId\": \"home\",",
+      "  \"members\": [],",
+      "  \"epoch\": 1,",
+      "  \"sig\": \"sig\"",
+      "}"
+    ],
+    "pat.json": [
+      "{",
+      "  \"id\": \"pat\",",
+      "  \"recordIncarnation\": \"<nonce>\",",
+      "  \"recordGeneration\": 1,",
+      "  \"name\": \"Pat\",",
+      "  \"role\": \"friend\",",
+      "  \"trustLevel\": \"friend\",",
+      "  \"admissionState\": \"unverified\",",
+      "  \"initiativePolicy\": \"none\",",
+      "  \"relationshipPolicy\": {",
+      "    \"schemaVersion\": 1,",
+      "    \"version\": 0,",
+      "    \"preferences\": {}",
+      "  },",
+      "  \"connections\": [],",
+      "  \"externalIds\": [",
+      "    {",
+      "      \"provider\": \"local\",",
+      "      \"externalId\": \"pat\",",
+      "      \"linkedAt\": \"2026-01-02T03:04:05.000Z\"",
+      "    }",
+      "  ],",
+      "  \"tenantMemberships\": [],",
+      "  \"toolPreferences\": {},",
+      "  \"notes\": {",
+      "    \"tea\": {",
+      "      \"value\": \"likes tea\",",
+      "      \"savedAt\": \"2026-01-02T03:04:05.000Z\"",
+      "    }",
+      "  },",
+      "  \"totalTokens\": 0,",
+      "  \"createdAt\": \"2026-01-02T03:04:05.000Z\",",
+      "  \"updatedAt\": \"2026-01-02T03:04:05.000Z\",",
+      "  \"schemaVersion\": 1,",
+      "  \"kind\": \"human\"",
+      "}"
+    ]
+  }
+}

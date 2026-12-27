@@ -3,6 +3,8 @@
 const { execSync } = require("child_process")
 const path = require("path")
 const fs = require("fs")
+const { isDeepStrictEqual } = require("util")
+const semver = require("semver")
 
 const { runAudit } = require("./audit-allowance.cjs")
 const { validateChangelog } = require("./changelog-gate.cjs")
@@ -198,6 +200,34 @@ function runRootDependencyAudit(packageRoot, execSyncImpl) {
   }
 }
 
+const OURO_RANGE = /^>=(\d+\.\d+\.\d+)$/
+
+/** Ouro's updater installs a release only on an Ouro that `engines["ouro-v2"]` allows, so a release that changes what is
+ * on disk (record-format.json) has to name a newer one than the release before it. */
+function assessRecordFormat(base, head) {
+  const oldest = (release) => OURO_RANGE.exec(release.packageJson.engines?.["ouro-v2"] ?? "")?.[1]
+  const [before, now] = [oldest(base), oldest(head)]
+  if (!now) return { ok: false, message: 'engines["ouro-v2"] in package.json must be one plain range, such as ">=2.0.0"' }
+  if (before && semver.lt(now, before)) {
+    return { ok: false, message: `engines["ouro-v2"] would go lower, from >=${before} to >=${now}; an Ouro that old may not read what is already on disk` }
+  }
+  if (before && now === before && !isDeepStrictEqual(base.format, head.format)) {
+    return {
+      ok: false,
+      message:
+        `record-format.json changed, so this release writes records an older Ouro may not read: raise engines["ouro-v2"] above >=${before}, ` +
+        "to the oldest Ouro release that reads them (the newest one if they all do), in package.json and package-lock.json",
+    }
+  }
+  return { ok: true, message: `record format: pass (needs Ouro >=${now})` }
+}
+
+/** A JSON file as it was on the base branch, or null when it had none. */
+function readJsonAt(baseRef, file, execSyncImpl) {
+  const found = execSyncImpl(`git ls-tree --name-only ${shellQuote(baseRef)} -- ${shellQuote(file)}`, { encoding: "utf-8" }).trim()
+  return found ? JSON.parse(execSyncImpl(`git show ${shellQuote(`${baseRef}:${file}`)}`, { encoding: "utf-8" })) : null
+}
+
 function runReleasePreflight(options = {}, deps = {}) {
   const baseRef = options.baseRef ?? "origin/main"
   const execSyncImpl = deps.execSyncImpl ?? execSync
@@ -247,6 +277,16 @@ function runReleasePreflight(options = {}, deps = {}) {
     } else {
       messages.push(changelogFreshnessResult.message)
     }
+  }
+
+  const recordFormatResult = assessRecordFormat(
+    { packageJson: readJsonAt(baseRef, "package.json", execSyncImpl) ?? {}, format: readJsonAt(baseRef, "record-format.json", execSyncImpl) },
+    { packageJson, format: readJson(path.join(packageRoot, "record-format.json"), readFileSyncImpl) },
+  )
+  if (!recordFormatResult.ok) {
+    errors.push(recordFormatResult.message)
+  } else {
+    messages.push(recordFormatResult.message)
   }
 
   const auditResult = runRootDependencyAudit(packageRoot, execSyncImpl)
@@ -303,6 +343,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  assessRecordFormat,
   assessChangelogFreshness,
   collectChangedFiles,
   parseArgs,
