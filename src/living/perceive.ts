@@ -17,6 +17,7 @@ import type { Clock } from "./clock"
 import { ago, nameLookup, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
+import { resolveParty } from "./observe"
 
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
@@ -101,7 +102,15 @@ export async function perceive(
   if (!log && linked.length === 0) {
     return { ok: false, status: "not_found", message: `nothing is known about room '${roomId}'; call observe with its events, or upsert_group with its members` }
   }
-  const observations = log?.observations ?? []
+  let observations = log?.observations ?? []
+  if (log?.roster) {
+    const raw = new Set(observations.flatMap((o) => [o.from, ...(o.to ?? [])]))
+    const resolved = new Map(await Promise.all([...raw].map(async (party) => [party, await resolveParty(friends, party)] as const)))
+    observations = observations.map((o) => ({
+      ...o, from: resolved.get(o.from) ?? o.from,
+      ...(o.to ? { to: o.to.map((party) => resolved.get(party) ?? party) } : {}),
+    }))
+  }
 
   // Members: linked to the room, or seen in it.
   const parties = new Map<PartyRef, FriendRecord | null>(log?.roster

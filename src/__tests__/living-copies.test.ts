@@ -1268,6 +1268,19 @@ describe("the files themselves", () => {
     expect(same<RhythmLine>((lines) => joinRhythm(lines).zone?.timeZone, zones.slice(0, 2))).toBe("Asia/Seoul")
   })
 
+  it("keeps the newest complete roster when room copies join", () => {
+    const head = (members: string[], updatedAt: string) => ({
+      room: ROOM, kind: "group" as const, createdAt: at(0), roster: { members, updatedAt },
+    })
+    const older = head(["pat", "juno"], at(1))
+    const newer = head(["juno", "lee"], at(2))
+    for (const lines of [[older, newer], [newer, older]]) {
+      expect(joinRoom(lines)!.room.roster).toEqual(newer.roster)
+    }
+    const empty = head([], at(3))
+    expect(joinRoom([newer, empty])!.room.roster).toEqual(empty.roster)
+  })
+
   it("goes by the last time everything about someone was forgotten", () => {
     const wiped = joinWiped([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(5) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])
     expect(wiped).toEqual([{ id: "person:pat", forgotten: at(9) }, { id: "person:pat", forgotten: at(12), keepsLimits: true }])

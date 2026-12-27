@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.67",
+      "changes": [
+        "In a group, perceive can show the complete current roster, including members who have not spoken, without changing trust (#1087).",
+        "Harnesses: call upsert_group with replaceMembers true and the complete participants list before perceive and whenever membership changes. A LivingStore must retain the room roster; update all copies together. Needs Ouro 2.0.12 or later."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.66",
       "changes": [
         "A harness can say what the agent had read when it wrote or rested (#1081): observe takes read, a list of message ids, on the agent's own message or rest. That settles those messages alone, whatever order friends is told in. Before, a harness that told friends of a turn again after a restart could leave an answered message owed, or an unread one looking answered.",

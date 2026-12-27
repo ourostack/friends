@@ -114,6 +114,27 @@ async function say(events: ObserveEvent[], now = T0, room = ROOM) {
 }
 
 describe("authoritative group roster", () => {
+  it("rejects incomplete or unavailable roster updates without changing anyone", async () => {
+    const call = (args: Record<string, unknown>, withLiving = true) => dispatchTool(
+      friends, "upsert_group", args, undefined, undefined, undefined, undefined, withLiving ? { store: living } : undefined,
+    )
+    expect((await call({ groupExternalId: ROOM, replaceMembers: true })).result).toMatchObject({ status: "invalid" })
+    expect((await call({ groupExternalId: ROOM, participants: [], replaceMembers: "true" })).result).toMatchObject({ status: "invalid" })
+    expect((await call({ groupExternalId: ROOM, participants: [], replaceMembers: true }, false)).result).toMatchObject({ status: "unsupported" })
+    expect(await living.getRoom(ROOM)).toBeNull()
+  })
+
+  it("recognizes speech observed before the sender had a friend record", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1new", text: "hello", at: at(0) }])
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1new", displayName: "New" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.members[0]).toMatchObject({ name: "New", lastSpokeAt: at(0) })
+    expect(picture.text).toContain("New spoke to the room")
+  })
+
   it("shows silent members, replaces departures, and leaves trust alone", async () => {
     await friends.put("pat", person("pat", "Pat", { trustLevel: "stranger" }))
     await friends.put("lee", person("lee", "Lee", { trustLevel: "stranger" }))
