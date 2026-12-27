@@ -9,10 +9,10 @@ import { bandOf, confirm, inSpan, movedOn, startStrength, strengthAt, upcoming }
 import { resolveParty } from "./observe"
 import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
-import { shortHash, subjectKey } from "./join"
+import { latest, shortHash, subjectKey } from "./join"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
-import { AGENT, EVIDENCE_LIMIT } from "./types"
+import { AGENT } from "./types"
 import { isWhereKind } from "./kinds"
 
 export interface ImpressionView {
@@ -196,7 +196,7 @@ export function newImpression(input: {
     lastConfirmedAt: input.now.toISOString(),
     ...(input.dueAt ? { dueAt: input.dueAt } : {}),
     ...input.extra,
-    evidence: input.evidence.slice(-EVIDENCE_LIMIT),
+    evidence: latest(input.evidence),
   }
 }
 
@@ -327,7 +327,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (same) {
     // The span is what they said this time.
     const { validFrom: _from, validUntil: _until, ...confirmed } = confirm(same, "stated", now)
-    after = { ...confirmed, ...extra, secret, evidence: [...same.evidence, ...evidence].slice(-EVIDENCE_LIMIT) }
+    after = { ...confirmed, ...extra, secret, evidence: latest([...same.evidence, ...evidence]) }
     status = replaced ? "corrected" : "confirmed"
   } else {
     after = newImpression({ about: input.about, kind, text, basis: "stated", evidence, now, extra: { ...extra, secret } })

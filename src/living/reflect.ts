@@ -142,14 +142,15 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     }
   }
 
-  const outcome = await apply(friends, living, proposals, brief.logs, now)
+  const { justEnded, ...outcome } = await apply(friends, living, proposals, brief.logs, now)
 
-  // Dreaming lets faded impressions go.
+  // Dreaming lets faded impressions go. What it just ended waits for the next one, so whatever else another copy still has
+  // that rested on the same thing can end with it.
   let letGo = 0
   if (depth === "deep") {
     const all = await living.listImpressions()
     for (const impression of all) {
-      if (ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
+      if (justEnded.has(impression.id) || ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
       letGo += 1
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id), "let go")
     }
@@ -360,6 +361,7 @@ export function parseProposals(raw: unknown): unknown[] | null {
 async function apply(friends: FriendStore, living: LivingStore, proposals: unknown[], logs: Map<string, RoomLog>, now: Date) {
   const applied = { added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0, ended: 0 }
   const rejected: Array<{ index: number; reason: string }> = []
+  const justEnded = new Set<string>()
   const all = new Map((await living.listImpressions()).map((impression) => [impression.id, impression]))
 
   const evidenceFor = async (raw: unknown): Promise<{ evidence: Evidence[]; speakers: Set<string> }> => {
@@ -507,13 +509,14 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const whose = target.saidBy ?? ("person" in target.about ? target.about.person : AGENT)
         if (target.basis === "stated" && !speakers.has(whose)) { reject(`${id} was said outright, so it stays until whoever said it says it is over`); continue }
         await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: over }, evidence) : item)))
+        justEnded.add(target.id)
         applied.ended += 1
       }
     } else {
       reject("op must be add, confirm, contradict, merge, drop, mark, rule_out or end")
     }
   }
-  return { applied, rejected }
+  return { applied, rejected, justEnded }
 }
 
 /** When evidence confirms an impression: where someone is, a relation and a limit date from when they were said, not
