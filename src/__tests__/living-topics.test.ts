@@ -221,10 +221,58 @@ describe("what someone said about one topic", () => {
     const room = { room: TEAM }
     const [threads] = (await living.getRoom(TEAM))!.observations
     await think(TEAM, [{ op: "add", about: room, kind: "norm", text: "no threads", topic: "threads", evidence: [{ room: TEAM, observationId: threads.id }], until: "2026-12-20" }], evening)
-    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("a guess, until Dec 20: no threads")
+    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("a guess, until Dec 21, 08:00 UTC: no threads")
 
     expect(endOfDay("2026-03-28", "Europe/Paris")).toBe("2026-03-28T23:00:00.000Z")
     expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")
+  })
+
+  it("someone else's words never move the end of what they said outright", async () => {
+    const like = (evidence: unknown, until: string) => ({ op: "add", about: NORA, kind: "preference", text: "no emails", topic: "email", evidence, until })
+    await think(CHAT, [like(await heard(CHAT, "nora", "no emails until the 25th"), "2026-12-25")])
+    await think(TEAM, [like(await heard(TEAM, "kit", "Nora wants no emails today"), "2026-12-20")])
+    expect((await ask({ about: NORA, topic: "email" })).summary).toBe("for now, until Dec 25: no emails")
+  })
+
+  it("today said in the evening, before their time zone is known, neither ends what they always want nor starts out over", async () => {
+    const evening = new Date("2026-12-21T01:00:00.000Z")
+    const say = (text: string, until?: string) => correctImpression(friends, living, { about: NORA, text, kind: "preference", topic: "email", until, now: evening })
+    await say("skip the greeting")
+    for (const until of ["2026-12-20", "2026-12-20T23:59:59Z"]) await say("skip the greeting", until)
+    await say("no emails", "2026-12-20")
+    expect((await ask({ about: NORA, topic: "email" }, evening)).impressions.map((i) => [i.text, i.holds])).toEqual([["skip the greeting", "always"], ["no emails", "for_now"]])
+  })
+
+  it("a remark for today leaves what starts later as it is", async () => {
+    await correctImpression(friends, living, { about: NORA, text: "no emails", kind: "preference", topic: "email", from: "2027-01-05", now: T0 })
+    await correctImpression(friends, living, { about: NORA, text: "no emails", until: "2026-12-20", kind: "preference", topic: "email", now: T0 })
+    const spans = async () => (await living.getImpressions(NORA)).map((i) => [i.validFrom?.slice(0, 10), i.validUntil?.slice(0, 10)])
+    expect(await spans()).toEqual([["2027-01-05", undefined], [undefined, "2026-12-21"]])
+    await think(CHAT, [{ op: "add", about: NORA, kind: "preference", text: "no emails", evidence: await heard(CHAT, "nora", "no emails before Christmas"), from: "2026-12-22", until: "2026-12-24" }])
+    expect(await spans()).toEqual([["2027-01-05", undefined], [undefined, "2026-12-21"], ["2026-12-22", "2026-12-25"]])
+  })
+
+  it("gives the time of an end that isn't a whole day, and the day it was where the speaker is", async () => {
+    await heard(TEAM, "kit", "hi")
+    const r = await correctImpression(friends, living, { about: { room: TEAM }, text: "no deploys", kind: "norm", until: "2026-12-22T10:00:00Z", now: T0 })
+    expect(r).toMatchObject({ saved: expect.stringContaining("no deploys, until Dec 22, 10:00 UTC") })
+    await correctImpression(friends, living, { about: { room: TEAM }, text: "Europe/Paris", kind: "time_zone", now: T0 })
+    await correctImpression(friends, living, { about: NORA, text: "America/Los_Angeles", kind: "time_zone", now: T0 })
+    const evening = new Date("2026-12-21T01:00:00.000Z")
+    await heard(TEAM, "nora", "no emails today", evening)
+    expect(await reflect(friends, living, { room: TEAM, now: evening })).toMatchObject({ prompt: expect.stringContaining("(said on 2026-12-20 there)") })
+  })
+
+  it("brings back where they are and what starts later on a topic, and counts only likes and habits as having none", async () => {
+    const put = (text: string, kind: "whereabouts" | "preference" | "follow_up", more = {}) => correctImpression(friends, living, { about: NORA, text, kind, now: T0, ...more })
+    await put("in Leeds for the ski trip", "whereabouts", { from: "2026-12-19", until: "2026-12-28" })
+    await put("no calls", "preference", { topic: "ski trip", from: "2026-12-26" })
+    for (const text of ["short subject lines", "loves noodles"]) await put(text, "preference")
+    await put("ask how the interview went", "follow_up")
+    const { summary } = await ask({ about: NORA, topic: "ski trip" })
+    expect(summary).toContain("for now: in Leeds for the ski trip, Dec 19 to Dec 28")
+    expect(summary).toContain("not yet, from Dec 26: no calls")
+    expect(summary).toContain("2 more have no topic; ask without one to see them.")
   })
 
   it("two copies keep the topic either one gave, without making a second version", () => {

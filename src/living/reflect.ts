@@ -11,10 +11,10 @@
 
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { evidenceOf, IMPRESSION_KINDS, isDay, ofTheirs, ranOut, zoneOf, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, withEvidence } from "./impressions"
+import { evidenceOf, IMPRESSION_KINDS, apart, ofTheirs, ranOut, speakerZone, wholeDay, zoneOf, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, withEvidence } from "./impressions"
 import { secretOf, topicOf } from "./kinds"
 import { dayIn, endOfDay } from "./clock"
-import { latest, overSince } from "./join"
+import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
 import { confirm, contradict, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
@@ -264,7 +264,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     lines.push(`## Room ${JSON.stringify(log.id)}${log.name ? ` (${log.name})` : ""}, ${log.kind}`)
     for (const o of fresh) {
       if (o.from !== AGENT && !subjects.some((s) => "person" in s && s.person === o.from) && (await friends.get(o.from))) subjects.push({ person: o.from })
-      const zone = await zoneOf(living, { room: log.id }, o.from)
+      const zone = (await speakerZone(living, o.from)) ?? log.timeZone
       const day = zone && dayIn(new Date(o.at), zone)
       // In the evening it can be tomorrow already in UTC, which "today" isn't.
       lines.push(`${await describe(o, nameOf, stillOpen)}${day && day !== o.at.slice(0, 10) ? ` (said on ${day} there)` : ""}`)
@@ -454,8 +454,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         // Without its end, a remark would be how they always want it.
         if (p.until && !until) { reject("until must be an ISO time or day, such as 2026-12-22"); continue }
         const zone = (await zoneOf(living, subject, teller)) ?? "UTC"
-        // A model often writes a whole day as its last minute in UTC.
-        if (until && (isDay(p.until) || /T23:59(:59(\.\d+)?)?Z$/.test(String(p.until)))) until = endOfDay(until.slice(0, 10), zone)
+        const day = wholeDay(p.until)
+        if (day) until = endOfDay(day, zone)
         // A remark holds for the day it was made at least. An end at the moment it was said would read as someone saying it's over.
         const last = evidence.at(-1)!.at
         if (until && until <= last) until = endOfDay(dayIn(new Date(last), zone), zone)
@@ -477,7 +477,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const everything = [...all.values()]
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
-        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && item.saidBy === extra.saidBy)
+        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && item.saidBy === extra.saidBy && !(ofTheirs(item.kind) && apart(item, extra)))
         if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra, ...(kind === "follow_up" && dueAt ? { dueAt } : {}) })
         // The same words from the same messages, already run out, are nothing new.
@@ -596,13 +596,13 @@ const LIKES: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["preference"
 
 type Span = Pick<Impression, "validFrom" | "validUntil">
 
-/** The span of something said again. A remark doesn't end what they said they always want, but a guess that they do gives way to it. Lasting words
- * outlast a remark whichever was read first, unless someone has said since that it is over. */
+/** The span of something said again. Only their own words change the span of what they said outright. A remark doesn't end what they said they always want, but a guess that they do gives way to it. Lasting words
+ * outlast a remark whichever was read first. */
 function spanAgain(item: Impression, said: Span, stated: boolean, evidence: readonly Evidence[]): Span {
+  if (item.basis === "stated" && !stated) return { validFrom: item.validFrom, validUntil: item.validUntil }
   if (!item.validUntil) return said.validUntil && stated && item.basis === "inferred" ? { validFrom: said.validFrom, validUntil: said.validUntil } : { validFrom: item.validFrom, validUntil: undefined }
   const others = evidence.filter((e) => !item.evidence.some((own) => own.room === e.room && own.observationId === e.observationId))
-  const lasting = overSince(item) ? others.some((e) => e.at > lastSaid(item)) : others.length > 0
-  if (!said.validUntil && lasting && (stated || item.basis === "inferred")) return { validFrom: undefined, validUntil: undefined }
+  if (!said.validUntil && others.length > 0 && (stated || item.basis === "inferred")) return { validFrom: undefined, validUntil: undefined }
   return { validFrom: said.validFrom ?? item.validFrom, validUntil: said.validUntil ?? item.validUntil }
 }
 

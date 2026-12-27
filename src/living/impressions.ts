@@ -225,7 +225,7 @@ export async function askImpressions(
       }
       const shown: ImpressionView = { ...item, ...(subjects.length > 1 ? { about } : {}), ...(topic ? { holds: holds(item, now) } : {}) }
       impressions.push(shown)
-      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, zone)}`)
+      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, zone ?? (await zoneOf(living, about, item.saidBy)))}`)
     }
     // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
     held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
@@ -240,17 +240,32 @@ export async function askImpressions(
 /** The time zone a day is meant in: of whom or where it is about, or else of whoever said it. */
 export async function zoneOf(living: LivingStore, about: Subject, saidBy?: string): Promise<string | undefined> {
   const own = "person" in about ? await living.getRhythm(about.person) : await living.getRoom(about.room)
-  // Someone with no friend record goes by a handle, which has no rhythm.
-  return own?.timeZone ?? (saidBy && saidBy !== AGENT && isSafeRecordId(saidBy) ? (await living.getRhythm(saidBy))?.timeZone : undefined)
+  return own?.timeZone ?? (saidBy ? await speakerZone(living, saidBy) : undefined)
+}
+
+/** Someone with no friend record goes by a handle, which has no rhythm. */
+export async function speakerZone(living: LivingStore, id: string): Promise<string | undefined> {
+  return id !== AGENT && isSafeRecordId(id) ? (await living.getRhythm(id))?.timeZone : undefined
 }
 
 /** Whether it is a day with no time, such as 2026-12-22. */
 export const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
 
-/** The last day something held, where they are. Without a time zone, 11 hours before midnight anywhere from Hawaii to New Zealand is still that day. */
+/** The day a whole-day end names: "2026-12-22", or its last minute in UTC, which a model often writes for it. */
+export function wholeDay(value: unknown): string | undefined {
+  return isDay(value) || (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T23:59(:59(\.\d+)?)?Z$/.test(value.trim())) ? value.trim().slice(0, 10) : undefined
+}
+
+/** Whether one is over before the other begins, so they are two things and not one said again. */
+export function apart(a: Pick<Impression, "validFrom" | "validUntil">, b: Pick<Impression, "validFrom" | "validUntil">): boolean {
+  const before = (x: typeof a, y: typeof a) => x.validUntil !== undefined && y.validFrom !== undefined && x.validUntil <= y.validFrom
+  return before(a, b) || before(b, a)
+}
+
+/** The last day something held, where they are: "Dec 20". An end that isn't a whole day gives its time when no time zone is known. */
 function lastDayHeld(validUntil: string, zone?: string): string {
-  const end = Date.parse(validUntil)
-  return zone && !validUntil.endsWith("T00:00:00.000Z") ? dayIn(new Date(end - 1), zone) : dayIn(new Date(end - 11 * 3_600_000), "UTC")
+  if (validUntil.endsWith("T00:00:00.000Z")) return shortDate(lastDay(validUntil))
+  return zone ? shortDate(dayIn(new Date(Date.parse(validUntil) - 1), zone)) : `${shortDate(validUntil)}, ${validUntil.slice(11, 16)} UTC`
 }
 
 async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
@@ -259,7 +274,7 @@ async function askedLine(item: ImpressionView, names: (id: string) => Promise<st
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
   if (where) return `${label}: ${await describeImpression(item, names, now)}`
   const last = item.validUntil && lastDayHeld(item.validUntil, zone)
-  const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${shortDate(last)}` : ""
+  const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${last}` : ""
   return `${label}${span}: ${item.text}`
 }
 
@@ -487,7 +502,11 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const quote = input.evidence ? await quoteOf(living, input.evidence.room, input.evidence.observationId) : undefined
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
   // What someone asks for today holds until midnight where they are.
-  const until = validUntil && ofTheirs(kind) && isDay(input.until) ? endOfDay(input.until.trim(), (await zoneOf(living, input.about, who.saidBy)) ?? "UTC") : validUntil
+  const zone = await zoneOf(living, input.about, who.saidBy)
+  const day = ofTheirs(kind) ? wholeDay(input.until) : undefined
+  let until = day ? endOfDay(day, zone ?? "UTC") : validUntil
+  // With no time zone known, a day just over in UTC can still be today where they are.
+  if (day && !zone && until! <= now.toISOString() && now.getTime() - Date.parse(until!) < 12 * 3_600_000) until = endOfDay(dayIn(now, "UTC"), "UTC")
   const extra: Partial<Impression> = {
     ...(who.saidBy ? { saidBy: who.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
@@ -505,6 +524,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
       sameText(impression.text, text) &&
       impression.saidBy === who.saidBy &&
       (inSpan(impression, now) || upcoming(impression, now)) &&
+      !(ofTheirs(kind) && apart(impression, extra)) &&
       (where || isWhereKind(impression.kind) ? impression.kind === kind && impression.with === withId : true),
   )
   // Said again or in new words, a limit stays secret, and one that wasn't is judged anew, unless they say which.
@@ -538,7 +558,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const names = await nameLookup(friends)
   const subjectName = await nameSubject(input.about, names)
   const result = view(stored, now)
-  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, await zoneOf(living, input.about))}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, zone)}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 
@@ -576,7 +596,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
-  const last = item.validUntil && shortDate(ofTheirs(item.kind) ? lastDayHeld(item.validUntil, zone) : lastDay(item.validUntil))
+  const last = item.validUntil && (ofTheirs(item.kind) ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
   const span =
     item.validFrom && last ? `, ${shortDate(item.validFrom)} to ${last}`
     : last ? `, until ${last}`

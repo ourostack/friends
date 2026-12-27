@@ -106,7 +106,7 @@ export function latest(evidence: Evidence[]): Evidence[] {
 
 /** When someone said that what this rested on is over, if they did. Before `over`, only its evidence told. */
 /** When someone said it was over, if they did. */
-export const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
+const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
 const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
