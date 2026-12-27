@@ -94,7 +94,7 @@ type GoneLine = ForgottenImpression | LetGoImpression
 
 const isImpression = (line: ImpressionLine): line is Impression => "text" in line
 const isShare = (item: Impression) => item.source === "shared_location"
-const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
+export const rootOf = (line: { id: string; of?: string }) => line.of ?? line.id
 const lastTouched = (item: Impression) => later(item.lastConfirmedAt, item.lastContradictedAt)!
 const newestFirst = (a: Impression, b: Impression) => order(lastTouched(b), lastTouched(a)) || byText(a, b)
 
@@ -111,7 +111,7 @@ const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source,
   JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other])
 
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
-const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
+export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
 
 /** Names a version of one impression among all of them. */
 const keyOf = (item: Impression) => `${rootOf(item)} ${versionOf(item)}`
@@ -248,13 +248,17 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   const kept = joined.filter((item) => !isShare(item) || item === share)
 
   const taken = new Set(forgotten.map((line) => line.id))
+  const split = new Set(gone.map((line) => line.of))
   const named = new Map<Impression, Impression>()
   for (const item of [...kept].sort(newestFirst)) {
     const own = { ...item }
     for (let n = 1; taken.has(own.id); n++) Object.assign(own, { id: `${rootOf(item)}-${versionOf(item)}${n > 1 ? `-${n}` : ""}`, of: rootOf(item) })
+    if (own.of) split.add(own.of)
     taken.add(own.id)
     named.set(item, own)
   }
+  // An old caller may still have the original id after someone lifted the other wording.
+  for (const item of named.values()) if (split.has(item.id)) item.split = true
   return { impressions: kept.map((item) => named.get(item)!), gone }
 }
 

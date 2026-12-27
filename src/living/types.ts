@@ -124,6 +124,8 @@ export interface Impression {
   since?: string
   /** The impression this was a version of, when two copies changed one differently and both stayed. */
   of?: string
+  /** The original id has named more than one wording, even if the others have since gone. */
+  split?: true
   evidence: Evidence[]
 }
 

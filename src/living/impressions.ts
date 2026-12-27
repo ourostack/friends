@@ -9,7 +9,7 @@ import { bandOf, confirm, inSpan, movedOn, startStrength, strengthAt, upcoming }
 import { resolveParty } from "./observe"
 import { isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
-import { latest, shortHash, subjectKey } from "./join"
+import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT } from "./types"
@@ -17,6 +17,8 @@ import { isWhereKind } from "./kinds"
 
 export interface ImpressionView {
   id: string
+  /** Pass with the id to change these words. Preferences on a friend record have no impression version. */
+  version?: string
   kind: ImpressionKind
   text: string
   basis: ImpressionBasis
@@ -41,6 +43,13 @@ export interface ImpressionView {
 
 export type Refusal = { ok: false; status: "invalid" | "not_found" | "refused"; message: string }
 
+type Stale = {
+  ok: false
+  status: "stale"
+  message: string
+  choices: (Pick<Impression, "id" | "text" | "saidBy" | "validFrom" | "validUntil"> & { version: string })[]
+}
+
 export const IMPRESSION_KINDS: readonly ImpressionKind[] = ["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit"]
 const KINDS: ReadonlySet<string> = new Set<ImpressionKind>(IMPRESSION_KINDS)
 
@@ -56,6 +65,7 @@ export function view(impression: Impression, now: Date): ImpressionView {
   const strength = strengthAt(impression, now)
   return {
     id: impression.id,
+    version: versionOf(impression),
     kind: impression.kind,
     text: impression.text,
     basis: impression.basis,
@@ -111,17 +121,17 @@ type Act = "see" | "change" | "forget_all"
  * is secret, or not known not to be, they also see and change only what they said themselves and what you learned in
  * rooms they spoke in, since the rest can give away what it keeps. Whoever said something about someone else: that.
  * Anyone else is refused. */
-async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, act: Act): Promise<Refusal | ((item: { id: string; saidBy?: PartyRef }) => boolean)> {
+async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, act: Act, current?: Impression[]): Promise<Refusal | ((item: { id: string; saidBy?: PartyRef }) => boolean)> {
   const asker = askedBy === undefined ? AGENT : await resolveParty(friends, askedBy)
   if (asker === AGENT) return () => true
-  const all = await living.getImpressions(subject)
+  const all = current ?? await living.getImpressions(subject)
   if ("person" in subject && asker !== subject.person) {
     if (act !== "forget_all" && all.some((item) => item.saidBy === asker)) return (item) => item.saidBy === asker
     return { ok: false, status: "refused", message: "what the agent thinks of someone is theirs to ask about: only that person can see or change it" }
   }
   const theirRooms = new Set((await living.listRooms()).filter((room) => room.observations.some((o) => o.from === asker)).map((room) => room.id))
   if ("room" in subject && !theirRooms.has(subject.room)) return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
-  const limits = (await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker && (inSpan(item, now) || upcoming(item, now)))
+  const limits = ("person" in subject ? all : await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker && (inSpan(item, now) || upcoming(item, now)))
   const safe = (item: Impression) => item.saidBy === asker || (!item.saidBy && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
   const guarded = act !== "forget_all" && limits.some((item) => item.secret !== false) ? all.filter((item) => !safe(item)) : []
   const held = new Set([...guarded, ...(act === "see" ? [] : limits)].map((item) => item.id))
@@ -164,7 +174,57 @@ export function sameText(a: string, b: string): boolean {
 }
 
 /** Two that say one thing, as when two copies of the agent each heard it. */
-const saysSame = (a: Impression, b: Impression) => a.kind === b.kind && a.saidBy === b.saidBy && a.with === b.with && sameText(a.text, b.text)
+const saysSame = (a: Impression, b: Impression) => rootOf(a) !== rootOf(b) && a.kind === b.kind && a.saidBy === b.saidBy && a.with === b.with && sameText(a.text, b.text)
+
+/** A saved id may now name another copy's wording. Offer only the versions this caller can change, never their evidence. */
+function stale(list: Impression[], held: Impression[], root: string, action: "correct" | "forget"): Stale | Refusal {
+  const family = list.filter((item) => rootOf(item) === root)
+  if (!family.length) return { ok: false, status: "not_found", message: `no impression '${root}' about this subject; call impressions to see their ids` }
+  const choices = family.filter((item) => !held.includes(item)).map((item) => ({
+    id: item.id, version: versionOf(item), text: item.text, ...pick(item, ["saidBy", "validFrom", "validUntil"]),
+  }))
+  if (!choices.length) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
+  const field = action === "correct" ? "replaces" : "impression"
+  return { ok: false, status: "stale", message: `I couldn't match that id to the words you saw. Nothing changed. Pick the wording you meant from choices and call ${action} again with its id as ${field} and its version.`, choices }
+}
+
+function invalidTarget(id?: string, version?: string): Refusal | undefined {
+  const missing = (value: string) => typeof value !== "string" || !value.trim()
+  if ((id !== undefined && missing(id)) || (version !== undefined && (!id || missing(version)))) {
+    return { ok: false, status: "invalid", message: "Call impressions and pass the id and version from the same entry. Neither can be blank." }
+  }
+}
+
+async function prepareEdit(friends: FriendStore, living: LivingStore, input: { about: Subject; askedBy?: string; version?: string }, now: Date, action: "correct" | "forget", id?: string) {
+  const { about, askedBy, version } = input
+  const current = await living.getImpressions(about)
+  const may = await mayAccess(friends, living, about, askedBy, now, action === "forget" && !id ? "forget_all" : "change", current)
+  if (action === "forget" && typeof may !== "function") return may
+  const held = current.filter((item) => typeof may !== "function" || !may(item))
+  const named = current.find((item) => item.id === id)
+  if (id) {
+    const split = named?.split || named?.of || current.some((item) => item.of === id)
+    if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action)
+  }
+
+  // Access, duplicate detection and the evidence to erase all depend on the same snapshot.
+  const snapshot = named && JSON.stringify(current)
+  const update = async (change: (list: Impression[]) => Impression[]) => {
+    let moved: string | undefined
+    const saved = await living.updateImpressions(about, (list) => {
+      if (named && JSON.stringify(list) !== snapshot) {
+        moved = rootOf(named)
+        return list
+      }
+      return change(list)
+    })
+    if (!moved) return saved
+    const allowed = await mayAccess(friends, living, about, askedBy, now, "change", saved)
+    if (typeof allowed !== "function") return allowed
+    return stale(saved, saved.filter((item) => !allowed(item)), moved, action)
+  }
+  return { current, named, held, update }
+}
 
 /** The same for the same words out of the same message, so what two copies of the agent both learned is one impression. */
 function impressionId({ about, kind, text, evidence }: { about: Subject; kind: ImpressionKind; text: string; evidence: Evidence[] }): string {
@@ -212,6 +272,8 @@ export interface CorrectInput {
   kind?: CorrectKind
   /** The impression this replaces, when they are correcting one. */
   replaces?: string
+  /** The version read with replaces. Required after copies have split the impression. */
+  version?: string
   /** Who said it, when it is a person: the subject themselves, or (trust friend or family) someone telling you about them. */
   askedBy?: string
   /** A relation's other person: a friend id. */
@@ -233,6 +295,7 @@ export interface ClockCorrection {
 export type CorrectResult =
   | { ok: true; status: "corrected" | "confirmed" | "added"; before?: ImpressionView; after: ImpressionView; saved: string }
   | { ok: true; status: "corrected"; clock: { before: ClockCorrection; after: ClockCorrection } }
+  | Stale
   | Refusal
 
 export const TELLS_ABOUT_OTHERS: ReadonlySet<string> = new Set(["friend", "family"])
@@ -268,6 +331,8 @@ export function lastDay(validUntil: string): string {
 /** Someone's word for what is true becomes a stated impression: strong, and slow to fade or (a relation, a limit, a
  * span) not fading at all. The impression it replaces goes. */
 export async function correctImpression(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
+  const invalid = invalidTarget(input.replaces, input.version)
+  if (invalid) return invalid
   const text = typeof input.text === "string" ? input.text.trim() : ""
   if (text === "") return { ok: false, status: "invalid", message: "text is required: what is true, in their words" }
   if (input.kind !== undefined && !isImpressionKind(input.kind) && input.kind !== "time_zone") {
@@ -283,16 +348,14 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if ("ok" in who) return who
   const now = input.now ?? new Date()
   if (input.kind === "time_zone") {
+    if (input.replaces) return { ok: false, status: "invalid", message: "a time zone does not replace an impression; omit replaces and version" }
     if (who.aboutOther) return { ok: false, status: "refused", message: "someone's time zone is theirs to set: only they, or a sense on their device, can say it" }
     return correctClock(living, input.about, text, now)
   }
-  const current = await living.getImpressions(input.about)
-  const replaced = input.replaces ? current.find((impression) => impression.id === input.replaces) : undefined
-  if (input.replaces && !replaced) return { ok: false, status: "not_found", message: `no impression '${input.replaces}' about this subject; call impressions to see their ids` }
-  const may = await mayAccess(friends, living, input.about, input.askedBy, now, "change")
-  const held = current.filter((impression) => typeof may !== "function" || !may(impression))
+  const edit = await prepareEdit(friends, living, input, now, "correct", input.replaces)
+  if ("ok" in edit) return edit
+  const { current, named: replaced, held } = edit
   const heldIds = new Set(held.map((impression) => impression.id))
-  if (replaced && heldIds.has(replaced.id)) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
   const kind = input.kind ?? replaced?.kind ?? (input.secret === undefined ? "trait" : "limit")
   let withId: string | undefined
   if (kind === "relation") {
@@ -314,7 +377,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const where = isWhereKind(kind)
   const same = current.find(
     (impression) =>
-      impression !== replaced &&
+      (!replaced || rootOf(impression) !== rootOf(replaced)) &&
       !impression.doneAt &&
       sameText(impression.text, text) &&
       impression.saidBy === who.saidBy &&
@@ -336,15 +399,20 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     if (kind === "limit" && replaced?.kind === "limit") after.id = replaced.id
     status = replaced ? "corrected" : "added"
   }
-  await living.updateImpressions(input.about, (list) => [
+  const written = await edit.update((list) => [
     ...list.filter((impression) => impression.id !== after.id && !(replaced && (impression.id === replaced.id || (saysSame(impression, replaced) && !heldIds.has(impression.id))))),
     after,
   ])
+  if (!Array.isArray(written)) return written
+  // The store adds the replaced version to the history, which changes the version we must return.
+  const stored = written.find((item) => item.id === after.id || (item.of === after.id && item.text === after.text && !current.some((old) => old.id === item.id)))
+  if (!stored) return { ok: false, status: "not_found", message: "The corrected impression is no longer there. Call impressions to see what remains." }
   emitNervesEvent({ component: "friends", event: "friends.impression_corrected", message: "corrected an impression", meta: { status, kind } })
   const names = await nameLookup(friends)
   const subjectName = "person" in input.about ? await names(input.about.person) : `room ${input.about.room}`
-  const saved = `Saved: ${subjectName}: ${await describeImpression(view(after, now), names, now)}. Private to you.`
-  return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: view(after, now), saved }
+  const result = view(stored, now)
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now)}. Private to you.`
+  return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 
 /** A friend's name by id, cached for one call. */
@@ -416,28 +484,30 @@ export interface ForgetInput {
   about: Subject
   /** One impression; omit to forget everything about the subject. */
   impression?: string
+  /** The version read with impression. Required after copies have split the impression. */
+  version?: string
   askedBy?: string
   now?: Date
 }
 
 export type ForgetResult =
   | { ok: true; status: "forgotten"; impressions: number; observations: number; stays: string }
+  | Stale
   | Refusal
 
 /** Forget one impression and the observations behind it, or everything about a person (their impressions and what
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
 export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
+  const invalid = invalidTarget(input.impression, input.version)
+  if (invalid) return invalid
   const now = input.now ?? new Date()
-  const current = await living.getImpressions(input.about)
-  // Whoever said something about someone else can take back that one thing: "you can text Vera now".
-  const may = await mayAccess(friends, living, input.about, input.askedBy, now, input.impression ? "change" : "forget_all")
-  if (typeof may !== "function") return may
-  const named = current.find((impression) => impression.id === input.impression)
-  const asked = input.impression ? current.filter((impression) => named && (impression === named || saysSame(impression, named))) : current
-  if (input.impression && asked.length === 0) return { ok: false, status: "not_found", message: `no impression '${input.impression}' about this subject; call impressions to see their ids` }
-  const doomed = asked.filter(may)
-  const held = current.filter((impression) => !may(impression))
-  if (input.impression && doomed.length === 0) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
+  const edit = await prepareEdit(friends, living, input, now, "forget", input.impression)
+  if ("ok" in edit) return edit
+  const { current, named, held } = edit
+  const doomed = current.filter((item) => !held.includes(item) && (!named || item === named || saysSame(item, named)))
+  const doomedIds = new Set(doomed.map((impression) => impression.id))
+  const written = await edit.update((list) => list.filter((impression) => !doomedIds.has(impression.id)))
+  if (!Array.isArray(written)) return written
 
   // The observations to drop, by room.
   const drop = new Map<string, Set<string>>()
@@ -470,8 +540,6 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id))
     }
   }
-  const doomedIds = new Set(doomed.map((impression) => impression.id))
-  await living.updateImpressions(input.about, (list) => list.filter((impression) => !doomedIds.has(impression.id)))
   for (const [room, ids] of drop) await living.noteForgotten?.({ room, observations: [...ids] })
   if (!input.impression) {
     const keepsLimits = input.askedBy !== undefined && (await resolveParty(friends, input.askedBy)) !== AGENT

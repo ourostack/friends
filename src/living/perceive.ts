@@ -26,6 +26,7 @@ const WORLD: Partial<Record<ImpressionView["kind"], string>> = { works_on: "work
 
 export interface PerceivedImpression {
   id: string
+  version?: string
   band: ImpressionView["band"]
   basis: ImpressionView["basis"]
   kind: ImpressionView["kind"]
@@ -80,7 +81,7 @@ export interface PerceiveInput {
 }
 
 function brief(view: ImpressionView): PerceivedImpression {
-  return { id: view.id, band: view.band, basis: view.basis, kind: view.kind, text: view.text }
+  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text }
 }
 
 function line(item: PerceivedImpression): string {
