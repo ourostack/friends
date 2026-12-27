@@ -132,7 +132,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
       const observation: Observation = {
         id: observationId(from, event, observations),
         at,
-        ...toldAfter(at, observations, log),
+        ...toldAfter(at, now, observations, log),
         type: event.type,
         from,
         ...(to && to.length > 0 ? { to } : {}),

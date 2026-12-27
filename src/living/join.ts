@@ -338,7 +338,7 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
     // Marked by its id as well, so that what quotes it can tell.
     if (over && !gone.has(line.id)) gone.set(line.id, over.forgotten)
     const known = observations.get(line.id)
-    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || byText(x, y))[0] : line)
+    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || order(toldAt(x), toldAt(y)) || byText(x, y))[0] : line)
   }
   const kept = [...observations.values()].filter((o) => !gone.has(o.id))
   return {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileLivingStore, correctImpression, forget, observe, reflect, restate } from "../index"
+import { FileLivingStore, correctImpression, forget, observe, perceive, reflect, restate } from "../index"
 import type { Impression, ObserveEvent } from "../index"
 import { newImpression } from "../living/impressions"
 import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
@@ -721,6 +721,32 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(61)) }, async () => "[]")
     await a.living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(0, -1) }))
     expect(await a.say([{ type: "message", from: "pat", text: "one from before", at: at(50) }], 62)).toMatchObject({ unreflected: 1 })
+  })
+
+  it("owes what one copy heard late, whatever another wrote before that without having heard it (#1066)", async () => {
+    const owed = async () => {
+      const picture = await perceive(a.friends, a.living, { room: ROOM, now: new Date(at(90)) })
+      return picture.ok && picture.now.owed.map((o) => o.quote)
+    }
+    const asked: ObserveEvent = { type: "message", from: "pat", text: "is the bridge open?", to: ["agent"], messageId: "m-1", at: at(62) }
+    await b.say([{ type: "message", from: "pat", text: "hello again", at: at(63) }], 63)
+    await a.say([{ type: "message", from: "agent", text: "morning all", at: at(65) }], 65)
+    await b.say([asked], 70)
+    expect(sync(a, b)).toEqual([])
+    expect(await owed()).toEqual(["is the bridge open?"])
+    await a.say([{ type: "message", from: "agent", text: "it is", at: at(75) }], 75)
+    expect(await owed()).toEqual([])
+  })
+
+  it("doesn't owe what one copy heard in time and answered, when the other heard it late (#1066)", async () => {
+    const asked: ObserveEvent = { type: "message", from: "pat", text: "is the bridge open?", to: ["agent"], messageId: "m-1", at: at(62) }
+    await a.say([asked], 62)
+    await a.say([{ type: "message", from: "agent", text: "it is", at: at(64) }], 64)
+    await b.say([{ type: "message", from: "pat", text: "hello again", at: at(66) }], 66)
+    await b.say([asked], 70)
+    expect(sync(a, b)).toEqual([])
+    const picture = await perceive(a.friends, a.living, { room: ROOM, now: new Date(at(90)) })
+    expect(picture.ok && picture.now.owed).toEqual([])
   })
 
   it("reads what the other copy heard before the last thing this one read", async () => {
