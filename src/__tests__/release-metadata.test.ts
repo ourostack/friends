@@ -3,11 +3,11 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.62"
+const expectedVersion = "0.1.0-alpha.63"
 const expectedChanges = [
-  "A message friends is told of late, with the time it was really sent, is owed until the agent writes or rests after being told of it (#1066). Before, one sent before the agent's last message looked answered. A reply that names a message answers it, whenever it was sent.",
-  "Reflection reads everything it is told of late, the agent's own messages too, however far back they were sent. An observation told out of order has told, its place in the order friends was told; read, briefed, briefedUntil and lastReflectedAt follow that order. A full room lets go of what it was told first.",
-  "For harnesses: pass at, the time a message was really sent, for every message, also one the agent read after it had written. A LivingStore of your own has to keep told.",
+  "Reflection closes a follow-up that something else settled, such as a plan called off or a question answered before the agent asked (#1065). Anyone's message can settle it, and overtakenBy keeps which message did. Before, it stayed open and the agent could still ask.",
+  "An agent can close one itself: observe takes an overtaken event with impressionId and the message that settled it (replyTo or text).",
+  "Needs Ouro 2.0.2 or later. A LivingStore of your own has to keep overtakenBy.",
 ]
 
 describe("release metadata", () => {
