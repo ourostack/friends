@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "../observability"
+import { isSafeRecordId } from "../util/safe-id"
 import type { FriendStore } from "../store"
 import { bandOf, confirm, inSpan, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
@@ -239,7 +240,8 @@ export async function askImpressions(
 /** The time zone a day is meant in: of whom or where it is about, or else of whoever said it. */
 export async function zoneOf(living: LivingStore, about: Subject, saidBy?: string): Promise<string | undefined> {
   const own = "person" in about ? await living.getRhythm(about.person) : await living.getRoom(about.room)
-  return own?.timeZone ?? (saidBy && saidBy !== AGENT ? (await living.getRhythm(saidBy))?.timeZone : undefined)
+  // Someone with no friend record goes by a handle, which has no rhythm.
+  return own?.timeZone ?? (saidBy && saidBy !== AGENT && isSafeRecordId(saidBy) ? (await living.getRhythm(saidBy))?.timeZone : undefined)
 }
 
 /** Whether it is a day with no time, such as 2026-12-22. */

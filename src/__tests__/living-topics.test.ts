@@ -39,7 +39,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const heard = async (room: string, from: string, text: string, now = T0) => {
   const events: ObserveEvent[] = [{ type: "message", from, text, at: now.toISOString() }]
-  const r = await observe(friends, living, { room, kind: room === CHAT ? "direct" : "group", events, now })
+  const r = await observe(friends, living, { room: { id: room, kind: room === CHAT ? "direct" : "group" }, events, now })
   if (!r.ok) throw new Error(r.message)
   return [{ room, observationId: r.recorded[0] }]
 }
