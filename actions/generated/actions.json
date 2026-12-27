@@ -1,5 +1,5 @@
 {
-  "generator": "ouro-actions 1.17.7",
+  "generator": "ouro-actions 1.17.8",
   "set": "friends",
   "tool": "friends-mcp",
   "actions": [
