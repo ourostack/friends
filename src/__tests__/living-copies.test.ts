@@ -743,7 +743,8 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await a.say([asked], 62)
     await a.say([{ type: "message", from: "agent", text: "it is", at: at(64) }], 64)
     await b.say([{ type: "message", from: "pat", text: "hello again", at: at(66) }], 66)
-    await b.say([asked], 70)
+    // The other's harness gives it a slightly earlier time.
+    await b.say([{ ...asked, at: at(61) }], 70)
     expect(sync(a, b)).toEqual([])
     const picture = await perceive(a.friends, a.living, { room: ROOM, now: new Date(at(90)) })
     expect(picture.ok && picture.now.owed).toEqual([])
