@@ -219,7 +219,7 @@ export async function askImpressions(
     const zone = await zoneOf(living, about)
     for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
       if (topic && !onTopic(item, topic)) {
-        if (item.topic) others.set(item.topic.toLowerCase(), item.topic)
+        if (item.topic) others.set(item.topic.toLowerCase(), others.get(item.topic.toLowerCase()) ?? item.topic)
         else if (ofTheirs(item.kind)) untold += 1
         continue
       }

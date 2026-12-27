@@ -195,7 +195,8 @@ describe("what someone said about one topic", () => {
 
     for (const text of ["no greeting", "drop greetings", "greetings are not needed"]) {
       await living.updateImpressions(NORA, () => [])
-      await think(CHAT, [like(always, undefined, text), like(once, "2026-12-20")])
+      const today = await heard(CHAT, "nora", `skip the greeting this time, ${text}`)
+      await think(CHAT, [like(always, undefined, text), like(today, "2026-12-20")])
       const ids = (await living.getImpressions(NORA)).map((i) => i.id)
       expect(await think(CHAT, [{ op: "merge", impressions: ids, text: "never use a greeting" }])).toMatchObject({ applied: { merged: 1 } })
       expect(await holdsNow()).toEqual(["always"])
