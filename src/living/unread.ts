@@ -7,12 +7,13 @@ import type { Observation, RoomLog } from "./types"
 /** Where it comes in the order friends was told. */
 export const toldAt = (o: Observation): string => o.told ?? o.at
 
-/** For an observation being added: its place after all that was told before, unless its own time says so already. */
-export function toldAfter(at: string, observations: readonly Observation[], room: Partial<RoomLog> = {}): { told?: string } {
+/** For an observation being added: its place after all that was told before, unless its own time says so already. It's
+ * when friends was told, so that what another copy wrote before that doesn't count as an answer to it. */
+export function toldAfter(at: string, now: Date, observations: readonly Observation[], room: Partial<RoomLog> = {}): { told?: string } {
   const { lastReflectedAt = "", briefedUntil = "", read = {}, briefed = {} } = room
   // The marks count too: what they were taken from can be forgotten since.
   const last = [lastReflectedAt, briefedUntil, ...Object.values(read), ...Object.values(briefed), ...observations.map(toldAt)].reduce((a, b) => (a > b ? a : b))
-  return at > last ? {} : { told: new Date(Date.parse(last) + 1).toISOString() }
+  return at > last ? {} : { told: new Date(Math.max(Date.parse(last) + 1, now.getTime())).toISOString() }
 }
 
 /** A room's observations no pass has read, in the order they were told. */

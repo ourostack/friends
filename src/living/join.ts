@@ -143,7 +143,8 @@ function joinCopies(all: readonly Impression[]): Impression {
   const contradictions = Math.max(...sorted.map((item) => item.contradictions ?? 0))
   if (contradictions > 0) joined.contradictions = contradictions
   const closed = sorted.filter((item) => item.doneAt).sort(firstClosed)[0]
-  if (closed) Object.assign(joined, closingOf(closed))
+  // A limit that ruled it out on any copy still keeps it from being written again.
+  if (closed) Object.assign(joined, closingOf(closed), { ruledOutBy: closed.ruledOutBy ?? sorted.flatMap((item) => item.ruledOutBy ?? []).sort()[0] })
   const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
   const since = sorted.map((item) => item.since).reduce(later, undefined)
   if (since) joined.since = since
@@ -340,7 +341,7 @@ export function joinRoom(lines: readonly RoomLine[], wiped: readonly Wiped[] = [
     // Marked by its id as well, so that what quotes it can tell.
     if (over && !gone.has(line.id)) gone.set(line.id, over.forgotten)
     const known = observations.get(line.id)
-    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || byText(x, y))[0] : line)
+    observations.set(line.id, known ? [known, line].sort((x, y) => order(x.at, y.at) || order(toldAt(x), toldAt(y)) || byText(x, y))[0] : line)
   }
   const kept = [...observations.values()].filter((o) => !gone.has(o.id))
   return {
