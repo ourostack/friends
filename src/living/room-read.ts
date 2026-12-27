@@ -163,12 +163,19 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
   const own = log.filter((o) => o.from === AGENT && (o.type === "message" || o.type === "rest"))
   const lastOwn = own.at(-1)
   const named = new Set(own.map((mine) => target(mine, log)))
-  // From the latest back: one the agent wrote after, having been told of it before, is one it had read.
+  const listed = new Set(own.flatMap((mine) => mine.read ?? []))
+  const had = (o: Observation) => named.has(o) || listed.has(o.id) || (o.messageId !== undefined && listed.has(o.messageId))
+  // From the latest back: one the agent wrote after, having been told of it before, is one it had read, unless what it
+  // wrote lists what it had read. A message without an id of its own can't be listed, so it always goes by the order.
   const owed: Observation[] = []
   let read = ""
+  let wrote = ""
   for (const o of [...log].reverse()) {
-    if (o.from === AGENT && toldAt(o) > read && (o.type === "message" || o.type === "rest")) read = toldAt(o)
-    if (o.type === "message" && o.from !== AGENT && toldAt(o) > read && !named.has(o) && addressing(o, log, selfName, kind) === "you") owed.unshift(o)
+    if (o.from === AGENT && (o.type === "message" || o.type === "rest")) {
+      if (toldAt(o) > wrote) wrote = toldAt(o)
+      if (!o.read && toldAt(o) > read) read = toldAt(o)
+    }
+    if (o.type === "message" && o.from !== AGENT && toldAt(o) > (o.messageId ? read : wrote) && !had(o) && addressing(o, log, selfName, kind) === "you") owed.unshift(o)
   }
   const addressed = last.from === AGENT ? undefined : addressing(last, log, selfName, kind)
   const replied = target(last, log)

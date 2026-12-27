@@ -27,6 +27,10 @@ export interface ObserveEvent {
   from: string
   to?: string[]
   replyTo?: string
+  /** For the agent's own message or rest: every message it had read by then, by `messageId` or observation id. Of the
+   * messages with a `messageId`, it then answers those alone, whatever order friends is told in, and one left out stays
+   * owed. Without it, or for a message with no `messageId`, it answers all that friends was told of before it. */
+  read?: string[]
   messageId?: string
   text?: string
   reaction?: string
@@ -91,6 +95,8 @@ function checkEvent(event: ObserveEvent, index: number): string | null {
   if (typeof event.from !== "string" || event.from.trim() === "") return `${where}.from must name who did it: agent, a friend id or provider:externalId`
   if (event.at !== undefined && Number.isNaN(Date.parse(event.at))) return `${where}.at must be an ISO time`
   if (event.to !== undefined && (!Array.isArray(event.to) || event.to.some((to) => typeof to !== "string"))) return `${where}.to must be a list of parties`
+  if (event.read !== undefined && (!Array.isArray(event.read) || event.read.some((id) => typeof id !== "string" || !id))) return `${where}.read must be a list of message ids`
+  if (event.read !== undefined && (event.from.trim() !== AGENT || (event.type !== "message" && event.type !== "rest"))) return `${where}.read goes with the agent's own message or rest: what it had read by then`
   if (event.type === "reaction" && (typeof event.reaction !== "string" || !event.replyTo)) return `${where} is a reaction: give reaction and replyTo`
   if (event.timeZone !== undefined && (typeof event.timeZone !== "string" || !isTimeZone(event.timeZone))) return `${where}.timeZone must be an IANA time zone such as America/Los_Angeles`
   if (event.type === "followed_up" && typeof event.impressionId !== "string") return `${where} is followed_up: give the follow-up's impressionId`
@@ -144,6 +150,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
         from,
         ...(to && to.length > 0 ? { to } : {}),
         ...(event.replyTo ? { replyTo: event.replyTo } : {}),
+        ...(event.read ? { read: event.read } : {}),
         ...(event.messageId ? { messageId: event.messageId } : {}),
         ...(typeof event.text === "string" && event.text.trim() ? { text: coarsen(event.text.trim()).slice(0, QUOTE_LIMIT) } : {}),
         ...(event.reaction ? { reaction: event.reaction } : {}),
