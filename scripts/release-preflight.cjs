@@ -209,22 +209,31 @@ function assessRecordFormat(base, head) {
   const [before, now] = [oldest(base), oldest(head)]
   if (!now) return { ok: false, message: 'engines["ouro-v2"] in package.json must be one plain range, such as ">=2.0.0"' }
   if (before && semver.lt(now, before)) {
-    return { ok: false, message: `engines["ouro-v2"] would go lower, from >=${before} to >=${now}; an Ouro that old may not read what is already on disk` }
+    return { ok: false, message: `engines["ouro-v2"] would go lower, from >=${before} to >=${now}; an Ouro that old may not read what is already on disk. If you didn't lower it, merge main first` }
   }
   if (before && now === before && !isDeepStrictEqual(base.format, head.format)) {
     return {
       ok: false,
       message:
         `record-format.json changed, so this release writes records an older Ouro may not read: raise engines["ouro-v2"] above >=${before}, ` +
-        "to the oldest Ouro release that reads them (the newest one if they all do), in package.json and package-lock.json",
+        "to the oldest Ouro release that reads them, in package.json and package-lock.json. If every release does, name the newest. If that is already " +
+        "the one named, name the next one: Ouro's updater waits until it is out",
     }
   }
   return { ok: true, message: `record format: pass (needs Ouro >=${now})` }
 }
 
+function readRecordFormat(packageRoot, readFileSyncImpl) {
+  try {
+    return readJson(path.join(packageRoot, "record-format.json"), readFileSyncImpl)
+  } catch (error) {
+    throw new Error(`could not read record-format.json (npx vitest run src/__tests__/record-format.test.ts -u writes it): ${error.message}`)
+  }
+}
+
 /** A JSON file as it was on the base branch, or null when it had none. */
 function readJsonAt(baseRef, file, execSyncImpl) {
-  const found = execSyncImpl(`git ls-tree --name-only ${shellQuote(baseRef)} -- ${shellQuote(file)}`, { encoding: "utf-8" }).trim()
+  const found = execSyncImpl(`git ls-tree --full-tree --name-only ${shellQuote(baseRef)} -- ${shellQuote(file)}`, { encoding: "utf-8" }).trim()
   return found ? JSON.parse(execSyncImpl(`git show ${shellQuote(`${baseRef}:${file}`)}`, { encoding: "utf-8" })) : null
 }
 
@@ -281,7 +290,7 @@ function runReleasePreflight(options = {}, deps = {}) {
 
   const recordFormatResult = assessRecordFormat(
     { packageJson: readJsonAt(baseRef, "package.json", execSyncImpl) ?? {}, format: readJsonAt(baseRef, "record-format.json", execSyncImpl) },
-    { packageJson, format: readJson(path.join(packageRoot, "record-format.json"), readFileSyncImpl) },
+    { packageJson, format: readRecordFormat(packageRoot, readFileSyncImpl) },
   )
   if (!recordFormatResult.ok) {
     errors.push(recordFormatResult.message)

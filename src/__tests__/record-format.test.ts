@@ -1,6 +1,6 @@
 // What a release writes to disk, kept in record-format.json so that a change to it shows. An older Ouro may not be able
 // to read a changed record, so the release preflight asks for a newer `engines["ouro-v2"]` when that file changes.
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -8,13 +8,13 @@ import { fileURLToPath } from "node:url"
 import * as ts from "typescript"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { FileRosterStore, openFileBundle, rostersDirFor } from "../index"
-import type { FriendRecord, Impression, MissionRecord } from "../index"
+import { FileRosterStore, openFileBundle, recordMission, rostersDirFor } from "../index"
+import type { FriendRecord, Impression, MissionRecord, NoteProvenance } from "../index"
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 const { assessRecordFormat } = createRequire(import.meta.url)(join(ROOT, "scripts/release-preflight.cjs"))
 
-/** Each kind of file, and the type of a record in it. */
+/** Each kind of file, and the type of a record in it. `_rhythms/<friendId>.json` has no type of its own: the samples show it. */
 const RECORDS: Record<string, [source: string, type: string]> = {
   "<id>.json": ["types.ts", "FriendRecord"],
   "_audit/control.jsonl": ["audit.ts", "ControlPlaneAuditRecord"],
@@ -24,7 +24,6 @@ const RECORDS: Record<string, [source: string, type: string]> = {
   "_living/forgotten.jsonl": ["living/join.ts", "Wiped"],
   "_living/state.jsonl": ["living/join.ts", "StateLine"],
   "_missions/<id>.json": ["types.ts", "MissionRecord"],
-  "_rhythms/<friendId>.json": ["living/types.ts", "PersonRhythm"],
   "_rhythms/<friendId>.jsonl": ["living/join.ts", "RhythmLine"],
   "_rooms/<room>.jsonl": ["living/join.ts", "RoomLine"],
   "_rosters/<accountId>.pin.json": ["roster-store.ts", "RosterPin"],
@@ -38,17 +37,17 @@ function shapes(): Record<string, unknown> {
   const checker = program.getTypeChecker()
   const shape = (type: ts.Type, within: ts.Type[]): unknown => {
     if (type.isUnion()) {
-      const members = type.types.map((member) => shape(member, within)).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
-      return { "one of": members }
+      // A field left out and one that is undefined are the same on disk.
+      const members = type.types.filter((member) => !(member.flags & ts.TypeFlags.Undefined)).map((member) => shape(member, within))
+      return members.length === 1 ? members[0] : { "one of": members.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) }
     }
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return checker.typeToString(type)
-    if (within.includes(type)) throw new Error(`${checker.typeToString(type)} holds itself, which shapes() can't write out`)
+    if (within.includes(type) || checker.isTupleType(type)) throw new Error(`shapes() can't write out ${checker.typeToString(type)}: it holds itself, or is a tuple`)
     const inner = [...within, type]
     if (checker.isArrayType(type)) return [shape(checker.getTypeArguments(type as ts.TypeReference)[0], inner)]
     const fields = checker.getPropertiesOfType(type).map((field) => {
       const optional = (field.flags & ts.SymbolFlags.Optional) !== 0
-      const own = checker.getTypeOfSymbol(field)
-      return [`${field.name}${optional ? "?" : ""}`, shape(optional ? checker.getNonNullableType(own) : own, inner)] as const
+      return [`${field.name}${optional ? "?" : ""}`, shape(checker.getTypeOfSymbol(field), inner)] as const
     })
     const keyed = checker.getIndexInfosOfType(type).map((info) => [`<${checker.typeToString(info.keyType)}>`, shape(info.type, inner)] as const)
     return Object.fromEntries([...fields, ...keyed].sort(([a], [b]) => (a < b ? -1 : 1)))
@@ -56,50 +55,94 @@ function shapes(): Record<string, unknown> {
   return Object.fromEntries(Object.entries(RECORDS).map(([file, [source, name]]) => {
     const declared = program.getSourceFile(join(ROOT, "src", source))!.statements
       .find((node): node is ts.InterfaceDeclaration | ts.TypeAliasDeclaration => (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) && node.name.text === name)
-    return [file, shape(checker.getTypeAtLocation(declared!.name), [])]
+    if (!declared) throw new Error(`no type ${name} in src/${source}: name the new one in RECORDS`)
+    return [file, shape(checker.getTypeAtLocation(declared.name), [])]
   }))
 }
 
 const NOW = "2026-01-02T03:04:05.000Z"
 
-/** The files themselves, from one made-up friend, room and mission: their names and how the text is laid out. */
-async function samples(): Promise<Record<string, string[]>> {
+const AGENT_B = { agentId: "agent-b", agentName: "B" }
+const PROVENANCE: NoteProvenance = { origin: "imported", importedAt: NOW, assertedBy: AGENT_B, source: { channel: "cli", sourceId: "s-1", observedAt: NOW, assertingFriendId: "sam" } }
+const TASK = { requestId: "r-1", summary: "book a hut", details: "for two", inputs: { nights: "2" } }
+const RESULT = { requestId: "r-1", summary: "booked", artifact: "a receipt", outputs: { price: "80" }, provenance: PROVENANCE }
+const IMPORTED = { value: "likes tea", importedAt: NOW, assertedBy: AGENT_B, originallyAssertedBy: AGENT_B }
+const OUTCOME = { missionId: "hike", result: "success" as const, timestamp: NOW, note: "went well" }
+
+/** A friend and a mission with every field they can have. */
+const FRIEND: FriendRecord = {
+  id: "pat", name: "Pat", role: "friend", trustLevel: "friend", admissionState: "active", initiativePolicy: "proactive", capabilityProfileId: "profile", kind: "agent",
+  relationshipPolicy: { schemaVersion: 1, version: 1, preferences: { tone: { value: "short", provenance: "stated", version: 1, source: "pat", expiresAt: NOW } } },
+  delegationGrant: { scope: "principal_commands", grantedAt: NOW, source: "owner" }, connections: [{ name: "Sam", relationship: "sibling" }],
+  externalIds: [{ provider: "aad", externalId: "pat@example.com", tenantId: "tenant", linkedAt: NOW }], tenantMemberships: ["tenant"], toolPreferences: { ado: "short" },
+  notes: { tea: { value: "likes tea", savedAt: NOW, provenance: PROVENANCE, shareable: true } }, importedNotes: { "agent-b": { tea: IMPORTED } },
+  importedExternalIds: [{ provider: "aad", externalId: "pat@example.org", tenantId: "tenant", assertedBy: AGENT_B, importedAt: NOW }],
+  importedOutcomes: { "agent-b": [{ ...OUTCOME, importedAt: NOW, assertedBy: AGENT_B }] }, trustReset: { at: NOW, reason: "did_changed", previousDid: "did:key:a", previousTrust: "friend" },
+  agentMeta: {
+    bundleName: "pat", familiarity: 1, sharedMissions: ["hike"], outcomes: [{ ...OUTCOME, provenance: PROVENANCE }],
+    identity: { did: "did:key:b", pinnedKey: "key", handle: "pat", pinnedAt: NOW },
+    a2a: { cardUrl: "https://example.com/card", endpointUrl: "https://example.com/a2a", agentId: "did:key:b", protocolVersion: "1", relay: { url: "https://example.com/relay", handle: "pat" }, did: "did:key:b" },
+    mailbox: { repo: "example/mailbox", selfOutboxAgentId: "pat" },
+  },
+  totalTokens: 1, createdAt: NOW, updatedAt: NOW, schemaVersion: 1,
+}
+const MISSION: MissionRecord = {
+  id: "mission", missionKey: "hike", title: "Hike", status: "active", participants: [AGENT_B], outcomes: [{ ...OUTCOME, provenance: PROVENANCE }],
+  learnings: { hut: { value: "closed on Mondays", savedAt: NOW, provenance: PROVENANCE, shareable: true } }, importedLearnings: { "agent-b": { hut: IMPORTED } },
+  coordination: { assignee: AGENT_B, assignedAt: NOW, log: [{ intent: "handoff", fromAgentId: "agent-b", note: "yours", proposedAssignee: AGENT_B, at: NOW, provenance: PROVENANCE }] },
+  delegations: { "r-1": { task: TASK, assignee: AGENT_B, provenance: PROVENANCE } }, importedDelegations: { "agent-b": { "r-1": { task: TASK, provenance: PROVENANCE } } },
+  results: { "r-1": RESULT }, importedResults: { "agent-b": { "r-1": RESULT } }, createdAt: NOW, updatedAt: NOW, schemaVersion: 1,
+}
+
+/** The files themselves, for made-up friends, rooms and missions: their names and how the text is laid out. Some records
+ * are given whole, and some friends makes itself. */
+async function samples(root: string): Promise<Record<string, string[]>> {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) })
-  const dir = join(mkdtempSync(join(tmpdir(), "record-format-")), "friends")
+  const dir = join(root, "friends")
   const { store, grants, missions, audit, living } = openFileBundle(dir)
-  const friend: FriendRecord = { id: "pat", name: "Pat", trustLevel: "friend", externalIds: [], tenantMemberships: [], toolPreferences: {}, notes: { tea: { value: "likes tea", savedAt: NOW } }, totalTokens: 0, createdAt: NOW, updatedAt: NOW, schemaVersion: 1 }
-  await store.put("pat", friend)
-  await store.claimExternalId({ externalId: { provider: "local", externalId: "pat", linkedAt: NOW }, target: { kind: "link", friendId: "pat" } })
-  await grants.put("grant", { id: "grant", subjectKey: "pat", recipientAgentId: "agent-b", scope: "name", grantedAt: NOW })
-  await missions.put("mission", { id: "mission", missionKey: "hike", title: "Hike", status: "active", participants: [], outcomes: [], learnings: {}, createdAt: NOW, updatedAt: NOW, schemaVersion: 1 } satisfies MissionRecord)
-  await audit.append({ action: "set_trust", targetId: "pat", level: "friend", actor: "owner", ts: NOW })
+  await store.put("pat", FRIEND)
+  await store.claimExternalId({ externalId: { provider: "local", externalId: "sam", linkedAt: NOW }, target: { kind: "create", record: { id: "sam", name: "Sam" } } })
+  await grants.put("grant", { id: "grant", subjectKey: "pat", recipientAgentId: "agent-b", scope: "name", grantedAt: NOW, expiresAt: NOW, revokedAt: NOW })
+  await missions.put("mission", MISSION)
+  await recordMission(missions, { missionKey: "swim", title: "Swim", learnings: [{ key: "lake", value: "cold" }], outcomes: [{ missionId: "swim", result: "partial" }] })
+  await audit.append({ action: "set_access", targetId: "pat", targetDid: "did:key:b", level: "friend", basis: "direct", admissionState: "active", initiativePolicy: "none", capabilityProfileId: null, actor: "owner", originSense: "cli", ts: NOW })
   const rosters = new FileRosterStore(rostersDirFor(dir))
   await rosters.putRoster({ accountId: "home", members: [], epoch: 1, sig: "sig" })
   await rosters.putPin({ accountId: "home", rosterKey: "key", pinnedAt: NOW })
   const heard = { type: "message" as const, from: "pat", at: NOW }
-  await living.updateRoom("group:hikes", () => ({ id: "group:hikes", kind: "group", createdAt: NOW, observations: [{ ...heard, id: "o-1", text: "hello" }, { ...heard, id: "o-2", text: "bye" }] }))
+  const full = { ...heard, to: ["agent"], replyTo: "o-0", messageId: "m-1", text: "hello", reaction: "heart", signals: ["thanks" as const], impressionId: "i-1", limitId: "i-1" }
+  await living.updateRoom("group:hikes", () => ({ id: "group:hikes", name: "Hikes", kind: "group", timeZone: "Europe/Paris", createdAt: NOW, lastReflectedAt: NOW, read: { pat: NOW }, briefedUntil: NOW, briefed: { pat: NOW }, observations: [{ ...full, id: "o-1" }, { ...heard, id: "o-2", text: "bye" }] }))
   await living.updateRoom("group:hikes", (room) => ({ ...room!, observations: room!.observations.slice(0, 1) }))
-  const limit: Impression = { id: "i-1", about: { person: "pat" }, kind: "limit", text: "no calls after six", basis: "stated", strength: 1, confirmations: 1, formedAt: NOW, lastConfirmedAt: NOW, saidBy: "pat", evidence: [] }
+  const limit: Impression = { id: "i-1", about: { person: "pat" }, kind: "limit", text: "no calls after six", basis: "stated", strength: 1, confirmations: 1, formedAt: NOW, lastConfirmedAt: NOW, lastContradictedAt: NOW, contradictions: 1, saidAt: NOW, saidBy: "pat", secret: true, validFrom: NOW, validUntil: NOW, evidence: [{ room: "group:hikes", observationId: "o-1", at: NOW, quote: "hello" }] }
   await living.updateImpressions({ person: "pat" }, () => [limit, { ...limit, id: "i-2" }, { ...limit, id: "i-3" }])
   await living.updateImpressions({ person: "pat" }, (all) => all.filter(({ id }) => id !== "i-2"))
   await living.updateImpressions({ person: "pat" }, (all) => all.filter(({ id }) => id !== "i-3"), "let go")
   await living.updateRhythm("pat", () => ({ schemaVersion: 1, friendId: "pat", timeZone: "Europe/Paris", timeZoneBasis: "stated", timeZoneSource: "person", updatedAt: NOW, utcHourCounts: new Array<number>(24).fill(0), messages: 1, activeDays: 1 }))
+  await living.updateRhythm("sam", () => ({ schemaVersion: 1, friendId: "sam", updatedAt: NOW, utcHourCounts: new Array<number>(24).fill(0), messages: 1, activeDays: 1, lastDay: 1, lastSeenAt: NOW }))
+  await living.deleteRhythm("sam")
   await living.putState({ dreamEveryHours: 12, lastDreamAt: NOW })
   await living.noteForgotten({ about: { person: "sam" }, at: NOW, keepsLimits: true })
   const files = (readdirSync(dir, { recursive: true }) as string[]).map((name) => join(dir, name)).filter((file) => statSync(file).isFile()).sort()
-  // Named anew on each run: this copy of the bundle, and the record's own nonce.
-  const settled = (text: string) => text.replace(/("(?:by|copy)":")[0-9a-f]{10}"/g, '$1<copy>"').replace(/("recordIncarnation": ?")[^"]+"/g, '$1<nonce>"')
-  return Object.fromEntries(files.map((file) => [relative(dir, file), settled(readFileSync(file, "utf8")).split("\n")]))
+  // New on each run: the name of this copy of the bundle, and every random id.
+  const settled = (text: string) => text.replace(/("(?:by|copy)":")[0-9a-f]{10}"/g, '$1<copy>"').replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
+  return Object.fromEntries(files.map((file) => [settled(relative(dir, file)), settled(readFileSync(file, "utf8")).split("\n")]))
 }
+
+const WHAT_TO_DO =
+  'This change alters what is on disk. If you meant it to, raise engines["ouro-v2"] in package.json and package-lock.json to the oldest Ouro ' +
+  "release that reads it, then run: npx vitest run src/__tests__/record-format.test.ts -u"
 
 afterEach(() => { vi.useRealTimers() })
 
 describe("what a release writes to disk", () => {
-  // Failing? If you meant to change the records, raise engines["ouro-v2"] in package.json to the oldest Ouro release
-  // that reads them, then run `npx vitest run src/__tests__/record-format.test.ts -u`.
   it("is what record-format.json says", async () => {
-    const now = { records: shapes(), files: await samples() }
-    await expect(`${JSON.stringify(now, null, 2)}\n`).toMatchFileSnapshot("../../record-format.json")
+    const root = mkdtempSync(join(tmpdir(), "record-format-"))
+    try {
+      const now = { records: shapes(), files: await samples(root) }
+      await expect(`${JSON.stringify(now, null, 2)}\n`, WHAT_TO_DO).toMatchFileSnapshot("../../record-format.json")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   }, 60_000)
 
   it("names one oldest Ouro, as the plain range its updater reads", () => {
