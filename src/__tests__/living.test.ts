@@ -113,6 +113,42 @@ async function say(events: ObserveEvent[], now = T0, room = ROOM) {
   return result
 }
 
+describe("authoritative group roster", () => {
+  it("shows silent members, replaces departures, and leaves trust alone", async () => {
+    await friends.put("pat", person("pat", "Pat", { trustLevel: "stranger" }))
+    await friends.put("lee", person("lee", "Lee", { trustLevel: "stranger" }))
+    await friends.put("outside", person("outside", "Outside"))
+    const participants = ["theo", "juno", "pat", "lee"].map((id) => ({
+      provider: "imessage-handle", externalId: `+1${id}`,
+    }))
+    const roster = async (members: typeof participants) => dispatchTool(
+      friends, "upsert_group", { groupExternalId: ROOM, participants: members, replaceMembers: true },
+      undefined, undefined, undefined, undefined, { store: living },
+    )
+    await say([{ type: "message", from: "theo", text: "hello", at: at(0) }])
+    expect((await roster(participants)).isError).toBe(false)
+    const first = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!first.ok) throw new Error("not ok")
+    expect(first.members.map((member) => member.name)).toEqual(["Theo", "Juno", "Pat", "Lee"])
+    expect(first.text).toContain("(group, 4 people)")
+    for (const name of ["Juno", "Pat", "Lee"]) expect(first.text).toMatch(new RegExp(`${name}.*hasn't spoken`))
+    expect((await friends.get("pat"))?.trustLevel).toBe("stranger")
+    expect((await friends.get("lee"))?.trustLevel).toBe("stranger")
+
+    await roster([...participants.slice(1), { provider: "imessage-handle", externalId: "+1new" }])
+    const next = await perceive(friends, living, { room: ROOM, now: new Date(at(2)) })
+    if (!next.ok) throw new Error("not ok")
+    expect(next.members.map((member) => member.name)).toEqual(["Juno", "Pat", "Lee", "+1new"])
+    expect(next.text).not.toContain("Theo (family)")
+    expect((await friends.findByExternalId("imessage-handle", "+1new"))?.trustLevel).toBe("stranger")
+    expect((await friends.get("theo"))?.trustLevel).toBe("family")
+
+    await roster([])
+    const empty = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
+    expect(empty.ok && empty.members).toEqual([])
+  })
+})
+
 describe("memory math", () => {
   const base = (basis: "stated" | "inferred"): Impression =>
     newImpression({ about: { person: "theo" }, kind: "trait", text: "x", basis, evidence: [], now: T0 })
