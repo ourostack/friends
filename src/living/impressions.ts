@@ -7,7 +7,7 @@ import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { bandOf, confirm, inSpan, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
-import { dayIn, isTimeZone } from "./clock"
+import { dayIn, endOfDay, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
 import type { LivingStore } from "./store"
@@ -215,7 +215,7 @@ export async function askImpressions(
   for (const about of subjects) {
     const may = (await checkSubject(friends, living, about)) ?? (await mayAccess(friends, living, about, input.askedBy, now, "see"))
     if (typeof may !== "function") return may
-    const zone = "person" in about ? (await living.getRhythm(about.person))?.timeZone : (await living.getRoom(about.room))?.timeZone
+    const zone = await zoneOf(living, about)
     for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
       if (topic && !onTopic(item, topic)) {
         if (item.topic) others.set(item.topic.toLowerCase(), item.topic)
@@ -236,13 +236,22 @@ export async function askImpressions(
   return { ok: true, about: input.about, impressions, summary: lines.join("\n") || "No impressions yet." }
 }
 
-async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone = "UTC"): Promise<string> {
+/** The time zone a day is meant in: of whom or where it is about, or else of whoever said it. */
+export async function zoneOf(living: LivingStore, about: Subject, saidBy?: string): Promise<string | undefined> {
+  const own = "person" in about ? await living.getRhythm(about.person) : await living.getRoom(about.room)
+  return own?.timeZone ?? (saidBy && saidBy !== AGENT ? (await living.getRhythm(saidBy))?.timeZone : undefined)
+}
+
+/** Whether it is a day with no time, such as 2026-12-22. */
+export const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+
+async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
   const where = isWhereKind(item.kind)
   if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
   if (where) return `${label}: ${await describeImpression(item, names, now)}`
-  // The last day it held, where they are.
-  const last = item.validUntil && (item.validUntil.endsWith("T00:00:00.000Z") ? lastDay(item.validUntil) : dayIn(new Date(Date.parse(item.validUntil) - 1), zone))
+  // The last day it held, where they are. Without a time zone, 11 hours before midnight anywhere from Hawaii to New Zealand is still that day.
+  const last = item.validUntil && (zone && !item.validUntil.endsWith("T00:00:00.000Z") ? dayIn(new Date(Date.parse(item.validUntil) - 1), zone) : dayIn(new Date(Date.parse(item.validUntil) - 11 * 3_600_000), "UTC"))
   const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${shortDate(last)}` : ""
   return `${label}${span}: ${item.text}`
 }
@@ -411,7 +420,7 @@ function isoOrUndefined(value: string | undefined, endOfDay = false): string | u
   if (value === undefined) return undefined
   if (Number.isNaN(Date.parse(value))) return null
   // "until the 9th" means through the 9th.
-  const day = endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? 86_400_000 : 0
+  const day = endOfDay && isDay(value) ? 86_400_000 : 0
   return new Date(Date.parse(value) + day).toISOString()
 }
 
@@ -470,10 +479,12 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
 
   const quote = input.evidence ? await quoteOf(living, input.evidence.room, input.evidence.observationId) : undefined
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
+  // What someone asks for today holds until midnight where they are.
+  const until = validUntil && ofTheirs(kind) && isDay(input.until) ? endOfDay(input.until.trim(), (await zoneOf(living, input.about, who.saidBy)) ?? "UTC") : validUntil
   const extra: Partial<Impression> = {
     ...(who.saidBy ? { saidBy: who.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
-    ...(validUntil ? { validUntil } : {}),
+    ...(until ? { validUntil: until } : {}),
     ...(kind === "whereabouts" ? { source: "said" as const } : {}),
     ...(withId ? { with: withId } : {}),
   }
@@ -499,7 +510,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     // The span is what they said this time.
     const { validFrom: _from, validUntil: _until, ...confirmed } = confirm(same, "stated", now)
     // Something asked for once doesn't end what they always want; replaces does.
-    const lasting = ofTheirs(same.kind) && !same.validUntil && validUntil && validUntil > now.toISOString()
+    const lasting = ofTheirs(same.kind) && same.basis === "stated" && !same.validUntil && until && until > now.toISOString()
     after = { ...confirmed, ...extra, ...(lasting ? { validFrom: undefined, validUntil: undefined } : {}), secret, evidence: latest([...same.evidence, ...evidence]) }
     status = replaced ? "corrected" : "confirmed"
   } else {

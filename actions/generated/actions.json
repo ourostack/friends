@@ -919,8 +919,8 @@
       "consent": "read",
       "label": "Impressions",
       "description": "What you think of a person or a room, and why.",
-      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Keep the id and version together for correct or forget. Stated relationship preferences appear as stated lines. Pass topic (email, food) for everything on one topic: each then has holds, which is always, for_now (only until validUntil), guess (nobody said it outright; check before relying on it), later (not yet) or past (it was only for a while: don't act on it), and summary names their other topics to try. Pass person and room together before you do something for someone in a room: in their own chat what they like comes first, elsewhere how the room does things does, and each entry's about says whose it is. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. A limit someone else set about them shows, unless it is secret: while a secret one holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
-      "when": "Someone asks what do you think of me, or why; you are about to do something and want what they have said about it (writing to them: topic email); or you want the whole of what you think of someone beyond perceive's top lines",
+      "agent": "Your live impressions of one person or room, strongest first, each with band (strong/likely/faint), basis (stated outright or inferred), strength, confirmations, and why (the observations it came from, quoted). Keep the id and version together for correct or forget. Stated relationship preferences appear as stated lines. Pass topic (email, food) for everything on one topic: each then has holds: for good, for_now (only until validUntil), guess (nobody said it outright; check before relying on it), later (not yet) or past (it was only for a while: don't act on it), and summary names their other topics to try. Pass person and room together before you do something for someone in a room: in their own chat what they like comes first, elsewhere how the room does things does, and each entry's about says whose it is. Pass askedBy when a person is asking: they may see only what you think of them, or of a room they are in, or what they said themselves about someone else. A limit someone else set about them shows, unless it is secret: while a secret one holds, they see only what they said themselves and what you learned in rooms they spoke in, and summary says how many were left out: tell them something is being kept back, not what it is.",
+      "when": "Someone asks what you think of them, or why; you are about to do something they have views on (writing to them: topic email); or you want more than perceive's top lines",
       "errors": [
         {
           "code": "invalid",
@@ -1002,7 +1002,7 @@
         {
           "code": "refused",
           "means": "askedBy may not say it: not the person, not trusted, never seen in the room; or evidence is someone else's words; or what they would replace, or the clock, is not theirs to change.",
-          "fix": "Only the person themselves, someone trusted as friend or family, or someone in the room can say it; they replace only what they said. For someone else's words, save it on whoever said them, or pass them as askedBy."
+          "fix": "Save someone else's words on whoever said them, or pass that person as askedBy; otherwise ask the person themselves, someone trusted as friend or family, or someone in the room."
         },
         {
           "code": "unsupported",

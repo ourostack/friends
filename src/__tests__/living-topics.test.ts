@@ -170,6 +170,28 @@ describe("what someone said about one topic", () => {
     await think(CHAT, [like(once)], days(0.1))
     expect(await holdsNow()).toEqual(["always"])
 
+    // Read the other way round, older lasting words still count.
+    await living.updateImpressions(NORA, () => [])
+    await think(CHAT, [like(once, "2026-12-20"), like(always)], days(0.1))
+    expect(await holdsNow()).toEqual(["always"])
+
+    // A guess that they always want it gives way to what they said.
+    const kits = await heard(CHAT, "kit", "Nora likes to skip the greeting")
+    for (const say of [
+      () => think(CHAT, [like(once, "2026-12-20")], days(0.1)),
+      () => correctImpression(friends, living, { about: NORA, text: "skip the greeting", until: "2026-12-20", now: days(0.1) }),
+      async () => {
+        await think(CHAT, [like(once, "2026-12-20", "no greeting today")], days(0.1))
+        await think(CHAT, [{ op: "merge", impressions: (await living.getImpressions(NORA)).map((i) => i.id), text: "skip the greeting" }], days(0.1))
+      },
+    ]) {
+      await living.updateImpressions(NORA, () => [])
+      await think(CHAT, [like(kits)])
+      expect(await holdsNow()).toEqual(["guess"])
+      await say()
+      expect(await holdsNow()).toEqual(["past"])
+    }
+
     for (const text of ["no greeting", "drop greetings", "greetings are not needed"]) {
       await living.updateImpressions(NORA, () => [])
       await think(CHAT, [like(always, undefined, text), like(once, "2026-12-20")])
@@ -188,6 +210,17 @@ describe("what someone said about one topic", () => {
     const later = (time: string) => ask({ about: NORA, topic: "email" }, new Date(time))
     expect((await later("2026-12-21T07:59:00.000Z")).summary).toBe("for now, until Dec 20: no emails")
     expect((await later("2026-12-21T08:00:00.000Z")).summary).toBe("past, until Dec 20: no emails")
+
+    const evening = new Date("2026-12-21T01:00:00.000Z")
+    await heard(TEAM, "nora", "no threads here today", evening)
+    expect(await reflect(friends, living, { room: TEAM, now: evening })).toMatchObject({ prompt: expect.stringContaining("(said on 2026-12-20 there)") })
+    await correctImpression(friends, living, { about: NORA, text: "no calls", kind: "preference", topic: "calls", until: "2026-12-20", now: evening })
+    expect((await ask({ about: NORA, topic: "calls" }, evening)).summary).toContain("for now, until Dec 20: no calls")
+    const room = { room: TEAM }
+    const [threads] = (await living.getRoom(TEAM))!.observations
+    await think(TEAM, [{ op: "add", about: room, kind: "norm", text: "no threads", topic: "threads", evidence: [{ room: TEAM, observationId: threads.id }], until: "2026-12-20" }], evening)
+    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("for now, until Dec 20: no threads")
+
     expect(endOfDay("2026-03-28", "Europe/Paris")).toBe("2026-03-28T23:00:00.000Z")
     expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")
   })
