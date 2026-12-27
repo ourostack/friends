@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest"
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.64"
 const expectedChanges = [
-  "A message from a clock that runs ahead is taken as sent now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",
-  "For harnesses: a time later than observe's now counts as now.",
+  "A time later than now, as from a clock that runs ahead, is taken as now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",
+  "For harnesses: events in one call keep their order, so one dated later than now comes just before the next. What a room already holds with a time still to come stays as it is.",
 ]
 
 describe("release metadata", () => {
