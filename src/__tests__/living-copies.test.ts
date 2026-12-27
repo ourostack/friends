@@ -730,9 +730,14 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     // More arrives from the other copy between the brief and its answer, and waits for the next.
     await a.say([{ type: "message", from: "pat", text: "one more thing", at: at(4) }], 4)
     expect(sync(a, b)).toEqual([])
-    expect(await reflect(b.friends, b.living, { room: ROOM, proposals: [], now: new Date(at(21)) })).toMatchObject({ status: "reflected", unreflected: 0 })
+    expect(await reflect(b.friends, b.living, { room: ROOM, proposals: [], now: new Date(at(21)) })).toMatchObject({ status: "reflected", unreflected: 1 })
     expect(sync(a, b)).toEqual([])
-    expect(await reflect(a.friends, a.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
+    const next = await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(22)) })
+    expect((next as { prompt: string }).prompt).toContain("one more thing")
+    expect((next as { prompt: string }).prompt).not.toContain("don't tell Vera")
+    expect(await reflect(a.friends, a.living, { room: ROOM, proposals: [], now: new Date(at(22)) })).toMatchObject({ unreflected: 0 })
+    expect(sync(a, b)).toEqual([])
+    expect(await reflect(b.friends, b.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
     await agree()
   })
 

@@ -319,13 +319,37 @@ describe("a room with more new observations than a pass reads", () => {
 
   it("never leaves out one said at the same moment as the last one read, or one that arrived out of order", async () => {
     await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
-    // o5 to o129: the 118th to 123rd share a moment; o130 arrives last but was said first.
+    // o5 to o129: the 118th to 123rd share a moment; o130 arrives last but was said first, so the next pass reads it.
     await say([...messages(125, (k) => (k >= 117 && k < 123 ? 200 : k < 117 ? 20 + k : 201 + k)), ...messages(1, () => 10)])
     const { think, asked } = lane([])
-    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 2 })
-    expect(read(asked[0].prompt)[0]).toBe(130)
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 6 })
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 0 })
+    expect(read(asked[1].prompt)[0]).toBe(130)
     expect(asked.flatMap(({ prompt }) => read(prompt)).sort((a, b) => a - b)).toEqual(Array.from({ length: 126 }, (_, k) => 5 + k))
+  })
+
+  it("reads what it is told of late, whoever said it, once", async () => {
+    const late = (...events: ObserveEvent[]) => observe(friends, living, { room: { id: ROOM }, events, now: T0 })
+    const quick = async () => {
+      const { think, asked } = lane([])
+      const result = await reflect(friends, living, { room: ROOM, now: T0 }, think)
+      return { result, prompt: asked[0]?.prompt ?? "" }
+    }
+    await say(messages(2, (k) => 30 + 3 * k))
+    await quick()
+    expect(await late({ type: "message", from: "sam", text: "is the blue one free?", at: at(31) }, { type: "message", from: "agent", text: "it is noted", at: at(32) })).toMatchObject({ unreflected: 2 })
+    const { result, prompt } = await quick()
+    expect(result).toMatchObject({ status: "reflected", unreflected: 0 })
+    expect(prompt).toContain("is the blue one free?")
+    expect(prompt).toContain("it is noted")
+    expect((await quick()).result).toMatchObject({ status: "nothing_new" })
+  })
+
+  it("reads something new when the last thing it read was forgotten since", async () => {
+    await say([{ type: "message", from: "sam", text: "bye", at: at(60) }])
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    await living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(0, -1) }))
+    expect(await observe(friends, living, { room: { id: ROOM }, events: [{ type: "message", from: "sam", text: "one from before", at: at(50) }], now: T0 })).toMatchObject({ unreflected: 1 })
   })
 
   it("doesn't count what arrived while the agent thought over its brief as read", async () => {

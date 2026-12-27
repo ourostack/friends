@@ -3,10 +3,11 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.61"
+const expectedVersion = "0.1.0-alpha.62"
 const expectedChanges = [
-  "The package says which Ouro can read what it writes: engines[\"ouro-v2\"] in package.json, now \">=2.0.0\", for Ouro's updater to wait for (#1063). npm and other harnesses ignore it. Nothing about the records changes in this release.",
-  "A release that changes those records has to name a newer Ouro. record-format.json has the fields of each kind of record and a sample of each file, and the release preflight fails when it changes and engines[\"ouro-v2\"] stays the same.",
+  "A message friends is told of late, with the time it was really sent, is owed until the agent writes or rests after being told of it (#1066). Before, one sent before the agent's last message looked answered. A reply that names a message answers it, whenever it was sent.",
+  "Reflection reads everything it is told of late, the agent's own messages too, however far back they were sent. An observation told out of order has told, its place in the order friends was told; read, briefed, briefedUntil and lastReflectedAt follow that order. A full room lets go of what it was told first.",
+  "For harnesses: pass at, the time a message was really sent, for every message, also one the agent read after it had written. A LivingStore of your own has to keep told.",
 ]
 
 describe("release metadata", () => {

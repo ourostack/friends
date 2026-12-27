@@ -16,7 +16,11 @@ export type FeedbackSignal = "thanks" | "calm_down" | "style_request" | "correct
 
 export interface Observation {
   id: string
+  /** When it happened. */
   at: string
+  /** Its place in the order friends was told, when that isn't the order things happened in: one told late counts from here
+   * for what the agent, or a reflection, had read. */
+  told?: string
   type: ObservationType
   from: PartyRef
   /** Who it was addressed to, when the harness knows. */
@@ -45,9 +49,9 @@ export interface RoomLog {
   kind: RoomKind
   /** The room's own time zone, when someone stated it; otherwise its members' zones speak for it. */
   timeZone?: string
-  /** The latest observations, oldest first, at most ROOM_LOG_LIMIT. */
+  /** The observations friends was told of last, at most ROOM_LOG_LIMIT, in the order they happened. */
   observations: Observation[]
-  /** Every observation up to this time has been read by a reflection, apart from those `read` speaks for. */
+  /** Every observation told up to here has been read by a reflection, apart from those `read` speaks for. */
   lastReflectedAt?: string
   /** For what each copy of the agent heard (`by`), how far a reflection has read. */
   read?: Record<string, string>
