@@ -16,8 +16,8 @@ import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKin
 import { AGENT, QUOTE_LIMIT } from "./types"
 import { isTransit, isWhereKind, onTopic, topicOf } from "./kinds"
 
-/** always: said outright, with no end; for_now: only until a time; guess: nobody said it outright; later: not yet; past: it
- * held for a while and has run out. */
+/** always: said outright, with no end; for_now: only until a time; guess: worked out from what was said, or from what someone
+ * said about a room or somebody else; later: not yet; past: it held for a while and has run out. */
 export type Holds = "always" | "for_now" | "guess" | "later" | "past"
 
 export interface ImpressionView {
@@ -247,13 +247,18 @@ export async function zoneOf(living: LivingStore, about: Subject, saidBy?: strin
 /** Whether it is a day with no time, such as 2026-12-22. */
 export const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
 
+/** The last day something held, where they are. Without a time zone, 11 hours before midnight anywhere from Hawaii to New Zealand is still that day. */
+function lastDayHeld(validUntil: string, zone?: string): string {
+  const end = Date.parse(validUntil)
+  return zone && !validUntil.endsWith("T00:00:00.000Z") ? dayIn(new Date(end - 1), zone) : dayIn(new Date(end - 11 * 3_600_000), "UTC")
+}
+
 async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
   const where = isWhereKind(item.kind)
   if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
   if (where) return `${label}: ${await describeImpression(item, names, now)}`
-  // The last day it held, where they are. Without a time zone, 11 hours before midnight anywhere from Hawaii to New Zealand is still that day.
-  const last = item.validUntil && (zone && !item.validUntil.endsWith("T00:00:00.000Z") ? dayIn(new Date(Date.parse(item.validUntil) - 1), zone) : dayIn(new Date(Date.parse(item.validUntil) - 11 * 3_600_000), "UTC"))
+  const last = item.validUntil && lastDayHeld(item.validUntil, zone)
   const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${shortDate(last)}` : ""
   return `${label}${span}: ${item.text}`
 }
@@ -533,7 +538,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const names = await nameLookup(friends)
   const subjectName = await nameSubject(input.about, names)
   const result = view(stored, now)
-  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now)}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, await zoneOf(living, input.about))}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 
@@ -564,16 +569,17 @@ export function ago(seconds: number): string {
 
 /** One impression as a line: what, its span, and who said it when; where someone is says how long ago for the first
  * day, and reads as last known once they have likely moved on. A limit is always the quote, never a conclusion. */
-export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>, now: Date): Promise<string> {
+export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
   // Everything said here was said outright: by someone, or to you directly.
   const said = item.saidBy ? `${await names(item.saidBy)} said` : "said outright"
   const age = secondsSince(item.lastConfirmedAt, now)
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
+  const last = item.validUntil && shortDate(ofTheirs(item.kind) ? lastDayHeld(item.validUntil, zone) : lastDay(item.validUntil))
   const span =
-    item.validFrom && item.validUntil ? `, ${shortDate(item.validFrom)} to ${shortDate(lastDay(item.validUntil))}`
-    : item.validUntil ? `, until ${shortDate(lastDay(item.validUntil))}`
+    item.validFrom && last ? `, ${shortDate(item.validFrom)} to ${last}`
+    : last ? `, until ${last}`
     : item.validFrom ? `, from ${shortDate(item.validFrom)}`
     : ""
   if (item.kind === "limit") return `limit, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`

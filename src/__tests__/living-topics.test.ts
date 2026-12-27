@@ -68,7 +68,7 @@ describe("what someone said about one topic", () => {
       ["skip the greeting", "past", "skip the greeting this time"],
     ])
     expect(r.summary).toBe("always: short subject lines\nalways: no emails on Sunday\npast, until Dec 20: skip the greeting\nOther topics: food.")
-    expect((await ask({ about: NORA, topic: "travel" })).summary).toBe('Nothing about "travel".\nOther topics: email, food.')
+    expect((await ask({ about: NORA, topic: "travel" })).summary).toBe('Nothing about "travel".\nOther topics: email, food.\n1 more has no topic; ask without one to see it.')
     expect(await askImpressions(friends, living, { about: NORA, topic: "?!" })).toMatchObject({ ok: false, status: "invalid" })
   })
 
@@ -176,16 +176,17 @@ describe("what someone said about one topic", () => {
     expect(await holdsNow()).toEqual(["always"])
 
     // A guess that they always want it gives way to what they said.
-    const kits = await heard(CHAT, "kit", "Nora likes to skip the greeting")
-    for (const say of [
+    for (const [i, say] of [
       () => think(CHAT, [like(once, "2026-12-20")], days(0.1)),
       () => correctImpression(friends, living, { about: NORA, text: "skip the greeting", until: "2026-12-20", now: days(0.1) }),
       async () => {
         await think(CHAT, [like(once, "2026-12-20", "no greeting today")], days(0.1))
         await think(CHAT, [{ op: "merge", impressions: (await living.getImpressions(NORA)).map((i) => i.id), text: "skip the greeting" }], days(0.1))
       },
-    ]) {
+    ].entries()) {
       await living.updateImpressions(NORA, () => [])
+      // New words each time: the same ones, once let go, stay gone.
+      const kits = await heard(CHAT, "kit", `Nora likes to skip the greeting, ${i}`)
       await think(CHAT, [like(kits)])
       expect(await holdsNow()).toEqual(["guess"])
       await say()
@@ -206,7 +207,7 @@ describe("what someone said about one topic", () => {
     const evidence = await heard(CHAT, "nora", "no emails today")
     const remark = { op: "add", about: NORA, kind: "preference", text: "no emails", evidence }
     expect(await think(CHAT, [{ ...remark, until: "end of day" }])).toMatchObject({ applied: { added: 0 }, rejected: [{ reason: expect.stringContaining("until") }] })
-    await think(CHAT, [{ ...remark, until: "2026-12-20" }])
+    await think(CHAT, [{ ...remark, until: "2026-12-20T23:59:59Z" }])
     const later = (time: string) => ask({ about: NORA, topic: "email" }, new Date(time))
     expect((await later("2026-12-21T07:59:00.000Z")).summary).toBe("for now, until Dec 20: no emails")
     expect((await later("2026-12-21T08:00:00.000Z")).summary).toBe("past, until Dec 20: no emails")
@@ -214,12 +215,12 @@ describe("what someone said about one topic", () => {
     const evening = new Date("2026-12-21T01:00:00.000Z")
     await heard(TEAM, "nora", "no threads here today", evening)
     expect(await reflect(friends, living, { room: TEAM, now: evening })).toMatchObject({ prompt: expect.stringContaining("(said on 2026-12-20 there)") })
-    await correctImpression(friends, living, { about: NORA, text: "no calls", kind: "preference", topic: "calls", until: "2026-12-20", now: evening })
+    expect(await correctImpression(friends, living, { about: NORA, text: "no calls", kind: "preference", topic: "calls", until: "2026-12-20", now: evening })).toMatchObject({ saved: expect.stringContaining("no calls, until Dec 20 (") })
     expect((await ask({ about: NORA, topic: "calls" }, evening)).summary).toContain("for now, until Dec 20: no calls")
     const room = { room: TEAM }
     const [threads] = (await living.getRoom(TEAM))!.observations
     await think(TEAM, [{ op: "add", about: room, kind: "norm", text: "no threads", topic: "threads", evidence: [{ room: TEAM, observationId: threads.id }], until: "2026-12-20" }], evening)
-    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("for now, until Dec 20: no threads")
+    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("a guess, until Dec 20: no threads")
 
     expect(endOfDay("2026-03-28", "Europe/Paris")).toBe("2026-03-28T23:00:00.000Z")
     expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")

@@ -91,7 +91,8 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   sees the same strengths.
 - **What someone has said about one topic comes back together.** An impression can carry a topic in plain
   words (email, food). `impressions {person, topic: "email"}` returns everything on it with the words
-  behind each, and `holds` says how to take it: `always`, `for_now`, `guess`, `later` or `past`. "Skip
+  behind each, and `holds` says how to take it: `always`, `for_now`, `guess`, `later` or `past`. A
+  guess is worked out, or comes from what someone said about a room or another person. "Skip
   the greeting this time" holds for that day, then reads as past for 90 days. What a person likes is
   never saved from someone else's words, unless they were telling the agent about that person. Rooms
   have topics too: how a team uses its channel is a norm of the room, even when one of them said it
