@@ -113,11 +113,17 @@ const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source,
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
 export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
 
-/** A competing wording can go before the first sync, so it never got an id of its own. Letting go
- * of this wording or a predecessor, on the other hand, isn't evidence of a split. */
+/** A competing wording can go before the first sync, so it never got an id of its own. Restating
+ * from the same evidence puts every retired version in past, even when two were concurrent. Only
+ * a single retired version can safely be recognised as the current wording or its predecessor. */
 export function hadOtherWording(item: Impression, gone: readonly GoneLine[]): boolean {
-  const version = versionOf(item)
-  return gone.some((line) => line.of === item.id || (line.id === item.id && "letGo" in line && line.versions.some((v) => v !== version && !item.past?.includes(v))))
+  const retired = new Set<string>()
+  for (const line of gone) {
+    if (line.of === item.id) return true
+    if (line.id === item.id && "letGo" in line) for (const version of line.versions) retired.add(version)
+  }
+  const [only] = retired
+  return retired.size > 1 || (only !== undefined && only !== versionOf(item) && !item.past?.includes(only))
 }
 
 /** Names a version of one impression among all of them. */

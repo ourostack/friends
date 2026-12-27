@@ -141,7 +141,7 @@ changed what one impression says, both versions stay. Each file is also one JSON
 read it. Someone's time zone stays in `_rhythms/<friendId>.json`, where a harness can also set it, with
 `updatedAt` moved to the time it did.
 
-- **To change or lift one limit**, take its `id` and `version` from `impressions`. Pass the `id` as `replaces` to `correct` or as `impression` to `forget`, along with `version`. If the words changed or the copies split one impression into two, a `stale` reply lists the `choices` you can change. Nothing was changed. Pick the wording you meant and retry with its current `id` and `version`. An id alone still works for impressions that never split. Omit both from `forget` only to forget everything about the subject.
+- **To change or lift one limit**, take its `id` and `version` from `impressions`. Pass the `id` as `replaces` to `correct` or as `impression` to `forget`, along with `version`. An id alone still works when it is unambiguous. After two copies reword a limit or several versions expire, the id alone may no longer identify the words you saw. A `stale` reply leaves everything in place and lists the `choices` you can change. Pick the wording you meant and retry with its current `id` and `version`. Omit both from `forget` only to forget everything about the subject.
 - **Update every copy together.** An older version can't read the new files. Sync all copies first, then
   update them: something only one copy had forgotten, and hadn't synced yet, comes back from the other.
 - **Friend records can still conflict** (`<friendId>.json`), when both copies change one between syncs.

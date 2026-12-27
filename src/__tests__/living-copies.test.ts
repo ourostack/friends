@@ -368,6 +368,38 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(await forget(a.friends, a.living, { ...who, impression: id, version: late.after.version })).toMatchObject({ ok: true, impressions: 1 })
   })
 
+  it.each(["a first", "b first"])("checks the id reused from the same evidence after both versions expired before sync (%s)", async (order) => {
+    const who = { about: PAT, askedBy: "pat" }
+    await a.say([{ type: "message", from: "pat", text: "no calls", at: at(1) }], 1)
+    const observationId = (await a.living.getRoom(ROOM))!.observations.at(-1)!.id
+    const tell = (copy: Copy, minutes: number) => correctImpression(copy.friends, copy.living, {
+      ...who, kind: "limit", text: "no calls", evidence: { room: ROOM, observationId }, now: new Date(at(minutes)),
+    })
+    const original = await tell(a, 1)
+    if (!original.ok || !("after" in original)) throw new Error("expected a limit")
+    expect(sync(a, b)).toEqual([])
+    const id = original.after.id
+    for (const [copy, text] of [[a, "no calls at lunch"], [b, "no calls at night"]] as const) {
+      expect(await correctImpression(copy.friends, copy.living, { ...who, replaces: id, text, now: new Date(at(2)), until: at(5) })).toMatchObject({ after: { id } })
+      expect(await dream(copy, 10)).toMatchObject({ letGo: 1 })
+    }
+    expect(order === "a first" ? sync(a, b) : sync(b, a)).toEqual([])
+    const next = await tell(a, 11)
+    if (!next.ok || !("after" in next)) throw new Error("expected a restated limit")
+    expect(next.after.id).toBe(id)
+    expect(next.after.version).not.toBe(original.after.version)
+    expect(sync(a, b)).toEqual([])
+    const file = (copy: Copy) => readFileSync(copy.file("_impressions", readdirSync(copy.file("_impressions"))[0]), "utf8")
+    const before = [file(a), file(b)]
+    const lifted = await forget(a.friends, a.living, { ...who, impression: id })
+    const corrected = await correctImpression(b.friends, b.living, { ...who, replaces: id, text: "no texts" })
+    const stale = { ok: false, status: "stale", choices: [{ id, text: "no calls", version: next.after.version }] }
+    expect([lifted, corrected]).toMatchObject([stale, stale])
+    expect([file(a), file(b)]).toEqual(before)
+    expect(await a.said()).toEqual(["who's in on Sunday?", "no calls"])
+    expect(await forget(a.friends, a.living, { ...who, impression: id, version: next.after.version })).toMatchObject({ ok: true, impressions: 1 })
+  })
+
   it("doesn't bring back what was over or corrected once a dream lets it go, though the other copy confirmed the old words", async () => {
     const cite = (id: string) => [{ room: ROOM, observationId: id }]
     const said = { type: "message", from: "pat" } as const
