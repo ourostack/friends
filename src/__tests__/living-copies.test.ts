@@ -1279,6 +1279,8 @@ describe("the files themselves", () => {
     }
     const empty = head([], at(3))
     expect(joinRoom([newer, empty])!.room.roster).toEqual(empty.roster)
+    const sameTime = head(["sam"], at(2))
+    expect(joinRoom([newer, sameTime])!.room.roster).toEqual(joinRoom([sameTime, newer])!.room.roster)
   })
 
   it("goes by the last time everything about someone was forgotten", () => {

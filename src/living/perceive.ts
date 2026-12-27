@@ -107,8 +107,8 @@ export async function perceive(
     const raw = new Set(observations.flatMap((o) => [o.from, ...(o.to ?? [])]))
     const resolved = new Map(await Promise.all([...raw].map(async (party) => [party, await resolveParty(friends, party)] as const)))
     observations = observations.map((o) => ({
-      ...o, from: resolved.get(o.from) ?? o.from,
-      ...(o.to ? { to: o.to.map((party) => resolved.get(party) ?? party) } : {}),
+      ...o, from: resolved.get(o.from)!,
+      ...(o.to ? { to: o.to.map((party) => resolved.get(party)!) } : {}),
     }))
   }
 
@@ -141,7 +141,7 @@ export async function perceive(
   for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) {
     if (party !== AGENT && !namesByParty.has(party)) namesByParty.set(party, (await friends.get(party))?.name ?? party)
   }
-  const nameOf = (party: string) => party === AGENT ? "you" : namesByParty.get(party) ?? party
+  const nameOf = (party: string) => party === AGENT ? "you" : namesByParty.get(party)!
 
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)

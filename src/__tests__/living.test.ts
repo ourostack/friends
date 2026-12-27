@@ -125,14 +125,26 @@ describe("authoritative group roster", () => {
   })
 
   it("recognizes speech observed before the sender had a friend record", async () => {
-    await say([{ type: "message", from: "imessage-handle:+1new", text: "hello", at: at(0) }])
+    await say([{ type: "message", from: "imessage-handle:+1new", to: ["agent", "unknown"], text: "hello", at: at(0) }])
     await dispatchTool(friends, "upsert_group", {
       groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1new", displayName: "New" }], replaceMembers: true,
     }, undefined, undefined, undefined, undefined, { store: living })
     const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
     if (!picture.ok) throw new Error("not ok")
     expect(picture.members[0]).toMatchObject({ name: "New", lastSpokeAt: at(0) })
-    expect(picture.text).toContain("New spoke to the room")
+    expect(picture.text).toContain("New wrote to you")
+  })
+
+  it("creates an empty room and a stranger agent without promoting existing records", async () => {
+    const result = await dispatchTool(friends, "upsert_group", {
+      groupExternalId: "group:new", replaceMembers: true,
+      participants: [{ provider: "imessage-handle", externalId: "+1pat" }, { provider: "a2a-agent", externalId: "peer" }],
+    }, undefined, undefined, undefined, undefined, { store: living })
+    expect(result.isError).toBe(false)
+    expect((await friends.get("pat"))?.trustLevel).toBeUndefined()
+    expect(await friends.findByExternalId("a2a-agent", "peer")).toMatchObject({ kind: "agent", trustLevel: "stranger" })
+    const picture = await perceive(friends, living, { room: "group:new" })
+    expect(picture.ok && picture.members).toHaveLength(2)
   })
 
   it("shows silent members, replaces departures, and leaves trust alone", async () => {
@@ -193,6 +205,20 @@ describe("authoritative group roster", () => {
     const planned = await perceive(friends, living, { room: ROOM, now: new Date(at(15)) })
     if (!planned.ok) throw new Error("not ok")
     expect(planned.whereabouts.map((person) => person.name)).toEqual(["Theo", "Lee"])
+  })
+
+  it("finds people named by a room follow-up and prefers a member with the same name", async () => {
+    await friends.put("other", person("other", "Lee"))
+    await friends.put("lee", person("lee", "Lee", { trustLevel: "stranger" }))
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1lee" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    await living.updateImpressions({ room: ROOM }, (items) => [...items,
+      newImpression({ about: { room: ROOM }, kind: "follow_up", text: "ask Lee", basis: "stated", evidence: [], now: T0 }),
+    ])
+    const picture = await perceive(friends, living, { room: ROOM, now: T0 })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.whereabouts.map((person) => person.friendId)).toEqual(["lee"])
   })
 })
 
