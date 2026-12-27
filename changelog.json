@@ -4,7 +4,8 @@
       "version": "0.1.0-alpha.66",
       "changes": [
         "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
-        "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records."
+        "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
+        "Even in ordinary stores, a lookup can now throw UnresolvedIdentityError if a conflicted record might match or an external identity belongs to more than one friend. Resolve the conflict before retrying."
       ]
     },
     {
