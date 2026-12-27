@@ -13,7 +13,6 @@ import {
   correctImpression,
   forget,
   inSpan,
-  observe,
   parseSharedLocation,
   perceive,
   reflect,
@@ -21,6 +20,7 @@ import {
   touchesPhysical,
   askImpressions,
 } from "../index"
+import { observe } from "./_told"
 import type { FriendRecord, FriendStore, ObserveEvent, Perception } from "../index"
 import { newImpression } from "../living/impressions"
 import { isTransit } from "../living/kinds"
