@@ -694,6 +694,112 @@ describe("impressions: ask, correct, forget", () => {
     expect(isImpressionKind("norm")).toBe(true)
   })
 
+  it("only offers wordings the caller may change, even when the original id now belongs to someone else", async () => {
+    const about = { person: "pat" }
+    const own = newImpression({ about, kind: "limit", text: "weekends only", basis: "stated", evidence: [], now: T0, extra: { saidBy: "pat" } })
+    const hidden = { ...own, text: "don't tell Pat about the party", saidBy: "theo", secret: true, lastConfirmedAt: at(1) }
+    await living.updateImpressions(about, () => [own, hidden])
+    const result = await forget(friends, living, { about, impression: own.id, askedBy: "pat" })
+    expect(result).toMatchObject({ status: "stale", choices: [{ text: own.text }] })
+    expect(JSON.stringify(result)).not.toContain("party")
+    const other = await correctImpression(friends, living, { about, replaces: own.id, askedBy: "theo", text: "next week" })
+    expect(other).toMatchObject({ status: "stale", choices: [{ text: hidden.text }] })
+    expect(JSON.stringify(other)).not.toContain(own.text)
+    expect(await living.getImpressions(about)).toHaveLength(2)
+  })
+
+  it("keeps an expired private limit out of both replies before reflection clears it", async () => {
+    const about = { person: "pat" }
+    const own = newImpression({ about, kind: "limit", text: "weekends only", basis: "stated", evidence: [], now: T0, extra: { saidBy: "pat" } })
+    const hidden = { ...own, text: "don't mention the party", saidBy: "theo", secret: true, validUntil: at(2), lastConfirmedAt: at(1) }
+    await living.updateImpressions(about, () => [own, hidden])
+    const seen = await askImpressions(friends, living, { about, askedBy: "theo", now: T0 })
+    if (!seen.ok) throw new Error(seen.message)
+    const { version } = seen.impressions[0]
+    const who = { about, askedBy: "pat", now: new Date(at(5)) }
+    const replies = [
+      await forget(friends, living, { ...who, impression: own.id }),
+      await correctImpression(friends, living, { ...who, replaces: own.id, text: "Sundays only" }),
+      await correctImpression(friends, living, { ...who, replaces: own.id, version, text: "Sundays only" }),
+      await forget(friends, living, { ...who, impression: own.id, version }),
+    ]
+    const permitted = { status: "stale", choices: [{ text: own.text }] }
+    expect(replies).toMatchObject([permitted, permitted, permitted, permitted])
+    expect(JSON.stringify(replies)).not.toContain("party")
+    expect(await living.getImpressions(about)).toHaveLength(2)
+  })
+
+  it("keeps distinct spans separate even when the words sound the same", async () => {
+    const about = { person: "theo" }
+    const original = newImpression({ about, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0 })
+    await living.updateImpressions(about, () => [{ ...original, validUntil: at(60) }, { ...original, text: "No calls!", validUntil: at(90), lastConfirmedAt: at(1) }])
+    const pick = await forget(friends, living, { about, impression: original.id, now: T0 })
+    if (pick.ok || pick.status !== "stale") throw new Error("expected two spans")
+    const shorter = pick.choices.find((item) => item.validUntil === at(60))!
+    expect(await forget(friends, living, { about, impression: shorter.id, now: T0 })).toMatchObject({ status: "stale" })
+    expect(await forget(friends, living, { about, impression: shorter.id, version: shorter.version, now: T0 })).toMatchObject({ ok: true, impressions: 1 })
+    expect(await living.getImpressions(about)).toMatchObject([{ text: "No calls!", validUntil: at(90) }])
+  })
+
+  it("returns the saved id and version when a forgotten impression is stated anew", async () => {
+    const about = { person: "theo" }
+    const tell = () => correctImpression(friends, living, { about, kind: "limit", text: "no calls", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    const first = await tell()
+    if (!first.ok || !("after" in first)) throw new Error("no limit")
+    expect(await forget(friends, living, { about, impression: first.after.id })).toMatchObject({ ok: true })
+    const again = await tell()
+    if (!again.ok || !("after" in again)) throw new Error("limit not restored")
+    const { id, version } = again.after
+    expect(id).not.toBe(first.after.id)
+    expect(await forget(friends, living, { about, impression: first.after.id, version: first.after.version })).toMatchObject({ status: "stale", choices: [{ id, version }] })
+    expect(await forget(friends, living, { about, impression: id, version })).toMatchObject({ ok: true, impressions: 1 })
+  })
+
+  it("doesn't return an unrelated version when the store no longer has the correction", async () => {
+    const about = { person: "theo" }
+    const write = living.updateImpressions.bind(living)
+    await correctImpression(friends, living, { about, text: "likes hiking" })
+    vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
+      await write(subject, change)
+      return write(subject, (items) => items.filter((item) => item.kind !== "limit"))
+    })
+    expect(await correctImpression(friends, living, { about, kind: "limit", text: "no calls" })).toMatchObject({ ok: false, status: "not_found" })
+  })
+
+  it("doesn't return a new teller's words to the original teller when the target changes during a write", async () => {
+    const about = { person: "pat" }
+    const item = newImpression({ about, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0, extra: { saidBy: "theo" } })
+    const write = living.updateImpressions.bind(living)
+    await write(about, () => [item])
+    vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
+      await write(subject, () => [{ ...item, saidBy: "juno", text: "no emails" }])
+      return write(subject, change)
+    })
+    const denied = await forget(friends, living, { about, impression: item.id, askedBy: "theo" })
+    expect(denied).toMatchObject({ ok: false, status: "refused" })
+    expect(JSON.stringify(denied)).not.toContain("no emails")
+    expect(await living.getImpressions(about)).toMatchObject([{ text: "no emails" }])
+  })
+
+  it.each(["forget", "correct"])("rechecks the version before %s can change a limit or its evidence", async (action) => {
+    const about = { person: "theo" }
+    await say([{ type: "message", from: "theo", text: "no calls", at: at(0) }])
+    const initial = await correctImpression(friends, living, { about, kind: "limit", text: "no calls", evidence: { room: ROOM, observationId: "o1" } })
+    if (!initial.ok || !("after" in initial)) throw new Error("no limit")
+    const { id, version } = initial.after
+    const write = living.updateImpressions.bind(living)
+    vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
+      await write(subject, (items) => items.map((item) => ({ ...item, text: "no emails" })))
+      return write(subject, change)
+    })
+    const result = action === "forget"
+      ? await forget(friends, living, { about, impression: id, version })
+      : await correctImpression(friends, living, { about, replaces: id, version, text: "no texts" })
+    expect(result).toMatchObject({ status: "stale", choices: [{ id, text: "no emails" }] })
+    expect((await living.getRoom(ROOM))!.observations).toHaveLength(1)
+    expect(await living.getImpressions(about)).toMatchObject([{ text: "no emails", evidence: [{ observationId: "o1" }] }])
+  })
+
   it("corrects a clock: their time zone, or a room's", async () => {
     await say([{ type: "message", from: "theo", text: "hi" }])
     expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Europe/Dublin", now: T0 })).toEqual({
@@ -882,6 +988,20 @@ describe("rhythm and store", () => {
 
 describe("MCP doors", () => {
   const call = (name: string, args: Record<string, unknown>) => dispatchTool(friends, name, args, undefined, undefined, undefined, undefined, { store: living })
+
+  it("never takes a broken version or id as a request to forget everything or add a new impression", async () => {
+    const person = "theo"
+    const first = await correctImpression(friends, living, { about: { person }, kind: "limit", text: "no calls" })
+    if (!first.ok || !("after" in first)) throw new Error("no limit")
+    const { id, version } = first.after
+    for (const [name, key] of [["forget", "impression"], ["correct", "replaces"]]) {
+      for (const args of [{ version }, { [key]: "" }, { [key]: null }, { [key]: id, version: 42 }, { [key]: id, version: "" }]) {
+        expect(await call(name, { person, text: "no texts", ...args })).toMatchObject({ isError: true, result: { status: "invalid" } })
+      }
+    }
+    expect(await call("correct", { person, text: "Europe/Dublin", kind: "time_zone", replaces: id, version })).toMatchObject({ isError: true, result: { status: "invalid" } })
+    expect(await call("impressions", { person })).toMatchObject({ result: { impressions: [{ id, version, text: "no calls" }] } })
+  })
 
   it("observes, perceives, asks, corrects, forgets and keeps up through the server's dispatch", async () => {
     const observed = await call("observe", {

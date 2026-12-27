@@ -147,6 +147,9 @@ export function coerceOptionalString(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined
 }
 
+// A malformed selector must reach validation: absence can mean forget everything.
+const selector = (value: unknown) => value === undefined ? undefined : coerceString(value)
+
 /** Parse a value that may be a JSON-string-encoded object/array. Returns
  * undefined when the value is absent or the string fails to parse (guarded). */
 function parseMaybeJson<T>(v: unknown): T | undefined {
@@ -706,7 +709,8 @@ export async function dispatchTool(
           about,
           text: coerceString(args.text),
           kind: coerceOptionalString(args.kind) as Parameters<typeof correctImpression>[2]["kind"],
-          replaces: coerceOptionalString(args.replaces),
+          replaces: selector(args.replaces),
+          version: selector(args.version),
           askedBy: coerceOptionalString(args.askedBy),
           with: coerceOptionalString(args.with),
           secret: secretOf(args.secret),
@@ -721,7 +725,7 @@ export async function dispatchTool(
       if (!living) return NO_LIVING
       const about = await subjectArg(store, args)
       if (isDispatchResult(about)) return about
-      return outcome(await forget(store, living.store, { about, impression: coerceOptionalString(args.impression), askedBy: coerceOptionalString(args.askedBy) }))
+      return outcome(await forget(store, living.store, { about, impression: selector(args.impression), version: selector(args.version), askedBy: coerceOptionalString(args.askedBy) }))
     }
 
     case "keep_up": {

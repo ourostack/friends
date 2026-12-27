@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.65",
+      "changes": [
+        "When two copies reword one limit, correct and forget no longer use an ambiguous id to change the wrong wording (#1064). Pass the id and version from impressions together. A stale reply leaves everything in place and lists the choices the caller can change.",
+        "For harnesses: an unambiguous id still works alone. Stores that sync copies can pass a second argument to the updateImpressions callback, a function that tells whether an impression had a competing wording that is now gone. The files stay the same."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.64",
       "changes": [
         "A time later than now, as from a clock that runs ahead, is taken as now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",

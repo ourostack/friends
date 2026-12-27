@@ -2823,17 +2823,19 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var text: String
     public var kind: CorrectKindValue?
     public var replaces: String?
+    public var version: String?
     public var askedBy: String?
     public var with: String?
     public var secret: Bool?
     public var from: String?
     public var until: String?
-    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, version: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
         self.person = person
         self.room = room
         self.text = text
         self.kind = kind
         self.replaces = replaces
+        self.version = version
         self.askedBy = askedBy
         self.with = with
         self.secret = secret
@@ -2899,6 +2901,8 @@ public struct CorrectIntent: AppIntent {
     public var kind: CorrectKindValue?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?
+    @Parameter(title: "Version", description: "the version read with replaces, required after two copies reword the same impression")
+    public var version: String?
     @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own")
     public var askedBy: String?
     @Parameter(title: "With", description: "relation only: the other person's friend id")
@@ -2919,6 +2923,7 @@ public struct CorrectIntent: AppIntent {
         self.text = input.text
         self.kind = input.kind
         self.replaces = input.replaces
+        self.version = input.version
         self.askedBy = input.askedBy
         self.with = input.with
         self.secret = input.secret
@@ -2927,7 +2932,7 @@ public struct CorrectIntent: AppIntent {
     }
 
     public var input: CorrectInput {
-        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
+        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, version: version, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
     }
 
     @MainActor
@@ -2983,11 +2988,13 @@ public struct ForgetInput: Codable, Sendable, Hashable {
     public var person: String?
     public var room: String?
     public var impression: String?
+    public var version: String?
     public var askedBy: String?
-    public init(person: String? = nil, room: String? = nil, impression: String? = nil, askedBy: String? = nil) {
+    public init(person: String? = nil, room: String? = nil, impression: String? = nil, version: String? = nil, askedBy: String? = nil) {
         self.person = person
         self.room = room
         self.impression = impression
+        self.version = version
         self.askedBy = askedBy
     }
 }
@@ -3045,6 +3052,8 @@ public struct ForgetIntent: AppIntent {
     public var room: String?
     @Parameter(title: "Impression", description: "one impression's id; omit to forget everything about the subject")
     public var impression: String?
+    @Parameter(title: "Version", description: "the version read with impression, required after two copies reword the same impression")
+    public var version: String?
     @Parameter(title: "Asked by", description: "who is asking, when it is a person")
     public var askedBy: String?
 
@@ -3055,11 +3064,12 @@ public struct ForgetIntent: AppIntent {
         self.person = input.person
         self.room = input.room
         self.impression = input.impression
+        self.version = input.version
         self.askedBy = input.askedBy
     }
 
     public var input: ForgetInput {
-        ForgetInput(person: person, room: room, impression: impression, askedBy: askedBy)
+        ForgetInput(person: person, room: room, impression: impression, version: version, askedBy: askedBy)
     }
 
     @MainActor

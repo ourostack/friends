@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.64"
+const expectedVersion = "0.1.0-alpha.65"
 const expectedChanges = [
-  "A time later than now, as from a clock that runs ahead, is taken as now (#1068). Before, a question dated a few minutes ahead stayed owed after the agent had answered it, and a date far in the future kept later messages from reflection.",
-  "For harnesses: events in one call keep their order, so one dated later than now comes just before the next. What a room already holds with a time still to come stays as it is.",
+  "When two copies reword one limit, correct and forget no longer use an ambiguous id to change the wrong wording (#1064). Pass the id and version from impressions together. A stale reply leaves everything in place and lists the choices the caller can change.",
+  "For harnesses: an unambiguous id still works alone. Stores that sync copies can pass a second argument to the updateImpressions callback, a function that tells whether an impression had a competing wording that is now gone. The files stay the same.",
 ]
 
 describe("release metadata", () => {
