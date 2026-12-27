@@ -825,7 +825,7 @@
       "errors": [
         {
           "code": "invalid",
-          "means": "room is empty, events is empty, or an event lacks type, from, a valid at, a reaction's reaction and replyTo, a followed_up's impressionId, a ruled_out's impressionId and limitId, or timeZone is not an IANA zone; nothing was recorded.",
+          "means": "room or events is empty, an event lacks type, from, a valid at or what its type needs (reaction and replyTo, impressionId, limitId), or timeZone is not an IANA zone; nothing was recorded.",
           "fix": "Pass room and events [{ type: message|reaction|rest|followed_up|ruled_out, from: agent|friend id|provider:externalId, ... }]; the message names the bad event."
         },
         {
