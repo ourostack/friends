@@ -116,6 +116,11 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   or let the client answer `sampling/createMessage` (quick asks for a cheap model, deep for a
   capable one). With neither, `reflect` returns the brief so the agent can think it through and
   send its proposals back.
+- **Temporary things end.** When someone says a pause, a repair or a visit is over, either pass ends
+  everything that rested on it in one go, and `perceive` stops showing it. What would hold anyway
+  stays, and so does what rests on a part that goes on. Something said outright ends only when
+  whoever said it says so. The next deep pass still sees what ended, to end anything missed, and
+  then lets it go.
 - **Keeping friends.** `keep_up` lists people who have gone quiet for much longer than usual for
   them, follow-ups that are due, and what matters to each. The limits people set stand beside both,
   since a follow-up can be older than the limit that rules it out. `reflect` writes follow-ups that

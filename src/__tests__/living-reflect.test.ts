@@ -4,7 +4,7 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { PassThrough } from "stream"
 
-import { FileLivingStore, askImpressions, keepUp, observe, reflect, parseProposals, correctImpression, strengthAt } from "../index"
+import { FileLivingStore, askImpressions, keepUp, observe, perceive, reflect, parseProposals, correctImpression, strengthAt } from "../index"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkRequest } from "../index"
 import { newImpression } from "../living/impressions"
 import { dispatchTool } from "../mcp/dispatch"
@@ -182,7 +182,7 @@ describe("quick pass", () => {
     ])
     const r = await reflect(friends, living, { room: ROOM, now: T0 }, think)
     if (r.status !== "reflected") throw new Error(r.status)
-    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0 })
+    expect(r.applied).toEqual({ added: 0, confirmed: 0, contradicted: 0, merged: 0, dropped: 0, marked: 0, ruledOut: 0, ended: 0 })
     expect(r.rejected.map((x) => x.reason)).toEqual([
       "no person zed is known",
       "no room group:nowhere is known",
@@ -196,8 +196,8 @@ describe("quick pass", () => {
       "merge needs two or more impression ids from the brief",
       "something said outright stays until they correct it or ask to forget it",
       "impression is not one of the ids in the brief",
-      "op must be add, confirm, contradict, merge, drop, mark or rule_out",
-      "op must be add, confirm, contradict, merge, drop, mark or rule_out",
+      "op must be add, confirm, contradict, merge, drop, mark, rule_out or end",
+      "op must be add, confirm, contradict, merge, drop, mark, rule_out or end",
     ])
     expect(await living.getImpressions({ person: "theo" })).toEqual([stated])
   })
@@ -672,5 +672,122 @@ describe("the server borrows the client's model through MCP sampling", () => {
     expect(r).toMatchObject({ isError: false, result: { status: "reflected" } })
     const strong = (await correctImpression(friends, living, { about: { person: "theo" }, text: "kind", now: T0 })) as { after: Impression }
     expect(strong.after.basis).toBe("stated")
+  })
+})
+
+describe("what rested on something temporary ends with it (#1059)", () => {
+  const norm = async (about: { person: string } | { room: string }, text: string, observationId: string, more: Record<string, unknown> = {}) => {
+    const r = await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "add", about, kind: "norm", text, evidence: ev(observationId), ...more }] })
+    expect(r).toMatchObject({ applied: { added: 1 }, rejected: [] })
+    return (await living.getImpressions(about)).find((i) => i.text === text && !i.validUntil?.startsWith("2026-12-21"))!.id
+  }
+  const later = days(1.5)
+  const over = async () => {
+    await say([
+      { type: "message", from: "theo", text: "The stage is mended, so we're back to normal", at: days(1).toISOString() },
+      { type: "message", from: "juno", text: "Yay, all over", at: days(1.1).toISOString() },
+    ], later)
+  }
+  const shown = async () => {
+    const r = await perceive(friends, living, { room: ROOM, now: later })
+    if (!r.ok) throw new Error(r.message)
+    return r.text
+  }
+
+  it("ends everything that rested on it at once, keeps the rest, and shows only what still holds", async () => {
+    const a = await norm({ room: ROOM }, "No rehearsals", "o1")
+    const b = await norm({ room: ROOM }, "The lights stay off", "o3")
+    await norm({ room: ROOM }, "No emojis here", "o4")
+    const c = await norm({ person: "theo" }, "Takes no visitors", "o4")
+    await over()
+    expect(await shown()).toContain("The lights stay off")
+    const { think, asked } = lane([{ op: "end", impressions: [a, b, c, a], evidence: ev("o5") }])
+    const r = await reflect(friends, living, { room: ROOM, now: later }, think)
+    expect(r).toMatchObject({ applied: { ended: 3 }, rejected: [] })
+    expect(asked[0].prompt).toContain(`No rehearsals (from "I'm auditioning for a play on Friday", said 2026-12-20T16:00Z)`)
+    expect(asked[0].prompt.indexOf("No rehearsals")).toBeLessThan(asked[0].prompt.indexOf("The lights stay off"))
+    expect(asked[0].prompt).toContain("# Before you answer")
+    const text = await shown()
+    expect(text).toContain("No emojis here")
+    for (const gone of ["No rehearsals", "The lights stay off", "Takes no visitors"]) expect(text).not.toContain(gone)
+  })
+
+  it("ends something said outright only on the word of whoever said it, and never a limit, a follow-up or a relation", async () => {
+    const theirs = await norm({ person: "theo" }, "Takes no visitors", "o4")
+    const guess = await norm({ person: "juno" }, "Leaves early", "o1")
+    const told = await correctImpression(friends, living, { about: { person: "juno" }, kind: "norm", text: "Rings first", askedBy: "theo", now: T0 })
+    const mine = await correctImpression(friends, living, { about: { room: ROOM }, kind: "norm", text: "I keep the minutes", now: T0 })
+    const limit = await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text: "Don't tell Juno", askedBy: "theo", now: T0 })
+    const id = (r: typeof told) => (r.ok && "after" in r ? r.after.id : "")
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "add", about: { person: "juno" }, kind: "follow_up", text: "Ask about the stage", evidence: ev("o2") }] })
+    const followUp = (await living.getImpressions({ person: "juno" })).find((i) => i.kind === "follow_up")!.id
+    await over()
+    const r = await reflect(friends, living, {
+      room: ROOM,
+      now: later,
+      proposals: [
+        { op: "end", impressions: [theirs, id(told), id(mine), guess, id(limit), followUp, "i-none", 7], evidence: ev("o6") },
+        { op: "end", impressions: [theirs], evidence: [...ev("o5"), ...ev("o6")] },
+        { op: "end", impressions: [theirs, id(told)], evidence: ev("o5") },
+        { op: "end", impressions: [], evidence: ev("o5") },
+        { op: "end", evidence: ev("o5") },
+        { op: "end", impressions: [id(mine)] },
+      ],
+    })
+    if (!r.ok || r.status !== "reflected") throw new Error(JSON.stringify(r))
+    // Juno's word ends the guess about Juno; Theo's ends what Theo said, about himself and about Juno.
+    expect(r.applied.ended).toBe(3)
+    const outright = "was said outright, so it stays until whoever said it says it is over"
+    expect(r.rejected).toEqual([
+      { index: 0, reason: `${theirs} ${outright}` },
+      { index: 0, reason: `${id(told)} ${outright}` },
+      { index: 0, reason: `${id(mine)} ${outright}` },
+      { index: 0, reason: "a limit stays in the words it was set in until whoever set it lifts it" },
+      { index: 0, reason: `end is not for a follow_up: ${followUp}` },
+      { index: 0, reason: "i-none is not one of the ids in the brief" },
+      { index: 0, reason: "7 is not one of the ids in the brief" },
+      { index: 1, reason: `${theirs} ${outright}` },
+      ...[3, 4, 5].map((index) => ({ index, reason: "end needs impression ids from the brief, and evidence: where someone said it is over" })),
+    ])
+  })
+
+  it("lists what is over until the next deep pass lets it go, and starts afresh when it begins again", async () => {
+    const a = await norm({ room: ROOM }, "No rehearsals", "o1")
+    const b = await norm({ room: ROOM }, "The lights stay off", "o3")
+    // Someone's own word with an end that has come, and no message to cite for it.
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "norm", text: "Rings first", until: "2026-12-21T00:00:00Z", now: T0 })
+    await over()
+    await correctImpression(friends, living, { about: { person: "sam" }, kind: "norm", text: "Elsewhere", now: T0 })
+    const end = [{ op: "end", impressions: [a], evidence: ev("o5") }]
+    await reflect(friends, living, { room: ROOM, now: later, proposals: end })
+    // Over is over: it can't be ended, confirmed or merged again, and saying it anew makes a new one.
+    const again = await reflect(friends, living, {
+      room: ROOM,
+      now: later,
+      proposals: [...end, { op: "confirm", impression: a, evidence: ev("o5") }, { op: "merge", impressions: [a, b] }, { op: "add", about: { room: ROOM }, kind: "norm", text: "No rehearsals", evidence: ev("o6") }],
+    })
+    expect(again).toMatchObject({ applied: { added: 1, ended: 0, confirmed: 0, merged: 0 }, rejected: [{ index: 0 }, { index: 1 }, { index: 2 }] })
+    expect((await living.getImpressions({ room: ROOM })).filter((i) => i.text === "No rehearsals")).toHaveLength(2)
+
+    const { think, asked } = lane([])
+    await reflect(friends, living, { now: later }, think)
+    const section = asked[0].prompt.split("# Already over")[1].split("# Observations")[0]
+    expect(section).toContain(`about room ${JSON.stringify(ROOM)}: No rehearsals (over since ${days(1).toISOString()}, last word on it {"room":${JSON.stringify(ROOM)},"observationId":"o5"`)
+    expect(section).toContain("Rings first (over since 2026-12-21T00:00:00.000Z)")
+    expect((await living.getImpressions({ room: ROOM })).filter((i) => i.text === "No rehearsals")).toHaveLength(1)
+    await say([{ type: "message", from: "juno", text: "Morning", at: days(1.6).toISOString() }], days(1.7))
+    await reflect(friends, living, { room: ROOM, now: days(1.7) }, think)
+    expect(asked[1].prompt).not.toContain("# Already over")
+  })
+
+  it("holds a norm for the days it was given", async () => {
+    await norm({ room: ROOM }, "No calls this week", "o1", { from: "2026-12-20", until: "2026-12-24" })
+    const { think, asked } = lane([])
+    await over()
+    await reflect(friends, living, { room: ROOM, now: later }, think)
+    expect(asked[0].prompt).toContain("said 2026-12-20T16:00Z, holds from 2026-12-20T00:00:00.000Z until 2026-12-24T00:00:00.000Z)")
+    expect(await shown()).toContain("No calls this week")
+    const after = await perceive(friends, living, { room: ROOM, now: days(5) })
+    expect(after.ok && after.text).not.toContain("No calls this week")
   })
 })
