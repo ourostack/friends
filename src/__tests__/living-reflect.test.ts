@@ -4,7 +4,8 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { PassThrough } from "stream"
 
-import { FileLivingStore, askImpressions, keepUp, observe, perceive, reflect, parseProposals, correctImpression, forget, strengthAt } from "../index"
+import { FileLivingStore, askImpressions, keepUp, perceive, reflect, parseProposals, correctImpression, forget, strengthAt } from "../index"
+import { observe } from "./_told"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent, Think, ThinkRequest } from "../index"
 import { newImpression } from "../living/impressions"
 import { dispatchTool } from "../mcp/dispatch"
@@ -475,7 +476,7 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     expect(await observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", limitId: hold }] })).toMatchObject({ status: "invalid" })
     expect(await close("i-none")).toMatchObject({ closedFollowUps: [] })
     expect(await close(hold)).toMatchObject({ closedFollowUps: [tell] })
-    expect((await juno()).find((i) => i.id === tell)).toMatchObject({ ruledOutBy: hold, doneAt: T0.toISOString() })
+    expect((await juno()).find((i) => i.id === tell)).toMatchObject({ ruledOutBy: hold, doneAt: at(9) })
     const { think, asked } = lane([])
     await reflect(friends, living, { room: ROOM, now: T0 }, think)
     expect(asked[0].prompt).toContain(`you closed ${tell}, ruled out by ${hold}`)

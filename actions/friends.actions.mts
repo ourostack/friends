@@ -357,7 +357,7 @@ export default defineActions(
         room: field.string({ label: "Room", description: "the room's id: a group's external id, or the 1:1 chat's id" }),
         roomName: field.string({ label: "Room name", description: "the room's display name", optional: true }),
         roomKind: field.enum({ label: "Room kind", description: "group or direct (1:1); default group", values: ["group", "direct"], optional: true }),
-        events: field.list({ label: "Events", description: "events, in the order the agent read them [{ type: message|reaction|rest|followed_up|ruled_out|overtaken, from, to?: [party], at?: ISO, messageId?, replyTo?, text?, reaction?, impressionId?, limitId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId", protocolOnly: true }),
+        events: field.list({ label: "Events", description: "events, in the order the agent read them [{ type: message|reaction|rest|followed_up|ruled_out|overtaken, from, to?: [party], at?: ISO (one later than now counts as now), messageId?, replyTo?, text?, reaction?, impressionId?, limitId?, timeZone?: IANA zone the sender's device reported }]; a party is agent, a friend id, or provider:externalId", protocolOnly: true }),
       },
       output: {},
     }),

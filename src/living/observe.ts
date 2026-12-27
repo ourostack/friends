@@ -129,7 +129,8 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     for (const { event, from, to } of resolved) {
       // Told of again, as by a harness that restarted in the middle of answering it.
       if (event.type === "message" && event.messageId && observations.some((o) => o.type === "message" && o.messageId === event.messageId && o.from === from)) continue
-      const at = new Date(event.at ?? now).toISOString()
+      // Nothing friends is told of is still to happen: a later time is from a clock that runs ahead (#1068).
+      const at = new Date(Math.min(Date.parse(event.at ?? now.toISOString()), now.getTime())).toISOString()
       const observation: Observation = {
         id: observationId(from, event, observations),
         at,
