@@ -345,13 +345,6 @@ describe("a room with more new observations than a pass reads", () => {
     expect((await quick()).result).toMatchObject({ status: "nothing_new" })
   })
 
-  it("reads something new when the last thing it read was forgotten since", async () => {
-    await say([{ type: "message", from: "sam", text: "bye", at: at(60) }])
-    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
-    await living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(0, -1) }))
-    expect(await observe(friends, living, { room: { id: ROOM }, events: [{ type: "message", from: "sam", text: "one from before", at: at(50) }], now: T0 })).toMatchObject({ unreflected: 1 })
-  })
-
   it("doesn't count what arrived while the agent thought over its brief as read", async () => {
     await reflect(friends, living, { room: ROOM, now: T0 })
     await say(messages(2, (k) => 30 + k))

@@ -716,6 +716,13 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(said).toContain("b too")
   })
 
+  it("reads something new when the last thing it read was forgotten since", async () => {
+    await a.say([{ type: "message", from: "pat", text: "bye", at: at(60) }], 60)
+    await reflect(a.friends, a.living, { room: ROOM, now: new Date(at(61)) }, async () => "[]")
+    await a.living.updateRoom(ROOM, (room) => ({ ...room!, observations: room!.observations.slice(0, -1) }))
+    expect(await a.say([{ type: "message", from: "pat", text: "one from before", at: at(50) }], 62)).toMatchObject({ unreflected: 1 })
+  })
+
   it("reads what the other copy heard before the last thing this one read", async () => {
     const think = async () => "[]"
     await b.say([{ type: "message", from: "pat", text: "don't tell Vera", at: at(5) }], 5)
