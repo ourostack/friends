@@ -202,6 +202,38 @@ describe("what two copies each came to think", () => {
     for (const [name] of old) expect(JSON.parse(readFileSync(b.file("_impressions", name), "utf8")).filter((item: Impression) => item.kind === "limit")).toEqual([])
   })
 
+  // ouroboros#3757: a copy can also be handed records in a note, while git is stopped or before it catches up.
+  it.each([
+    ["lifted", "note first"], ["lifted", "file first"], ["corrected", "note first"], ["corrected", "file first"],
+  ])("isn't undone by an old note or an old file once a limit is %s, %s", async (how, first) => {
+    const path = (copy: Copy) => copy.file("_impressions", readdirSync(copy.file("_impressions"))[0])
+    const linesOf = (copy: Copy) => parseLines<ImpressionLine>(readFileSync(path(copy), "utf8"))
+    const handOver = (copy: Copy, lines: ImpressionLine[]) => writeFileSync(path(copy), renderLines([...linesOf(copy), ...lines]))
+    await add(a, thought("not before the 4th", { id: "i-limit", kind: "limit", saidBy: "pat" }))
+    const note = linesOf(a).filter((line) => line.id === "i-limit")
+    const [limit] = (await a.living.getImpressions(PAT)).filter((item) => item.id === "i-limit")
+
+    // Git hasn't synced. The note brings the limit as it was written, and what b learned by itself stays.
+    await add(b, thought("allergic to nuts", { id: "i-nuts" }))
+    handOver(b, note)
+    expect((await b.living.getImpressions(PAT)).filter((item) => item.kind === "limit")).toEqual([limit])
+    const file = linesOf(b)
+
+    await add(a, thought("plays chess", { id: "i-chess" }))
+    if (how === "lifted") expect(await forget(a.friends, a.living, { about: PAT, impression: "i-limit", askedBy: "pat" })).toMatchObject({ ok: true })
+    else expect(await correctImpression(a.friends, a.living, { about: PAT, text: "not before the 6th", replaces: "i-limit", now: new Date(at(1)) })).toMatchObject({ ok: true, after: { id: "i-limit" } })
+    expect(sync(a, b)).toEqual([])
+
+    const now = ["allergic to nuts", "likes early starts", ...(how === "lifted" ? [] : ["not before the 6th"]), "plays chess"]
+    for (const old of first === "note first" ? [note, file] : [file, note]) {
+      for (const copy of [a, b]) {
+        handOver(copy, old)
+        expect(await copy.thinks()).toEqual(now)
+      }
+    }
+    await agree()
+  })
+
   it("lets a correction replace the old words, and keeps both when each copy got its own", async () => {
     await add(a, thought("no calls", { id: "i-limit", kind: "limit" }))
     expect(sync(a, b)).toEqual([])
