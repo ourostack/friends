@@ -1135,6 +1135,8 @@ describe("the files themselves", () => {
     expect(joinImpressions([guess({}), guess({ confirmations: 2 })]).impressions).toMatchObject([{ id: "i-1", of: "i", basis: "inferred", confirmations: 2 }])
     const closed = (ruledOutBy: string) => guess({ kind: "follow_up", doneAt: at(1), ruledOutBy })
     expect(joinImpressions([closed("y"), closed("x")]).impressions).toMatchObject([{ ruledOutBy: "x" }])
+    const settled = guess({ kind: "follow_up", doneAt: at(0), overtakenBy: "o-9" })
+    for (const lines of [[closed("x"), settled], [settled, guess({ kind: "follow_up" })]]) expect(joinImpressions(lines).impressions).toMatchObject([{ doneAt: at(0), ruledOutBy: undefined, overtakenBy: "o-9" }])
     const forgotten = { id: "x", forgotten: at(1), versions: ["a"] }
     expect(joinImpressions([forgotten, { ...forgotten, versions: ["b"] }]).gone).toEqual([{ ...forgotten, versions: ["a", "b"] }])
   })

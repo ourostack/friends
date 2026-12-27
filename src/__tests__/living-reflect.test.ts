@@ -530,6 +530,48 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
   })
 })
 
+describe("a follow-up that was overtaken (#1065)", () => {
+  const open = async () => (await keepUp(friends, living, { now: T0 })).followUps.map((f) => f.text)
+  const followUp = async (text: string, observationId = "o1") => {
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "add", about: { person: "theo" }, kind: "follow_up", text, evidence: ev(observationId) }] })
+    return (await living.getImpressions({ person: "theo" })).find((item) => item.text === text)!
+  }
+  const tell = (...events: ObserveEvent[]) => observe(friends, living, { room: { id: ROOM }, events, now: T0 })
+  const closed = async (id: string) => (await living.getImpressions({ person: "theo" })).find((item) => item.id === id)!
+
+  it("is closed by a quick pass, not as done, with the message that settled it, whoever sent it", async () => {
+    const audition = await followUp("Ask how the audition went")
+    const emojis = await followUp("Ask whether emojis are still out", "o4")
+    expect(audition.basis).toBe("stated")
+    await tell({ type: "message", from: "juno", text: "the play is cancelled, no auditions", at: at(9) })
+    const { think, asked } = lane([{ op: "end", impressions: [audition.id], evidence: ev("o5") }])
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [] })
+    expect(asked[0].system).toContain("end also closes a current follow_up that was overtaken")
+    expect(await closed(audition.id)).toMatchObject({ doneAt: T0.toISOString(), overtakenBy: "o5", evidence: [{ observationId: "o1" }, { observationId: "o5", quote: "the play is cancelled, no auditions" }] })
+    expect(await open()).toEqual([emojis.text])
+    // Once closed it stays as it is, and nothing said before it began can settle one.
+    const again = [{ op: "end", impressions: [audition.id], evidence: ev("o4") }, { op: "end", impressions: [emojis.id], evidence: ev("o1") }]
+    expect(await reflect(friends, living, { room: ROOM, now: T0, proposals: again })).toMatchObject({ applied: { ended: 0 }, rejected: [{ reason: `${audition.id} is not one of the ids in the brief` }, { reason: `${emojis.id} began after those words, so they can't end it` }] })
+    expect(await reflect(friends, living, { depth: "deep", now: T0, proposals: [] })).toMatchObject({ letGo: 1 })
+    expect(await open()).toEqual([emojis.text])
+  })
+
+  it("is closed by the agent, naming the message that settled it or saying why", async () => {
+    const [audition, emojis] = [await followUp("Ask how the audition went"), await followUp("Ask whether emojis are still out", "o4")]
+    await tell({ type: "message", from: "theo", messageId: "m9", text: "no auditions after all", at: at(9) })
+    expect((await keepUp(friends, living, { now: T0 })).text).toContain("or overtaken with it")
+    const told = await tell({ type: "overtaken", from: "agent", impressionId: audition.id, replyTo: "m9", at: at(10) }, { type: "overtaken", from: "agent", impressionId: emojis.id, text: "he sent three himself", at: at(11) })
+    expect(told).toMatchObject({ closedFollowUps: [audition.id, emojis.id] })
+    expect(await closed(audition.id)).toMatchObject({ overtakenBy: "o5", evidence: [{ observationId: "o1" }, { observationId: "o5", quote: "no auditions after all" }] })
+    expect(await closed(emojis.id)).toMatchObject({ overtakenBy: "o7", evidence: [{ observationId: "o4" }, { observationId: "o7", quote: "he sent three himself" }] })
+    expect(await open()).toEqual([])
+    const { think, asked } = lane([])
+    await reflect(friends, living, { room: ROOM, now: T0 }, think)
+    expect(asked[0].prompt).toContain(`you closed ${emojis.id}, settled some other way: "he sent three himself"`)
+    for (const event of [{ replyTo: "m9" }, { impressionId: emojis.id }, { impressionId: emojis.id, text: " " }]) expect(await tell({ type: "overtaken", from: "agent", ...event })).toMatchObject({ status: "invalid" })
+  })
+})
+
 describe("dreaming", () => {
   it("consolidates with the strong lane, lets faded impressions go, and keeps its own rhythm", async () => {
     // The one with the first id is kept, as on every copy of the agent.
@@ -756,15 +798,15 @@ describe("what rested on something temporary ends with it (#1059)", () => {
       ],
     })
     if (!r.ok || r.status !== "reflected") throw new Error(JSON.stringify(r))
-    // Juno's word ends the guess about Juno; Theo's ends what Theo said, about himself and about Juno.
-    expect(r.applied.ended).toBe(3)
+    // Juno's word ends the guess about Juno, and a follow-up is the agent's own to close; Theo's ends what Theo said, about
+    // himself and about Juno.
+    expect(r.applied.ended).toBe(4)
     const outright = "was said outright, so it stays until whoever said it says it is over"
     expect(r.rejected).toEqual([
       { index: 0, reason: `${theirs} ${outright}` },
       { index: 0, reason: `${id(told)} ${outright}` },
       { index: 0, reason: `${id(mine)} ${outright}` },
       { index: 0, reason: "a limit stays in the words it was set in until whoever set it lifts it" },
-      { index: 0, reason: `end is not for a follow_up: ${followUp}` },
       { index: 0, reason: "i-none is not one of the ids in the brief" },
       { index: 0, reason: "7 is not one of the ids in the brief" },
       ...[3, 4, 5].map((index) => ({ index, reason: "end needs impression ids from the brief, and evidence: where someone said it is over" })),
