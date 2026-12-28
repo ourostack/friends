@@ -489,9 +489,10 @@ Trust is **assigned, not guessed**:
   To report membership without assigning trust, the harness instead calls
   `upsert_group` with `{ "groupExternalId": "<room id>", "participants": [{ "provider": "<identity provider>", "externalId": "<participant id>", "displayName": "<optional name>", "kind": "human" }], "replaceMembers": true }`.
   Send the complete current roster (excluding the agent itself), including `participants: []` for an empty room,
-  whenever it changes and before `perceive`. This requires a rooms-and-impressions store. Existing trust stays
-  unchanged, and newly discovered people start as strangers. `perceive` treats that roster as authoritative,
-  marks members with no retained message as not having spoken, and shows nonmembers in whereabouts only when
+  whenever it changes and before `perceive`. This requires a rooms-and-impressions store. It
+  creates no friend records and changes no trust: `perceive` looks each member up when it runs, and shows someone
+  with no record as a stranger by `displayName`. `perceive` treats that roster as authoritative,
+  says when Friends holds no recent message from a member, and shows nonmembers in whereabouts only when
   named in recent messages or connected to an open follow-up for the room. Without `replaceMembers`, the
   existing additive, trust-promoting behavior remains.
 

@@ -32,6 +32,8 @@ import {
   noteActivity,
 } from "../index"
 import { observe } from "./_told"
+import { FriendResolver } from "../resolver"
+import { replaceRoster } from "../living/roster"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../index"
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
@@ -70,6 +72,9 @@ class MemoryStore implements FriendStore {
   }
   async listAll() {
     return [...this.records.values()]
+  }
+  async hasAnyFriends() {
+    return this.records.size > 0
   }
 }
 
@@ -124,6 +129,32 @@ describe("authoritative group roster", () => {
     expect(await living.getRoom(ROOM)).toBeNull()
   })
 
+  it("leaves the first person who writes to a new agent as its family", async () => {
+    friends = new MemoryStore([])
+    const result = await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, replaceMembers: true, participants: [{ provider: "imessage-handle", externalId: "+1sam" }, { provider: "imessage-handle", externalId: "+1owner" }],
+    }, undefined, undefined, undefined, undefined, { store: living })
+    expect(result.result).toEqual({ ok: true, status: "replaced", room: ROOM, members: 2 })
+    expect(await friends.listAll()).toEqual([])
+    const { friend } = await new FriendResolver(friends, { provider: "imessage-handle", externalId: "+1owner", displayName: "Owner", channel: "imessage" }).resolve()
+    expect(friend.trustLevel).toBe("family")
+  })
+
+  it("follows someone whose handle moves to another record, or to none", async () => {
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1juno", displayName: " Juno\n B " }, { provider: "email-address", externalId: "theo@example.com" }, { provider: "imessage-handle", externalId: "+1theo" }], T0)
+    const who = async () => {
+      const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+      if (!picture.ok) throw new Error("not ok")
+      return picture.members.map(({ party, name, trust }) => [party, name, trust])
+    }
+    expect(await who()).toEqual([["juno", "Juno", "acquaintance"], ["email-address:theo@example.com", "theo@example.com", "stranger"], ["theo", "Theo", "family"]])
+
+    const theo = (await friends.get("theo"))!
+    await friends.put("theo", { ...theo, externalIds: [...theo.externalIds, { provider: "email-address", externalId: "theo@example.com", linkedAt: at(0) }] })
+    await friends.delete("juno")
+    expect(await who()).toEqual([["imessage-handle:+1juno", "Juno B", "stranger"], ["theo", "Theo", "family"]])
+  })
+
   it("recognizes speech observed before the sender had a friend record", async () => {
     await say([{ type: "message", from: "imessage-handle:+1new", to: ["agent", "unknown"], text: "hello", at: at(0) }])
     await dispatchTool(friends, "upsert_group", {
@@ -135,16 +166,16 @@ describe("authoritative group roster", () => {
     expect(picture.text).toContain("New wrote to you")
   })
 
-  it("creates an empty room and a stranger agent without promoting existing records", async () => {
+  it("starts a room nobody has spoken in, showing people and agents it has not met as strangers", async () => {
     const result = await dispatchTool(friends, "upsert_group", {
       groupExternalId: "group:new", replaceMembers: true,
-      participants: [{ provider: "imessage-handle", externalId: "+1pat" }, { provider: "a2a-agent", externalId: "peer" }],
+      participants: [{ provider: "imessage-handle", externalId: "+1pat" }, { provider: "a2a-agent", externalId: "peer" }, { provider: "github", externalId: "helper", kind: "agent" }],
     }, undefined, undefined, undefined, undefined, { store: living })
     expect(result.isError).toBe(false)
     expect((await friends.get("pat"))?.trustLevel).toBeUndefined()
-    expect(await friends.findByExternalId("a2a-agent", "peer")).toMatchObject({ kind: "agent", trustLevel: "stranger" })
+    expect(await friends.findByExternalId("a2a-agent", "peer")).toBeNull()
     const picture = await perceive(friends, living, { room: "group:new" })
-    expect(picture.ok && picture.members).toHaveLength(2)
+    expect(picture.ok && picture.members).toMatchObject([{ name: "Pat" }, { name: "peer", kind: "agent", trust: "stranger" }, { name: "helper", kind: "agent", trust: "stranger" }])
   })
 
   it("shows silent members, replaces departures, and leaves trust alone", async () => {
@@ -164,7 +195,7 @@ describe("authoritative group roster", () => {
     if (!first.ok) throw new Error("not ok")
     expect(first.members.map((member) => member.name)).toEqual(["Theo", "Juno", "Pat", "Lee"])
     expect(first.text).toContain("(group, 4 people)")
-    for (const name of ["Juno", "Pat", "Lee"]) expect(first.text).toMatch(new RegExp(`${name}.*hasn't spoken`))
+    for (const name of ["Juno", "Pat", "Lee"]) expect(first.text).toMatch(new RegExp(`${name}.*no recent message`))
     expect((await friends.get("pat"))?.trustLevel).toBe("stranger")
     expect((await friends.get("lee"))?.trustLevel).toBe("stranger")
 
@@ -173,7 +204,8 @@ describe("authoritative group roster", () => {
     if (!next.ok) throw new Error("not ok")
     expect(next.members.map((member) => member.name)).toEqual(["Juno", "Pat", "Lee", "+1new"])
     expect(next.text).not.toContain("Theo (family)")
-    expect((await friends.findByExternalId("imessage-handle", "+1new"))?.trustLevel).toBe("stranger")
+    expect(next.members[3]).toMatchObject({ trust: "stranger", kind: "human" })
+    expect(await friends.findByExternalId("imessage-handle", "+1new")).toBeNull()
     expect((await friends.get("theo"))?.trustLevel).toBe("family")
 
     await roster([])

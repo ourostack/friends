@@ -1,11 +1,21 @@
 // The living side of friends: what happens in rooms (observations), what the agent comes to think of people and rooms
 // (impressions), and the rhythm it reflects on them. None of it is trust: learning never writes a trust field.
 
+import type { IdentityProvider } from "../types"
+
 /** Who did something: a friend id, a `provider:externalId` handle for someone not yet known, or the agent itself. */
 export type PartyRef = string
 
 /** The agent, wherever a party is named. */
 export const AGENT: PartyRef = "agent"
+
+/** Someone the harness says is in a room, as it knows them: who that is in the friend store is looked up when read. */
+export interface RosterMember {
+  provider: IdentityProvider
+  externalId: string
+  displayName?: string
+  kind?: "human" | "agent"
+}
 
 export type RoomKind = "group" | "direct"
 
@@ -50,7 +60,7 @@ export interface RoomLog {
   name?: string
   kind: RoomKind
   /** The latest complete membership supplied by the harness, including an empty roster. */
-  roster?: { members: string[]; updatedAt: string }
+  roster?: { members: RosterMember[]; updatedAt: string }
   /** The room's own time zone, when someone stated it; otherwise its members' zones speak for it. */
   timeZone?: string
   /** The observations friends was told of last, at most ROOM_LOG_LIMIT, in the order they happened. */

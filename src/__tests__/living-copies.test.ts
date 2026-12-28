@@ -1269,8 +1269,9 @@ describe("the files themselves", () => {
   })
 
   it("keeps the newest complete roster when room copies join", () => {
-    const head = (members: string[], updatedAt: string) => ({
-      room: ROOM, kind: "group" as const, createdAt: at(0), roster: { members, updatedAt },
+    const head = (ids: string[], updatedAt: string) => ({
+      room: ROOM, kind: "group" as const, createdAt: at(0),
+      roster: { members: ids.map((externalId) => ({ provider: "local" as const, externalId })), updatedAt },
     })
     const older = head(["pat", "juno"], at(1))
     const newer = head(["juno", "lee"], at(2))

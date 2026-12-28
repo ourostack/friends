@@ -1207,7 +1207,28 @@
           "room": "string",
           "roster?": {
             "members": [
-              "string"
+              {
+                "displayName?": "string",
+                "externalId": "string",
+                "kind?": {
+                  "one of": [
+                    "\"agent\"",
+                    "\"human\""
+                  ]
+                },
+                "provider": {
+                  "one of": [
+                    "\"a2a-agent\"",
+                    "\"aad\"",
+                    "\"email-address\"",
+                    "\"github\"",
+                    "\"imessage-handle\"",
+                    "\"local\"",
+                    "\"teams-conversation\"",
+                    "\"telegram-user\""
+                  ]
+                }
+              }
             ],
             "updatedAt": "string"
           },
@@ -1563,7 +1584,7 @@
     ],
     "_rooms/8c694d675dc3075c30d67732dd11feb7.jsonl": [
       "[",
-      "{\"room\":\"group:hikes\",\"name\":\"Hikes\",\"kind\":\"group\",\"roster\":{\"members\":[\"pat\",\"sam\"],\"updatedAt\":\"2026-01-02T03:04:05.000Z\"},\"timeZone\":\"Europe/Paris\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"lastReflectedAt\":\"2026-01-02T03:04:05.000Z\",\"read\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"briefedUntil\":\"2026-01-02T03:04:05.000Z\",\"briefed\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"timeZoneAt\":\"2026-01-02T03:04:05.000Z\"},",
+      "{\"room\":\"group:hikes\",\"name\":\"Hikes\",\"kind\":\"group\",\"roster\":{\"members\":[{\"provider\":\"imessage-handle\",\"externalId\":\"+15550100\",\"displayName\":\"Pat\",\"kind\":\"human\"}],\"updatedAt\":\"2026-01-02T03:04:05.000Z\"},\"timeZone\":\"Europe/Paris\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"lastReflectedAt\":\"2026-01-02T03:04:05.000Z\",\"read\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"briefedUntil\":\"2026-01-02T03:04:05.000Z\",\"briefed\":{\"pat\":\"2026-01-02T03:04:05.000Z\"},\"timeZoneAt\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"observations\":\"oldest first\"},",
       "{\"type\":\"message\",\"from\":\"pat\",\"at\":\"2026-01-02T03:04:05.000Z\",\"to\":[\"agent\"],\"replyTo\":\"o-0\",\"messageId\":\"m-1\",\"text\":\"hello\",\"reaction\":\"heart\",\"signals\":[\"thanks\"],\"impressionId\":\"i-1\",\"limitId\":\"i-1\",\"read\":[\"m-0\"],\"id\":\"o-1\",\"by\":\"<copy>\"},",
       "{\"type\":\"message\",\"from\":\"pat\",\"at\":\"2026-01-02T03:04:05.000Z\",\"id\":\"o-3\",\"told\":\"2026-01-02T03:04:05.000Z\",\"text\":\"late\",\"by\":\"<copy>\"},",

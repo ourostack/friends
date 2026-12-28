@@ -36,7 +36,7 @@ import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
-import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, resolveParty } from "../living"
+import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, replaceRoster, resolveParty } from "../living"
 import { secretOf } from "../living/kinds"
 import type { LivingStore, ObserveEvent, RoomKind, Subject, Think, ThinkDepth } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
@@ -481,12 +481,15 @@ export async function dispatchTool(
           isError: true,
         }
       }
-      if (args.replaceMembers === true && !living) return NO_LIVING
+      if (args.replaceMembers === true) {
+        if (!living) return NO_LIVING
+        const members = await replaceRoster(living.store, groupExternalId, participants as GroupContextParticipant[])
+        return { result: { ok: true, status: "replaced", room: groupExternalId, members }, isError: false }
+      }
       const results = await upsertGroupContextParticipants({
         store,
         participants: (participants as GroupContextParticipant[] | undefined) ?? [],
         groupExternalId,
-        ...(args.replaceMembers === true ? { roster: living!.store } : {}),
       })
       return { result: results, isError: false }
     }
