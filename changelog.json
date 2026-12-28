@@ -4,7 +4,7 @@
       "version": "0.1.0-alpha.69",
       "changes": [
         "Asking to be forgotten now says what is left (#1091). Messages someone sent before they had a friend record are kept under a handle, which may have been somebody else's then, so forget leaves them. Its reply names each handle and room, and says how to remove them along with everyone else's messages there.",
-        "Forget's reply also says when an impression rested on other people's messages, or on ones this copy no longer has, and those were removed too."
+        "Forget's reply also counts what else went with the impressions: other people's messages they rested on, and messages this copy no longer has."
       ]
     },
     {
