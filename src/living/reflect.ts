@@ -443,7 +443,10 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (!stated) { reject(`a ${kind} needs one person who said it, cited: the person themselves, or someone trusted as friend or family`); continue }
         extra.saidBy = teller
         const from = isoTime(p.from)
-        const until = isoTime(p.until)
+        // "until the 9th" means through the 9th, as it does in correct.
+        const day = wholeDay(p.until)
+        const end = isoTime(p.until)
+        const until = end && day ? endOfDay(day, "UTC") : end
         if (from) extra.validFrom = from
         if (until) extra.validUntil = until
         if (kind === "whereabouts") extra.source = "said"

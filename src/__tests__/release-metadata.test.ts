@@ -3,10 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.70"
+const expectedVersion = "0.1.0-alpha.71"
 const expectedChanges = [
-  "An answer now counts as an answer when it names the agent or comes in a 1:1, without needing a reply marker (#937). Before, perceive called those messages unanswered and, after two, told the agent to speak less.",
-  "What perceive still can't match to an answer it now calls \"no direct reply\" instead of \"unanswered\", and \"short answers please\" is noticed as a request about style.",
+  "A limit, or where someone is, that reflect saves with a day as its end now holds through that day (#937). Before, it ended as that day began, so \"please don't ask before the 30th\" stopped holding a day early. correct already kept the whole day.",
 ]
 
 describe("release metadata", () => {
