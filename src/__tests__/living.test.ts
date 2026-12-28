@@ -326,6 +326,8 @@ describe("feedback words", () => {
     expect(feedbackSignals("ty!!")).toEqual(["thanks"])
     expect(feedbackSignals("chill")).toEqual(["calm_down"])
     expect(feedbackSignals("no emojis please")).toEqual(["style_request"])
+    expect(feedbackSignals("you're writing too much, short answers please")).toEqual(["calm_down", "style_request"])
+    expect(feedbackSignals("can you draft Theo a short message please?")).toEqual([])
     expect(feedbackSignals("actually it was Tuesday")).toEqual(["correction"])
     expect(feedbackSignals("see you at noon")).toEqual([])
   })
@@ -534,6 +536,34 @@ describe("room reading", () => {
     expect(turn(unanswered).speak).toEqual({ verdict: "hold_back", why: "going_unanswered" })
   })
 
+  it("counts an answer that names the agent without the reply feature, for what it said last", () => {
+    const log = (events: Partial<Observation>[]): Observation[] =>
+      events.map((e, i) => ({ type: "message", id: `o${i + 1}`, messageId: `m${i + 1}`, at: at(i), ...e }) as Observation)
+    const chat: Partial<Observation>[] = [
+      { from: "agent", text: "Sunset is 8:21." }, { from: "agent", text: "So dinner at 7:30." },
+      { from: "juno", text: "ooh yes" }, { from: "theo", text: "lol" }, { from: "pat", text: "thanks Fern!" },
+      { from: "agent", text: "Here's a packing list." }, { from: "theo", text: "Fern, shorter please" },
+      { from: "agent", text: "Got it" }, { from: "juno", text: "boat's booked" }, { from: "theo", text: "nice" }, { from: "pat", text: "is there ice?" },
+    ]
+    expect(agentLanding(log(chat), "Fern")).toMatchObject({ answered: 3, ignored: 1 })
+    expect(turn(log(chat), "Fern").speak).toEqual({ verdict: "may" })
+
+    // Words to the agent answer what it said last, and a reply to someone else's message answers neither.
+    const older: Partial<Observation>[] = [
+      { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "theo", text: "d", replyTo: "m2" }, { from: "juno", text: "Fern would know", replyTo: "m4" }, { from: "pat", text: "e" },
+    ]
+    expect(agentLanding(log(older), "Fern")).toMatchObject({ answered: 0, ignored: 2 })
+    expect(agentLanding(log([...older, { from: "juno", text: "thanks Fern" }]), "Fern")).toMatchObject({ answered: 1, ignored: 1 })
+
+    // One reply or reaction answers all the agent said in a row; a reply to a message the log can't match still counts.
+    const rest: Partial<Observation>[] = [{ from: "juno", text: "a" }, { from: "pat", text: "b" }, { from: "juno", text: "c" }]
+    const run: Partial<Observation>[] = [{ from: "agent", text: "1" }, { from: "agent", text: "2" }]
+    expect(agentLanding(log([...run, { from: "theo", text: "perfect", replyTo: "m2" }, ...rest]))).toMatchObject({ answered: 2, ignored: 0 })
+    expect(agentLanding(log([...run, { type: "reaction", from: "theo", reaction: "👍", replyTo: "m2" }, ...rest]))).toEqual({ answered: 2, ignored: 0, reactions: ["👍"] })
+    expect(agentLanding(log([...run, ...rest.map((o) => ({ ...o, replyTo: "elsewhere" }))]), "Fern", "direct")).toMatchObject({ answered: 2, ignored: 0 })
+  })
+
   it("reads how the agent's messages landed and the room's tempo", async () => {
     await say([
       { type: "message", from: "agent", messageId: "a1", text: "first", at: at(0) },
@@ -596,7 +626,7 @@ describe("perceive", () => {
     expect(p.text).toContain("Pace: 1 message in the last hour")
   })
 
-  it("says when nothing is waiting, how messages went unanswered, and works for a 1:1", async () => {
+  it("says what is owed in a 1:1, where plain answers count as answers", async () => {
     await say(
       [
         { type: "message", from: "agent", text: "thoughts?", at: at(0) },
@@ -611,7 +641,8 @@ describe("perceive", () => {
     const p = await perceive(friends, living, { room: "dm:pat", now: new Date(at(4)) })
     if (!p.ok) throw new Error("not ok")
     expect(p.text).toContain("Room: dm:pat (1:1)")
-    expect(p.text).toContain("1 of your recent messages went unanswered")
+    expect(p.landing).toMatchObject({ answered: 1, ignored: 0, medianReplySeconds: 60 })
+    expect(p.text).not.toContain("no direct reply")
     expect(p.text).toContain('Now: owed by you: Pat wrote to you 3m ago ("a"); Pat wrote to you 2m ago ("b"). Answer, or rest with a reason.')
     expect(p.members.find((m) => m.party === "pat")).toMatchObject({ trust: "stranger", kind: "human" })
     expect(p.room.clock).toBeUndefined()
@@ -788,7 +819,8 @@ describe("perceive: the rest of the picture", () => {
       { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
       { from: "agent", text: "2" }, { from: "theo", text: "d" }, { from: "juno", text: "e" }, { from: "theo", text: "f", at: at(30) },
     ])
-    expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
+    expect(ignored.text).toContain("2 of your recent messages got no direct reply.")
+    expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have had no direct reply. Speak less until someone brings you in.")
 
     expect((await picture("r:now", [{ from: "theo", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Theo asked you just now ("Slugger?").')
     expect((await picture("r:hours", [{ from: "theo", text: "Slugger, ping" }], 150)).text).toContain("Theo wrote to you 2h30m ago")

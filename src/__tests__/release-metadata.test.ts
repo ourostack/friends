@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.69"
+const expectedVersion = "0.1.0-alpha.70"
 const expectedChanges = [
-  "Asking to be forgotten now says what is left (#1091). Messages someone sent before they had a friend record are kept under a handle, which may have been somebody else's then, so forget leaves them. Its reply names each handle and room, and says how to remove them along with everyone else's messages there.",
-  "Forget's reply also counts what else went with the impressions: other people's messages they rested on, and messages this copy no longer has.",
+  "An answer now counts as an answer when it names the agent or comes in a 1:1, without needing a reply marker (#937). Before, perceive called those messages unanswered and, after two, told the agent to speak less.",
+  "What perceive still can't match to an answer it now calls \"no direct reply\" instead of \"unanswered\", and \"short answers please\" is noticed as a request about style.",
 ]
 
 describe("release metadata", () => {
