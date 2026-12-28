@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.68",
+      "changes": [
+        "In a group, perceive can show the complete current roster, including members who have not spoken. The roster creates no friend records and changes no trust (#1087).",
+        "Messages from before a roster arrived stay under the handle that sent them, and a handle found on two records shows that person as a stranger instead of failing the room. findByExternalId throws AmbiguousIdentityError for such a handle, exported beside StaleRecordError.",
+        "Harnesses: call upsert_group with replaceMembers true and the complete participants list before perceive and whenever membership changes. A LivingStore must retain the room roster; update all copies together. Needs Ouro 2.0.12 or later."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.67",
       "changes": [
         "Everything someone has said about one topic can be asked for together (#1079): impressions takes topic, such as email, and each answer says whether it holds always, for now, as a guess, later or in the past, and names the other topics. Pass person and room together to get what someone likes and how the room does things.",
