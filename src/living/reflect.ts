@@ -432,7 +432,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       // Said outright only when the person themselves is the one speaking in every cited observation, or, for where
       // someone is, who they are to someone and their limits, when one person said it who may tell about others.
       const trusted = teller !== undefined && teller !== AGENT && TELLS_ABOUT_OTHERS.has((await friends.get(teller))?.trustLevel ?? "")
-      const stated = "person" in subject && ([...speakers].every((s) => s === subject.person) || (isWhereKind(kind) && trusted))
+      const stated = kind !== "follow_up" && "person" in subject && ([...speakers].every((s) => s === subject.person) || (isWhereKind(kind) && trusted))
       if (LIKES.has(kind) && "person" in subject && !(await theirs(subject.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
       const extra: Partial<Impression> = {}
       const topic = topicOf(p.topic)
@@ -495,7 +495,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       const op = p.op
       if (evidence.length === 0) { reject(`${p.op} needs evidence: observation ids from the brief`); continue }
       if (op === "confirm" && LIKES.has(target.kind) && "person" in target.about && !(await theirs(target.about.person, evidence, speakers))) { reject(OTHERS_WORDS); continue }
-      const stated = "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
+      const stated = target.kind !== "follow_up" && "person" in target.about && [...speakers].every((s) => s === (target.about as { person: string }).person)
       await update(target.about, (list) =>
         list.map((item) => (item.id !== target.id ? item : withEvidence(op === "confirm" ? { ...confirm(item, stated ? "stated" : "inferred", saidAt(item.kind, [item, ...evidence], now), evidence.at(-1)!.at), secret: secretAgain(item) } : contradict(item, now), evidence))),
       )
