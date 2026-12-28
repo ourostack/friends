@@ -617,9 +617,9 @@ const LIKES: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["preference"
 const REPEATS: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["norm", "matters", "works_on", "follow_up"])
 
 /** The due time of something said again: the later one, so rereading old words doesn't bring back a time already done.
- * Newer words can bring it forward. */
+ * Words newer than those, and than the last time it was done, can bring it forward. */
 function laterDue(item: Impression, said: Partial<Impression>, evidence: readonly Evidence[]): Partial<Impression> {
-  return item.dueAt && said.dueAt && item.dueAt > said.dueAt && !evidence.some((e) => e.at > lastSaid(item)) ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
+  return item.dueAt && said.dueAt && item.dueAt > said.dueAt && !evidence.some((e) => e.at > lastSaid(item) && !(item.didAt && e.at <= item.didAt)) ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
 }
 
 type Span = Pick<Impression, "validFrom" | "validUntil">

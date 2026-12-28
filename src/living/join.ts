@@ -113,9 +113,9 @@ const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source,
   // Only when set, so what was saved before it existed keeps its version.
   JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other, ...(everyDays ? [everyDays] : [])])
 
-/** Whether `after` is `before` on another date, with nothing said about it since. */
+/** Whether `after` is `before` on another date, with nothing said about it since `before` was called off. */
 const onlyMoved = (before: Impression, after: Impression) =>
-  said({ ...before, dueAt: undefined }) === said({ ...after, dueAt: undefined }) && lastSaid(after) <= lastSaid(before)
+  said({ ...before, dueAt: undefined }) === said({ ...after, dueAt: undefined }) && lastSaid(after) <= before.doneAt!
 
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
 export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)

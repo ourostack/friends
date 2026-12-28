@@ -11,6 +11,7 @@ import { resolveParty } from "./observe"
 import { dayIn, endOfDay, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
+import { dueZone } from "./room-clock"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
@@ -147,8 +148,9 @@ function holds(item: ImpressionView, now: Date): Holds {
  * relationship preferences already on the friend record appear as stated lines, so there is one picture.
  * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
 export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
-  const zone = await zoneOf(living, subject)
-  const views = (await living.getImpressions(subject))
+  const saved = await living.getImpressions(subject)
+  const zone = saved.some((impression) => impression.everyDays) ? await dueZone(friends, living, subject) : undefined
+  const views = saved
     .filter((impression) => !impression.doneAt)
     .map((impression) => view(impression, now, zone))
     .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
@@ -247,7 +249,7 @@ export async function askImpressions(
   for (const about of subjects) {
     const may = (await checkSubject(friends, living, about)) ?? (await mayAccess(friends, living, about, input.askedBy, now, "see"))
     if (typeof may !== "function") return may
-    const zone = await zoneOf(living, about)
+    const zone = await dueZone(friends, living, about)
     for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
       if (topic && !onTopic(item, topic)) {
         if (item.topic) others.set(item.topic.toLowerCase(), others.get(item.topic.toLowerCase()) ?? item.topic)
@@ -256,7 +258,7 @@ export async function askImpressions(
       }
       const shown: ImpressionView = { ...item, ...(subjects.length > 1 ? { about } : {}), ...(topic ? { holds: holds(item, now) } : {}) }
       impressions.push(shown)
-      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, zone ?? (await zoneOf(living, about, item.saidBy)))}`)
+      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, (await zoneOf(living, about, item.saidBy)) ?? zone)}`)
     }
     // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
     held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
@@ -397,7 +399,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "didAt" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
     id: impressionId(input),
@@ -548,7 +550,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     ...(kind === "whereabouts" ? { source: "said" as const } : {}),
     ...(withId ? { with: withId } : {}),
     // A follow-up in new words is due when it was, and still promised.
-    ...(kind === "follow_up" && replaced?.kind === kind ? { ...pick(replaced, ["dueAt", "everyDays"]), ...(promised(replaced) ? { saidBy: AGENT } : {}) } : {}),
+    ...(kind === "follow_up" && replaced?.kind === kind ? { ...pick(replaced, ["dueAt", "everyDays", "didAt"]), ...(promised(replaced) ? { saidBy: AGENT } : {}) } : {}),
   }
   // Saying the same thing again confirms it: same words, from the same teller, and for where someone is, who they are
   // to someone or a limit, the same kind and person. Something whose span has ended is not confirmed, it is said anew.

@@ -5,6 +5,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { describeImpression, liveImpressions, nameLookup, promised, thenEvery, view, zoneOf } from "./impressions"
+import { dueZone } from "./room-clock"
 import type { ImpressionView } from "./impressions"
 import { bandOf, dueDay, limitHolds, strengthAt } from "./math"
 import type { LivingStore } from "./store"
@@ -115,7 +116,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     const friendId = "person" in impression.about ? impression.about.person : undefined
     const room = "room" in impression.about ? impression.about.room : undefined
     const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-    if (impression.dueAt) dueDays.set(impression.id, dueDay(impression.dueAt, await zoneOf(living, impression.about, impression.saidBy)))
+    if (impression.dueAt) dueDays.set(impression.id, dueDay(impression.dueAt, await dueZone(friends, living, impression.about, impression.saidBy)))
     followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(impression.dueAt ? { dueAt: impression.dueAt } : {}), ...(impression.everyDays ? { everyDays: impression.everyDays } : {}), ...(promised(impression) ? { promised: true as const } : {}), limits: limitsFor(impression.about, impression.text) })
   }
   // Dated follow-ups first, soonest first; undated after them.

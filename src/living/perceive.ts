@@ -3,21 +3,21 @@
 // the agent thinks of each person, strong impressions prominent and weak ones faint. For the agent's own eyes only.
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import type { FriendRecord, TrustLevel } from "../types"
+import type { TrustLevel } from "../types"
 import { liveImpressions } from "./impressions"
 import type { ImpressionView } from "./impressions"
 import { agentLanding, tempo, turn } from "./room-read"
 import type { Addressing, AgentLanding, Tempo, Turn, Verdict } from "./room-read"
 import { dreamDue } from "./rhythm"
 import type { LivingStore } from "./store"
-import type { PartyRef, RoomKind, RosterMember } from "./types"
+import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
-import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
+import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
 import { ago, describeDue, nameLookup, promised, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
-import { rosterParties } from "./roster"
+import { busyZone, roomParties, sharedZone } from "./room-clock"
 
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
@@ -110,17 +110,12 @@ export async function perceive(
   if (roomId === "") return { ok: false, status: "invalid", message: "room is required: the group's external id, or the 1:1 chat's id" }
   const now = input.now ?? new Date()
   const log = await living.getRoom(roomId)
-  const linked: FriendRecord[] = (await friends.listAll?.())?.filter((f) => f.externalIds.some((e) => e.externalId === roomId)) ?? []
-  if (!log && linked.length === 0) {
+  const parties = await roomParties(friends, roomId, log)
+  if (!log && parties.size === 0) {
     return { ok: false, status: "not_found", message: `nothing is known about room '${roomId}'; call observe with its events, or upsert_group with its members` }
   }
   const observations = log?.observations ?? []
 
-  // Members: on the roster, or without one, linked to the room or seen in it.
-  const parties = new Map<PartyRef, { friend: FriendRecord | null; member?: RosterMember }>(log?.roster
-    ? await rosterParties(friends, log.roster.members)
-    : linked.map((friend) => [friend.id, { friend }]))
-  if (!log?.roster) for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) if (party !== AGENT && !parties.has(party)) parties.set(party, { friend: await friends.get(party) })
   const members: PerceivedMember[] = []
   const promises: (PerceivedPromise & { zone?: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
@@ -257,20 +252,8 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 
 /** The room's clock: its stated zone, else the zone most of its members share, else one guessed from its messages. */
 function clockForRoom(stated: string | undefined, members: readonly PerceivedMember[], observations: readonly { type: string; at: string }[], now: Date): Clock | undefined {
-  const counts = new Map<string, number>()
-  for (const member of members) if (member.clock) counts.set(member.clock.timeZone, (counts.get(member.clock.timeZone) ?? 0) + 1)
-  const shared = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const activity = emptyActivity()
-  const days = new Set<number>()
-  for (const o of observations) {
-    if (o.type !== "message") continue
-    const at = new Date(o.at)
-    activity.utcHourCounts[at.getUTCHours()] += 1
-    activity.messages += 1
-    days.add(Math.floor(at.getTime() / 86_400_000))
-  }
-  activity.activeDays = days.size
-  const timeZone = stated ?? shared ?? inferTimeZone(activity)
+  const shared = sharedZone(members.map((member) => member.clock?.timeZone))
+  const timeZone = stated ?? shared ?? busyZone(observations)
   if (!timeZone) return undefined
   return clockOf({ timeZone, basis: stated || (shared && members.find((m) => m.clock?.timeZone === shared)?.clock?.basis === "stated") ? "stated" : "inferred", now })
 }
