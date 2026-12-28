@@ -1070,10 +1070,11 @@ describe("impressions: ask, correct, forget", () => {
     const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
     expect(result).toMatchObject({
       ok: true, observations: 1,
-      stays: expect.stringContaining(`messages kept under a handle, which may be from whoever had it before: ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
+      stays: expect.stringContaining(`messages this copy keeps under a handle, which may be from whoever had it before: ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
     })
     if (!result.ok) throw new Error(result.message)
-    expect(result.stays).toContain("To remove them, forget the room, which removes everyone's messages")
+    expect(result.stays).toContain("call forget with that room and no askedBy")
+    expect(await forget(friends, living, { about: { room: ROOM }, askedBy: "lee" })).toMatchObject({ ok: false, status: "refused" })
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder", "before my record"])
     expect((await dispatchTool(friends, "forget", { room: ROOM }, undefined, undefined, undefined, undefined, { store: living })).result).toMatchObject({ ok: true, observations: 2 })
     expect((await living.getRoom(ROOM))!.observations).toEqual([])
@@ -1099,7 +1100,7 @@ describe("impressions: ask, correct, forget", () => {
     const noted = vi.spyOn(living, "noteForgotten")
     const result = await forget(friends, living, { about: { person: "lee" }, impression: added.after.id })
     expect(noted).toHaveBeenCalledWith({ room: ROOM, observations: ["elsewhere"] })
-    expect(result).toMatchObject({ ok: true, stays: "their friend record, notes and trust" })
+    expect(result).toMatchObject({ ok: true, stays: "their friend record, notes and trust; messages behind these impressions that this copy's log no longer has, so their sender is unknown: 1, and other copies drop them too" })
   })
 
   it("reports when forgetting also removes evidence from an earlier known holder", async () => {

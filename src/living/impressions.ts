@@ -663,7 +663,8 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   const rooms = await living.listRooms()
   const person = "person" in input.about ? input.about.person : undefined
   const handles = new Set(person ? (await friends.get(person))?.externalIds.map(({ provider, externalId }) => `${provider}:${externalId}`) : [])
-  const kept = new Set<string>()
+  const stayed = new Set<string>()
+  const unseen = new Set<string>()
   // What someone else said that settled a follow-up is their own news, so it stays.
   const settledBy = ({ overtakenBy, about }: Impression, { room, observationId }: Evidence) => {
     const from = observationId === overtakenBy ? rooms.find(({ id }) => id === room)?.observations.find((o) => o.id === observationId)?.from : undefined
@@ -674,9 +675,10 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     const observation = rooms.find(({ id }) => id === evidence.room)?.observations.find((o) => o.id === evidence.observationId)
     // What came in under a handle may be from whoever had it before, so it stays and the result says so.
     if (observation && handles.has(observation.from)) {
-      kept.add(evidence.room)
+      stayed.add(evidence.room)
       continue
     }
+    if (!observation) unseen.add(evidence.observationId)
     drop.set(evidence.room, (drop.get(evidence.room) ?? new Set()).add(evidence.observationId))
   }
   let observations = 0
@@ -684,7 +686,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   const underHandle: string[] = []
   const wholeRoom = !input.impression && "room" in input.about ? input.about.room : undefined
   for (const room of rooms) {
-    if (!input.impression || kept.has(room.id)) {
+    if (!input.impression || stayed.has(room.id)) {
       for (const handle of new Set(room.observations.map((o) => o.from).filter((from) => handles.has(from)))) underHandle.push(`${JSON.stringify(handle)} in room ${JSON.stringify(room.id)}`)
     }
     const ids = drop.get(room.id)
@@ -720,7 +722,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages kept under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, forget the room, which removes everyone's messages and what was learned there` : "") + (othersRemoved ? `; also removed ${othersRemoved} ${othersRemoved === 1 ? "observation" : "observations"} from other people as impression evidence` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; also removed ${othersRemoved} ${othersRemoved === 1 ? "observation" : "observations"} from other people as impression evidence` : "") : "the room's members and their friend records",
   }
 }
 
