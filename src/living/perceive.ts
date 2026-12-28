@@ -3,27 +3,27 @@
 // the agent thinks of each person, strong impressions prominent and weak ones faint. For the agent's own eyes only.
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import type { FriendRecord, TrustLevel } from "../types"
+import type { TrustLevel } from "../types"
 import { liveImpressions } from "./impressions"
 import type { ImpressionView } from "./impressions"
 import { agentLanding, tempo, turn } from "./room-read"
 import type { Addressing, AgentLanding, Tempo, Turn, Verdict } from "./room-read"
 import { dreamDue } from "./rhythm"
 import type { LivingStore } from "./store"
-import type { PartyRef, RoomKind, RosterMember } from "./types"
+import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
-import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
+import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
-import { ago, nameLookup, secondsSince } from "./impressions"
+import { ago, describeDue, nameLookup, promised, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
-import { rosterParties } from "./roster"
+import { busyZone, roomParties, sharedZone } from "./room-clock"
 
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
 
 /** Another agent's world: what it works on and cares about, in the words these lead with. */
-const WORLD: Partial<Record<ImpressionView["kind"], string>> = { works_on: "works on ", matters: "cares about " }
+const WORLD: Partial<Record<ImpressionView["kind"], string>> = { works_on: "works on ", matters: "cares about: " }
 
 export interface PerceivedImpression {
   id: string
@@ -32,6 +32,15 @@ export interface PerceivedImpression {
   basis: ImpressionView["basis"]
   kind: ImpressionView["kind"]
   text: string
+  /** When a follow-up is due, or something that repeats next happens. */
+  dueAt?: string
+  everyDays?: number
+}
+
+/** Something you said you would do, for this room or someone in it. */
+export interface PerceivedPromise extends PerceivedImpression {
+  /** Whom it is for. */
+  to: string
 }
 
 export interface PerceivedMember {
@@ -65,6 +74,8 @@ export interface Perception {
   landing: AgentLanding
   norms: PerceivedImpression[]
   roomImpressions: PerceivedImpression[]
+  /** What you promised this room and the people in it and haven't done, soonest first. */
+  promises: PerceivedPromise[]
   /** Where everyone around the room is, who they are to each other, and the limits people set, each with who said it. */
   whereabouts: PersonWhereabouts[]
   /** Whether the conversation touches something physical, so where people are matters now. */
@@ -82,11 +93,12 @@ export interface PerceiveInput {
 }
 
 function brief(view: ImpressionView): PerceivedImpression {
-  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text }
+  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text, ...(view.dueAt ? { dueAt: view.dueAt } : {}), ...(view.everyDays ? { everyDays: view.everyDays } : {}) }
 }
 
-function line(item: PerceivedImpression): string {
-  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}`
+function line(item: PerceivedImpression, now: Date, zone?: string): string {
+  const due = describeDue(item, now, zone)
+  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}${due ? ` (${due})` : ""}`
 }
 
 export async function perceive(
@@ -98,18 +110,14 @@ export async function perceive(
   if (roomId === "") return { ok: false, status: "invalid", message: "room is required: the group's external id, or the 1:1 chat's id" }
   const now = input.now ?? new Date()
   const log = await living.getRoom(roomId)
-  const linked: FriendRecord[] = (await friends.listAll?.())?.filter((f) => f.externalIds.some((e) => e.externalId === roomId)) ?? []
-  if (!log && linked.length === 0) {
+  const parties = await roomParties(friends, roomId, log)
+  if (!log && parties.size === 0) {
     return { ok: false, status: "not_found", message: `nothing is known about room '${roomId}'; call observe with its events, or upsert_group with its members` }
   }
   const observations = log?.observations ?? []
 
-  // Members: on the roster, or without one, linked to the room or seen in it.
-  const parties = new Map<PartyRef, { friend: FriendRecord | null; member?: RosterMember }>(log?.roster
-    ? await rosterParties(friends, log.roster.members)
-    : linked.map((friend) => [friend.id, { friend }]))
-  if (!log?.roster) for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) if (party !== AGENT && !parties.has(party)) parties.set(party, { friend: await friends.get(party) })
   const members: PerceivedMember[] = []
+  const promises: (PerceivedPromise & { zone?: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
   // saying that whoever holds the handle now has been quiet.
   const wroteByHandle = new Set<PartyRef>()
@@ -123,14 +131,16 @@ export async function perceive(
     const clock = rhythm?.timeZone
       ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
       : undefined
+    const name = friend?.name ?? member?.displayName ?? member?.externalId ?? party
+    promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone })))
     members.push({
       party,
-      name: friend?.name ?? member?.displayName ?? member?.externalId ?? party,
+      name,
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
       ...(!friend && member ? { trust: "stranger" as const, kind: member.kind ?? (member.provider === "a2a-agent" ? "agent" : "human") } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
-      impressions: views.slice(0, SHOWN).map(brief),
+      impressions: views.filter((v) => !promised(v)).slice(0, SHOWN).map(brief),
     })
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
@@ -142,33 +152,39 @@ export async function perceive(
 
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
-  const roomImpressions = roomViews.filter((v) => v.kind !== "norm").slice(0, SHOWN).map(brief)
+  const roomImpressions = roomViews.filter((v) => v.kind !== "norm" && !promised(v)).slice(0, SHOWN).map(brief)
   const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
   const landing = agentLanding(observations, input.self, log?.kind)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
+  promises.push(...roomViews.filter(promised).map((v) => ({ ...brief(v), to: room.kind === "group" ? "this room" : room.name ?? "this chat", zone: roomClock?.timeZone })))
+  promises.sort((a, b) => (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff"))
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
   const physical = touchesPhysical(observations)
-  const said = await describeWhereabouts(around, await nameLookup(friends), physical, now)
+  const said = await describeWhereabouts(living, around, await nameLookup(friends), physical, now)
   // Shown when the talk is physical, or when anything about where people are can be said here.
   const showWhere = physical || around.some((person) => !person.hidden && (person.where || person.lastKnown || person.next))
 
   const text: string[] = []
-  text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. Your own impressions below are private to you.`)
+  text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}${log?.roster ? "" : " known from messages or links, membership is unknown"}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. People concerned can ask to see impressions.`)
   text.push(
     `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}` +
       (pace.share && pace.share !== "usual" ? ` (${pace.share === "more" ? "more" : "quieter"} than usual for you here).` : ".") +
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
-  for (const norm of norms) text.push(`Norm (${line(norm)})`)
-  for (const item of roomImpressions) text.push(`About the room (${line(item)})`)
+  for (const norm of norms) text.push(`Norm (${line(norm, now, roomClock?.timeZone)})`)
+  for (const item of roomImpressions) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  for (const { id, to, text: what, zone, ...item } of promises) {
+    const due = describeDue(item, now, zone)
+    text.push(`You promised ${to}${due ? ` (${due})` : ""}: ${what} (observe followed_up with impressionId ${id} when done)`)
+  }
   const nowLine = describeNow(current, nameOf, now, room.kind)
   if (nowLine) text.push(nowLine)
   for (const member of members) {
-    const about = member.impressions.map(line).join("; ")
+    const about = member.impressions.map((item) => line(item, now, member.clock?.timeZone)).join("; ")
     const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
     text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
@@ -194,6 +210,7 @@ export async function perceive(
     landing,
     norms,
     roomImpressions: roomImpressions,
+    promises: promises.map(({ zone: _zone, ...promise }) => promise),
     whereabouts: around,
     physical,
     dreamDue: dreamDue(await living.getState(), now),
@@ -235,20 +252,8 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 
 /** The room's clock: its stated zone, else the zone most of its members share, else one guessed from its messages. */
 function clockForRoom(stated: string | undefined, members: readonly PerceivedMember[], observations: readonly { type: string; at: string }[], now: Date): Clock | undefined {
-  const counts = new Map<string, number>()
-  for (const member of members) if (member.clock) counts.set(member.clock.timeZone, (counts.get(member.clock.timeZone) ?? 0) + 1)
-  const shared = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const activity = emptyActivity()
-  const days = new Set<number>()
-  for (const o of observations) {
-    if (o.type !== "message") continue
-    const at = new Date(o.at)
-    activity.utcHourCounts[at.getUTCHours()] += 1
-    activity.messages += 1
-    days.add(Math.floor(at.getTime() / 86_400_000))
-  }
-  activity.activeDays = days.size
-  const timeZone = stated ?? shared ?? inferTimeZone(activity)
+  const shared = sharedZone(members.map((member) => member.clock?.timeZone))
+  const timeZone = stated ?? shared ?? busyZone(observations)
   if (!timeZone) return undefined
   return clockOf({ timeZone, basis: stated || (shared && members.find((m) => m.clock?.timeZone === shared)?.clock?.basis === "stated") ? "stated" : "inferred", now })
 }

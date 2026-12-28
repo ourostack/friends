@@ -109,8 +109,13 @@ export function latest(evidence: Evidence[]): Evidence[] {
 const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
-const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
-  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other])
+const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other, everyDays }: Impression) =>
+  // Only when set, so what was saved before it existed keeps its version.
+  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other, ...(everyDays ? [everyDays] : [])])
+
+/** Whether `after` is `before` on another date, with nothing said about it since `before` was called off. */
+const onlyMoved = (before: Impression, after: Impression) =>
+  said({ ...before, dueAt: undefined }) === said({ ...after, dueAt: undefined }) && lastSaid(after) <= before.doneAt!
 
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
 export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
@@ -249,7 +254,10 @@ export function joinImpressions(lines: readonly ImpressionLine[], wiped: readonl
   for (const item of written.filter(({ doneAt, kind }) => doneAt && kind === "follow_up").sort(firstClosed).reverse()) for (const version of [keyOf(item), ...(item.from ?? [])]) closed.set(version, item)
   const closing = (item: Impression) => {
     const by = item.kind === "follow_up" && !item.doneAt ? (item.from ?? [keyOf(item)]).map((version) => closed.get(version)) : []
-    return by.length > 0 && by.every((other) => other !== undefined) ? closingOf(by) : {}
+    if (by.length > 0 && by.every((other) => other !== undefined)) return closingOf(by)
+    // Doing one that repeats only moves its date, so one called off before then on another copy stays called off.
+    const off = item.kind === "follow_up" && !item.doneAt ? pastOf(item).map((version) => closed.get(version)).find((other) => other && (other.overtakenBy || other.ruledOutBy) && onlyMoved(other, item)) : undefined
+    return off ? closingOf([off]) : {}
   }
   const letGo = new Map<string, string>()
   for (const line of dreamt) for (const version of line.versions) letGo.set(`${rootOf(line)} ${version}`, later(letGo.get(`${rootOf(line)} ${version}`), line.letGo)!)

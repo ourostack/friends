@@ -6,11 +6,12 @@ import { randomUUID } from "node:crypto"
 import { emitNervesEvent } from "../observability"
 import { isSafeRecordId } from "../util/safe-id"
 import type { FriendStore } from "../store"
-import { bandOf, confirm, inSpan, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
+import { bandOf, comingTime, confirm, dueDay, inSpan, lastSaid, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { dayIn, endOfDay, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
 import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
+import { dueZone } from "./room-clock"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
@@ -35,9 +36,12 @@ export interface ImpressionView {
   band: StrengthBand
   strength: number
   confirmations: number
+  /** When it was last said, however lately a reflection confirmed it. */
   lastConfirmedAt: string
+  /** When a follow-up is due, or something that repeats next happens. */
   dueAt?: string
-  /** Who told you, and the span it holds for. */
+  everyDays?: number
+  /** Who told you, and the span it holds for. On a follow-up, `agent`: you said you would. */
   saidBy?: PartyRef
   validFrom?: string
   validUntil?: string
@@ -71,7 +75,32 @@ function round(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-export function view(impression: Impression, now: Date): ImpressionView {
+/** Whether it is something the agent said it would do. */
+export const promised = (item: Pick<Impression, "kind" | "saidBy">): boolean => item.kind === "follow_up" && item.saidBy === AGENT
+
+/** The due time to show. Something that happens again and again is never past. */
+function dueNext({ kind, dueAt, everyDays }: Impression, now: Date, zone?: string): string | undefined {
+  return dueAt && everyDays && kind !== "follow_up" ? comingTime({ dueAt, everyDays }, now, zone) : dueAt
+}
+
+/** "by Dec 30, then every 2 weeks", "was due Dec 23", "next Jan 7, then every week"; nothing without a date. */
+export function describeDue(item: Pick<ImpressionView, "kind" | "dueAt" | "everyDays">, now: Date, zone = "UTC"): string {
+  if (!item.dueAt) return ""
+  const day = dueDay(item.dueAt, zone)
+  const lead = item.kind !== "follow_up" ? "next" : day < dayIn(now, zone) ? "was due" : "by"
+  return `${lead} ${shortDate(day)}${thenEvery(item.everyDays)}`
+}
+
+/** ", then every 2 weeks", or nothing for what happens once. */
+export function thenEvery(everyDays: number | undefined): string {
+  if (!everyDays) return ""
+  const [n, unit] = everyDays % 7 === 0 ? [everyDays / 7, "week"] : [everyDays, "day"]
+  return `, then every ${n === 1 ? unit : `${n} ${unit}s`}`
+}
+
+/** `zone`: where it is about, which says when today is over. */
+export function view(impression: Impression, now: Date, zone?: string): ImpressionView {
+  const dueAt = dueNext(impression, now, zone)
   const strength = strengthAt(impression, now)
   return {
     id: impression.id,
@@ -79,13 +108,15 @@ export function view(impression: Impression, now: Date): ImpressionView {
     kind: impression.kind,
     text: impression.text,
     ...pick(impression, ["topic"]),
-    basis: impression.basis,
+    // A plan is the agent's idea, whoever's words it came from. Older versions saved some as said outright.
+    basis: impression.kind === "follow_up" && !promised(impression) ? "inferred" : impression.basis,
     band: bandOf(strength),
     strength: round(strength),
     confirmations: impression.confirmations,
-    lastConfirmedAt: impression.lastConfirmedAt,
-    ...(impression.dueAt ? { dueAt: impression.dueAt } : {}),
-    ...pick(impression, ["saidBy", "validFrom", "validUntil", "source", "place", "with", "secret"]),
+    // A location is as old as it says, not as the message that carried it.
+    lastConfirmedAt: impression.source === "shared_location" ? impression.lastConfirmedAt : lastSaid(impression),
+    ...(dueAt ? { dueAt } : {}),
+    ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "source", "place", "with", "secret"]),
     ...(movedOn(impression, now) ? { movedOn: true as const } : {}),
     why: impression.evidence,
   }
@@ -117,9 +148,11 @@ function holds(item: ImpressionView, now: Date): Holds {
  * relationship preferences already on the friend record appear as stated lines, so there is one picture.
  * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
 export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
-  const views = (await living.getImpressions(subject))
+  const saved = await living.getImpressions(subject)
+  const zone = saved.some((impression) => impression.everyDays) ? await dueZone(friends, living, subject) : undefined
+  const views = saved
     .filter((impression) => !impression.doneAt)
-    .map((impression) => view(impression, now))
+    .map((impression) => view(impression, now, zone))
     .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
   if ("person" in subject) {
     const friend = await friends.get(subject.person)
@@ -162,7 +195,7 @@ async function mayAccess(friends: FriendStore, living: LivingStore, subject: Sub
   if ("room" in subject && !theirRooms.has(subject.room)) return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
   const others = ("person" in subject ? all : await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker)
   const limits = others.filter((item) => limitHolds(item, now))
-  const safe = (item: Impression) => item.saidBy === asker || (!item.saidBy && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
+  const safe = (item: Impression) => item.saidBy === asker || ((!item.saidBy || item.saidBy === AGENT) && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
   const guarded = act !== "forget_all" && limits.some((item) => item.secret !== false) ? all.filter((item) => !safe(item)) : []
   // Expiry lifts the restriction, but doesn't let the subject read the original words through an edit.
   const held = new Set([...guarded, ...(act === "see" ? [] : act === "change" ? others : limits)].map((item) => item.id))
@@ -216,7 +249,7 @@ export async function askImpressions(
   for (const about of subjects) {
     const may = (await checkSubject(friends, living, about)) ?? (await mayAccess(friends, living, about, input.askedBy, now, "see"))
     if (typeof may !== "function") return may
-    const zone = await zoneOf(living, about)
+    const zone = await dueZone(friends, living, about)
     for (const item of (await liveImpressions(friends, living, about, now, topic !== undefined)).filter(may)) {
       if (topic && !onTopic(item, topic)) {
         if (item.topic) others.set(item.topic.toLowerCase(), others.get(item.topic.toLowerCase()) ?? item.topic)
@@ -225,7 +258,7 @@ export async function askImpressions(
       }
       const shown: ImpressionView = { ...item, ...(subjects.length > 1 ? { about } : {}), ...(topic ? { holds: holds(item, now) } : {}) }
       impressions.push(shown)
-      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, zone ?? (await zoneOf(living, about, item.saidBy)))}`)
+      lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, (await zoneOf(living, about, item.saidBy)) ?? zone)}`)
     }
     // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
     held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
@@ -270,12 +303,15 @@ function lastDayHeld(validUntil: string, zone?: string): string {
 
 async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
   const where = isWhereKind(item.kind)
-  if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
+  const due = describeDue(item, now, zone)
+  if (promised(item)) return `you promised${due ? `, ${due}` : ""}: ${item.text}`
+  const text = `${item.text}${due ? ` (${due})` : ""}`
+  if (!item.holds) return where ? await describeImpression(item, names, now, zone) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${text}`
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
-  if (where) return `${label}: ${await describeImpression(item, names, now)}`
+  if (where) return `${label}: ${await describeImpression(item, names, now, zone)}`
   const last = item.validUntil && lastDayHeld(item.validUntil, zone)
   const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${last}` : ""
-  return `${label}${span}: ${item.text}`
+  return `${label}${span}: ${text}`
 }
 
 export function sameText(a: string, b: string): boolean {
@@ -363,7 +399,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "topic" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
     id: impressionId(input),
@@ -503,7 +539,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
   // What someone asks for today holds until midnight where they are.
   const zone = await zoneOf(living, input.about, who.saidBy)
-  const day = ofTheirs(kind) ? wholeDay(input.until) : undefined
+  const day = kind !== "follow_up" ? wholeDay(input.until) : undefined
   let until = day ? endOfDay(day, zone ?? "UTC") : validUntil
   // With no time zone known, a day just over in UTC can still be today where they are.
   if (day && !zone && until! <= now.toISOString() && now.getTime() - Date.parse(until!) < 12 * 3_600_000) until = endOfDay(dayIn(now, "UTC"), "UTC")
@@ -513,6 +549,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     ...(until ? { validUntil: until } : {}),
     ...(kind === "whereabouts" ? { source: "said" as const } : {}),
     ...(withId ? { with: withId } : {}),
+    // A follow-up in new words is due when it was, and still promised.
+    ...(kind === "follow_up" && replaced?.kind === kind ? { ...pick(replaced, ["dueAt", "everyDays", "lastDueAt"]), ...(promised(replaced) ? { saidBy: AGENT } : {}) } : {}),
   }
   // Saying the same thing again confirms it: same words, from the same teller, and for where someone is, who they are
   // to someone or a limit, the same kind and person. Something whose span has ended is not confirmed, it is said anew.
@@ -558,7 +596,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const names = await nameLookup(friends)
   const subjectName = await nameSubject(input.about, names)
   const result = view(stored, now)
-  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, zone)}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, zone)}.${stored.topic ? ` Under ${JSON.stringify(stored.topic)}.` : ""}`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 
@@ -596,13 +634,15 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
-  const last = item.validUntil && (ofTheirs(item.kind) ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
+  const last = item.validUntil && (ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
   const span =
     item.validFrom && last ? `, ${shortDate(item.validFrom)} to ${last}`
     : last ? `, until ${last}`
     : item.validFrom ? `, from ${shortDate(item.validFrom)}`
     : ""
-  if (item.kind === "limit") return `limit, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`
+  // "Don't do it again" doesn't say what it is about.
+  const unsaid = item.topic && !onTopic({ text: item.text }, item.topic) ? ` on ${item.topic}` : ""
+  if (item.kind === "limit") return `limit${unsaid}, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`
   if (item.kind === "relation") return `${item.text}${item.with ? ` (with ${await names(item.with)})` : ""} (${by})`
   if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${when}`
   return `${item.text}${span} (${by})`
@@ -722,7 +762,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; other people's messages behind these impressions were removed too: ${othersRemoved}` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too; other people's messages, including any that name them, may remain") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; other people's messages behind these impressions were removed too: ${othersRemoved}` : "") : "the room's members and their friend records",
   }
 }
 

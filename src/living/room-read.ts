@@ -40,7 +40,7 @@ export interface AgentLanding {
   answered: number
   /** How many were passed over: others kept talking (three messages or more) and nobody did any of that. */
   ignored: number
-  /** Median seconds from an agent message to the first reply, when there was one. */
+  /** Median seconds from the last of the agent's messages in a row to the first reply, when there was one. */
   medianReplySeconds?: number
   reactions: string[]
 }
@@ -80,7 +80,9 @@ export function agentLanding(log: readonly Observation[], selfName?: string, kin
     reactions.push(...responses.filter((o) => o.type === "reaction" && target(o, log) === message).map((o) => o.reaction!))
     if (responses.length > 0) answered += 1
     else if (after.filter((o) => o.type === "message" && o.from !== AGENT).length >= 3) ignored += 1
-    if (reply) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
+    // One wait for all it said in a row, so a long gap after three messages isn't three long gaps.
+    const following = after.find((o) => o.type === "message")
+    if (reply && following?.from !== AGENT) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
   }
   latencies.sort((a, b) => a - b)
   return {

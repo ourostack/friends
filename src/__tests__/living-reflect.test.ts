@@ -91,6 +91,21 @@ function lane(answer: unknown[] | string) {
 const ev = (observationId: string) => [{ room: ROOM, observationId }]
 
 describe("quick pass", () => {
+  it("keeps an agent's follow-up as a plan, including when the same speaker confirms it", async () => {
+    const about = { person: "theo" }
+    const proposal = { op: "add", about, kind: "follow_up", text: "Ask how the trip went", evidence: ev("o1") }
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [proposal] })
+    let item = (await living.getImpressions(about)).find((i) => i.text === proposal.text)!
+    expect(item.basis).toBe("inferred")
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [{ op: "confirm", impression: item.id, evidence: ev("o4") }] })
+    item = (await living.getImpressions(about)).find((i) => i.id === item.id)!
+    expect(item.basis).toBe("inferred")
+    const asked = await askImpressions(friends, living, { about, now: T0 })
+    expect(asked.ok && asked.summary).not.toContain("said outright: Ask how the trip went")
+    const picture = await perceive(friends, living, { room: ROOM, now: T0 })
+    expect(picture.ok && picture.text).not.toContain("said outright: Ask how the trip went")
+  })
+
   it("reads the room that went quiet with the cheap lane, and applies checked proposals", async () => {
     const { think, asked } = lane([
       { op: "add", about: { person: "theo" }, kind: "follow_up", text: "ask how the audition went", evidence: ev("o1"), dueAt: "2026-12-26" },
@@ -543,7 +558,7 @@ describe("a follow-up that was overtaken (#1065)", () => {
   it("is closed by a quick pass, not as done, with the message that settled it, whoever sent it", async () => {
     const audition = await followUp("Ask how the audition went")
     const emojis = await followUp("Ask whether emojis are still out", "o4")
-    expect(audition.basis).toBe("stated")
+    expect(audition.basis).toBe("inferred")
     await tell({ type: "message", from: "juno", text: "the play is cancelled, no auditions", at: at(9) })
     const { think, asked } = lane([{ op: "end", impressions: [audition.id], evidence: ev("o5") }])
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [] })
