@@ -10,13 +10,14 @@ import { agentLanding, tempo, turn } from "./room-read"
 import type { Addressing, AgentLanding, Tempo, Turn, Verdict } from "./room-read"
 import { dreamDue } from "./rhythm"
 import type { LivingStore } from "./store"
-import type { PartyRef, RoomKind } from "./types"
+import type { PartyRef, RoomKind, RosterMember } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
 import type { Clock } from "./clock"
 import { ago, nameLookup, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
+import { rosterParties } from "./roster"
 
 /** Impressions shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
@@ -103,11 +104,17 @@ export async function perceive(
   }
   const observations = log?.observations ?? []
 
-  // Members: linked to the room, or seen in it.
-  const parties = new Map<PartyRef, FriendRecord | null>(linked.map((friend) => [friend.id, friend]))
-  for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) if (party !== AGENT && !parties.has(party)) parties.set(party, await friends.get(party))
+  // Members: on the roster, or without one, linked to the room or seen in it.
+  const parties = new Map<PartyRef, { friend: FriendRecord | null; member?: RosterMember }>(log?.roster
+    ? await rosterParties(friends, log.roster.members)
+    : linked.map((friend) => [friend.id, { friend }]))
+  if (!log?.roster) for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) if (party !== AGENT && !parties.has(party)) parties.set(party, { friend: await friends.get(party) })
   const members: PerceivedMember[] = []
-  for (const [party, friend] of parties) {
+  // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
+  // saying that whoever holds the handle now has been quiet.
+  const wroteByHandle = new Set<PartyRef>()
+  for (const [party, { friend, member }] of parties) {
+    if (friend?.externalIds.some((e) => observations.some((o) => o.type === "message" && o.from === `${e.provider}:${e.externalId}`))) wroteByHandle.add(party)
     const spoke = observations.filter((o) => o.from === party && o.type === "message")
     const views = friend ? (await liveImpressions(friends, living, { person: friend.id }, now)).filter((v) => !isWhereKind(v.kind)) : []
     // Another agent's world comes first: it is what there is to talk about.
@@ -118,15 +125,20 @@ export async function perceive(
       : undefined
     members.push({
       party,
-      name: friend?.name ?? party,
+      name: friend?.name ?? member?.displayName ?? member?.externalId ?? party,
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
+      ...(!friend && member ? { trust: "stranger" as const, kind: member.kind ?? (member.provider === "a2a-agent" ? "agent" : "human") } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
       impressions: views.slice(0, SHOWN).map(brief),
     })
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
-  const nameOf = (party: string) => (party === AGENT ? "you" : members.find((m) => m.party === party)!.name)
+  const namesByParty = new Map<string, string>(members.map((m) => [m.party, m.name]))
+  for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) {
+    if (party !== AGENT && !namesByParty.has(party)) namesByParty.set(party, (await friends.get(party))?.name ?? party)
+  }
+  const nameOf = (party: string) => party === AGENT ? "you" : namesByParty.get(party)!
 
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
@@ -137,7 +149,7 @@ export async function perceive(
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
 
-  const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct" })
+  const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
   const physical = touchesPhysical(observations)
   const said = await describeWhereabouts(around, await nameLookup(friends), physical, now)
   // Shown when the talk is physical, or when anything about where people are can be said here.
@@ -157,7 +169,8 @@ export async function perceive(
   if (nowLine) text.push(nowLine)
   for (const member of members) {
     const about = member.impressions.map(line).join("; ")
-    text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
+    const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
+    text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
 
   if (showWhere && said.where.length > 0) text.push("Who is where now (for anything physical):", ...said.where)

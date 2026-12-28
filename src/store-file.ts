@@ -10,8 +10,8 @@ import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
 import { resolveAgentIdentity } from "./identity"
 import { isSafeRecordId } from "./util/safe-id"
-import { StaleRecordError, UnresolvedIdentityError } from "./store"
-import { changedFriend, identityKey, onlyReducesAccess, potentialMatches, readFriend, wasUnlinked } from "./friend-join"
+import { AmbiguousIdentityError, StaleRecordError, UnresolvedIdentityError } from "./store"
+import { changedFriend, identityKey, onlyReducesAccess, potentialMatches, readFriend, retirementHistory, wasUnlinked } from "./friend-join"
 import type { StoredFriend } from "./friend-join"
 import { shortHash } from "./living/join"
 import type {
@@ -161,6 +161,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
       path.join(this.friendsPath, `${id}.json`),
       this.normalize({
         ...record,
+        ...(existing && retirementHistory(existing, record)),
         id,
         recordIncarnation: existingIncarnation ?? randomUUID(),
         recordGeneration: existingGeneration + 1,
@@ -391,6 +392,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
         ? { importedOutcomes: Object.fromEntries(Object.entries(raw.importedOutcomes).filter(([, outcomes]) => Array.isArray(outcomes))) }
         : {}),
       ...(trustReset ? { trustReset } : {}),
+      ...retirementHistory(raw),
       totalTokens: typeof raw.totalTokens === "number" ? raw.totalTokens : 0,
       createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
@@ -494,7 +496,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
       candidate.externalId === externalId &&
       (!exact || candidate.tenantId === tenantId),
     ))
-    if (matches.length > 1) throw new UnresolvedIdentityError("external identity is ambiguously bound to multiple friends")
+    if (matches.length > 1) throw new AmbiguousIdentityError()
     return matches[0] ?? null
   }
 
@@ -691,6 +693,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
       (candidate.connections === undefined || candidate.connections.length === 0) &&
       candidate.importedNotes === undefined &&
       candidate.importedOutcomes === undefined &&
+      candidate.retiredDids === undefined &&
       candidate.agentMeta === undefined &&
       (candidate.kind === undefined || candidate.kind === "human") &&
       (candidate.totalTokens === undefined || candidate.totalTokens === 0)

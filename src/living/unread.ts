@@ -1,7 +1,7 @@
 // What was read of a room, by the agent and by reflection. That follows the order friends was told of things, since one
-// told late, with the time it really happened, was read by nobody before that. Two copies of one agent share a room, and
-// one can have read up to 10:00 before it gets what the other heard at 9:55. So a room notes how far it was read for each
-// copy that heard something.
+// told late, with the time it really happened, was read by nobody before that, unless the agent's `read` says it was. Two
+// copies of one agent share a room, and one can have read up to 10:00 before it gets what the other heard at 9:55. So a
+// room notes how far it was read for each copy that heard something.
 import type { Observation, RoomLog } from "./types"
 
 /** Where it comes in the order friends was told. */

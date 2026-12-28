@@ -32,6 +32,9 @@ import {
   noteActivity,
 } from "../index"
 import { observe } from "./_told"
+import { FriendResolver } from "../resolver"
+import { replaceRoster } from "../living/roster"
+import { AmbiguousIdentityError } from "../store"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../index"
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
@@ -70,6 +73,9 @@ class MemoryStore implements FriendStore {
   }
   async listAll() {
     return [...this.records.values()]
+  }
+  async hasAnyFriends() {
+    return this.records.size > 0
   }
 }
 
@@ -112,6 +118,168 @@ async function say(events: ObserveEvent[], now = T0, room = ROOM) {
   if (!result.ok) throw new Error(result.message)
   return result
 }
+
+describe("authoritative group roster", () => {
+  it("rejects incomplete or unavailable roster updates without changing anyone", async () => {
+    const call = (args: Record<string, unknown>, withLiving = true) => dispatchTool(
+      friends, "upsert_group", args, undefined, undefined, undefined, undefined, withLiving ? { store: living } : undefined,
+    )
+    expect((await call({ groupExternalId: ROOM, replaceMembers: true })).result).toMatchObject({ status: "invalid" })
+    expect((await call({ groupExternalId: ROOM, participants: [], replaceMembers: "true" })).result).toMatchObject({ status: "invalid" })
+    expect((await call({ groupExternalId: ROOM, participants: [], replaceMembers: true }, false)).result).toMatchObject({ status: "unsupported" })
+    expect(await living.getRoom(ROOM)).toBeNull()
+  })
+
+  it("leaves the first person who writes to a new agent as its family", async () => {
+    friends = new MemoryStore([])
+    const result = await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, replaceMembers: true, participants: [{ provider: "imessage-handle", externalId: "+1sam" }, { provider: "imessage-handle", externalId: "+1owner" }],
+    }, undefined, undefined, undefined, undefined, { store: living })
+    expect(result.result).toEqual({ ok: true, status: "replaced", room: ROOM, members: 2 })
+    expect(await friends.listAll()).toEqual([])
+    const { friend } = await new FriendResolver(friends, { provider: "imessage-handle", externalId: "+1owner", displayName: "Owner", channel: "imessage" }).resolve()
+    expect(friend.trustLevel).toBe("family")
+  })
+
+  it("follows someone whose handle moves to another record, or to none", async () => {
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1juno", displayName: " Juno\n B " }, { provider: "email-address", externalId: "theo@example.com" }, { provider: "imessage-handle", externalId: "+1theo" }], T0)
+    const who = async () => {
+      const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+      if (!picture.ok) throw new Error("not ok")
+      return picture.members.map(({ party, name, trust }) => [party, name, trust])
+    }
+    expect(await who()).toEqual([["juno", "Juno", "acquaintance"], ["email-address:theo@example.com", "theo@example.com", "stranger"], ["theo", "Theo", "family"]])
+
+    const theo = (await friends.get("theo"))!
+    await friends.put("theo", { ...theo, externalIds: [...theo.externalIds, { provider: "email-address", externalId: "theo@example.com", linkedAt: at(0) }] })
+    await friends.delete("juno")
+    expect(await who()).toEqual([["imessage-handle:+1juno", "Juno B", "stranger"], ["theo", "Theo", "family"]])
+  })
+
+  it("recognizes speech observed before the sender had a friend record", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1new", to: ["agent", "unknown"], text: "hello", at: at(0) }])
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1new", displayName: "New" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.members[0]).toMatchObject({ name: "New", lastSpokeAt: at(0) })
+    expect(picture.text).toContain("New wrote to you")
+  })
+
+  it("keeps an old message under its handle when the handle has gone to someone else", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1old", to: ["agent"], text: "can you help?", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1old", linkedAt: at(1) }] }))
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1old" }], T0)
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(2)) })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.members).toMatchObject([{ party: "lee", name: "Lee" }])
+    expect(picture.members[0].lastSpokeAt).toBeUndefined()
+    expect(picture.text).not.toMatch(/Lee (asked|wrote)/)
+    expect(picture.text).not.toContain("no recent message")
+  })
+
+  it("shows someone whose handle two records hold as a stranger, and reports any other failed lookup", async () => {
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1juno", displayName: "Juno B" }, { provider: "imessage-handle", externalId: "+1theo" }], T0)
+    const find = friends.findByExternalId.bind(friends)
+    let failure: Error = new AmbiguousIdentityError()
+    friends.findByExternalId = async (provider, externalId) => {
+      if (externalId === "+1juno") throw failure
+      return find(provider, externalId)
+    }
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    expect(picture.ok && picture.members.map(({ name, trust }) => [name, trust])).toEqual([["Juno B", "stranger"], ["Theo", "family"]])
+    failure = new Error("disk unavailable")
+    await expect(perceive(friends, living, { room: ROOM })).rejects.toThrow("disk unavailable")
+  })
+
+  it("starts a room nobody has spoken in, showing people and agents it has not met as strangers", async () => {
+    const result = await dispatchTool(friends, "upsert_group", {
+      groupExternalId: "group:new", replaceMembers: true,
+      participants: [{ provider: "imessage-handle", externalId: "+1pat" }, { provider: "a2a-agent", externalId: "peer" }, { provider: "github", externalId: "helper", kind: "agent" }],
+    }, undefined, undefined, undefined, undefined, { store: living })
+    expect(result.isError).toBe(false)
+    expect((await friends.get("pat"))?.trustLevel).toBeUndefined()
+    expect(await friends.findByExternalId("a2a-agent", "peer")).toBeNull()
+    const picture = await perceive(friends, living, { room: "group:new" })
+    expect(picture.ok && picture.members).toMatchObject([{ name: "Pat" }, { name: "peer", kind: "agent", trust: "stranger" }, { name: "helper", kind: "agent", trust: "stranger" }])
+  })
+
+  it("shows silent members, replaces departures, and leaves trust alone", async () => {
+    await friends.put("pat", person("pat", "Pat", { trustLevel: "stranger" }))
+    await friends.put("lee", person("lee", "Lee", { trustLevel: "stranger" }))
+    await friends.put("outside", person("outside", "Outside"))
+    const participants = ["theo", "juno", "pat", "lee"].map((id) => ({
+      provider: "imessage-handle", externalId: `+1${id}`,
+    }))
+    const roster = async (members: typeof participants) => dispatchTool(
+      friends, "upsert_group", { groupExternalId: ROOM, participants: members, replaceMembers: true },
+      undefined, undefined, undefined, undefined, { store: living },
+    )
+    await say([{ type: "message", from: "theo", text: "hello", at: at(0) }])
+    expect((await roster(participants)).isError).toBe(false)
+    const first = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!first.ok) throw new Error("not ok")
+    expect(first.members.map((member) => member.name)).toEqual(["Theo", "Juno", "Pat", "Lee"])
+    expect(first.text).toContain("(group, 4 people)")
+    for (const name of ["Juno", "Pat", "Lee"]) expect(first.text).toMatch(new RegExp(`${name}.*no recent message`))
+    expect((await friends.get("pat"))?.trustLevel).toBe("stranger")
+    expect((await friends.get("lee"))?.trustLevel).toBe("stranger")
+
+    await roster([...participants.slice(1), { provider: "imessage-handle", externalId: "+1new" }])
+    const next = await perceive(friends, living, { room: ROOM, now: new Date(at(2)) })
+    if (!next.ok) throw new Error("not ok")
+    expect(next.members.map((member) => member.name)).toEqual(["Juno", "Pat", "Lee", "+1new"])
+    expect(next.text).not.toContain("Theo (family)")
+    expect(next.members[3]).toMatchObject({ trust: "stranger", kind: "human" })
+    expect(await friends.findByExternalId("imessage-handle", "+1new")).toBeNull()
+    expect((await friends.get("theo"))?.trustLevel).toBe("family")
+
+    await roster([])
+    const empty = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
+    expect(empty.ok && empty.members).toEqual([])
+  })
+
+  it("only brings nonmembers into whereabouts when named or needed by a room follow-up", async () => {
+    await friends.put("lee", person("lee", "Lee"))
+    await say([{ type: "message", from: "theo", text: "hello", at: at(0) }])
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1theo" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    await correctImpression(friends, living, { about: { person: "theo" }, kind: "relation", with: "lee", text: "knows Lee", askedBy: "theo", now: T0 })
+    const quiet = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    if (!quiet.ok) throw new Error("not ok")
+    expect(quiet.whereabouts.map((person) => person.name)).toEqual(["Theo"])
+
+    await say([{ type: "message", from: "theo", text: "Is Lee home?", at: at(2) }])
+    const named = await perceive(friends, living, { room: ROOM, now: new Date(at(3)) })
+    if (!named.ok) throw new Error("not ok")
+    expect(named.whereabouts.map((person) => [person.name, person.present])).toEqual([["Theo", true], ["Lee", false]])
+
+    await living.updateImpressions({ person: "lee" }, (items) => [...items, {
+      ...newImpression({ about: { person: "lee" }, kind: "follow_up", text: "ask Lee about the trip", basis: "stated", evidence: [{ room: ROOM, observationId: "o1", at: at(0) }], now: T0 }),
+      saidBy: "theo",
+    }])
+    await say(Array.from({ length: 10 }, (_, index) => ({ type: "message" as const, from: "theo", text: "hello", at: at(index + 4) })))
+    const planned = await perceive(friends, living, { room: ROOM, now: new Date(at(15)) })
+    if (!planned.ok) throw new Error("not ok")
+    expect(planned.whereabouts.map((person) => person.name)).toEqual(["Theo", "Lee"])
+  })
+
+  it("finds people named by a room follow-up and prefers a member with the same name", async () => {
+    await friends.put("other", person("other", "Lee"))
+    await friends.put("lee", person("lee", "Lee", { trustLevel: "stranger" }))
+    await dispatchTool(friends, "upsert_group", {
+      groupExternalId: ROOM, participants: [{ provider: "imessage-handle", externalId: "+1lee" }], replaceMembers: true,
+    }, undefined, undefined, undefined, undefined, { store: living })
+    await living.updateImpressions({ room: ROOM }, (items) => [...items,
+      newImpression({ about: { room: ROOM }, kind: "follow_up", text: "ask Lee", basis: "stated", evidence: [], now: T0 }),
+    ])
+    const picture = await perceive(friends, living, { room: ROOM, now: T0 })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.whereabouts.map((person) => person.friendId)).toEqual(["lee"])
+  })
+})
 
 describe("memory math", () => {
   const base = (basis: "stated" | "inferred"): Impression =>
@@ -253,6 +421,11 @@ describe("observe", () => {
     expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "theo", reaction: "❤️" }] })).toContain("reaction")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "followed_up", from: "agent" }] })).toContain("impressionId")
     expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", timeZone: "Mars/Olympus" }] })).toContain("IANA")
+    for (const read of ["m1", [1], [""]]) {
+      expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "agent", read }] })).toContain("read must be a list")
+    }
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "message", from: "theo", read: ["m1"] }] })).toContain("the agent's own message or rest")
+    expect(await bad({ room: { id: ROOM }, events: [{ type: "reaction", from: "agent", reaction: "❤️", replyTo: "m1", read: ["m1"] }] })).toContain("the agent's own message or rest")
   })
 
   it("never changes anyone's trust", async () => {
@@ -531,6 +704,47 @@ describe("a message friends is told of late (#1066)", () => {
     await tell(message("jo", 7, "any news?", { to: ["agent"] }))
     await tell(message("agent", 5, "back soon"))
     expect((await now()).owed).toEqual([["any news?", 23]])
+  })
+
+  it("goes by what the agent says it had read, in whatever order it is told (#1081)", async () => {
+    const asks = (id: string, minute: number) => message("sam", minute, id, { messageId: id, to: ["agent"] })
+    const owed = async () => (await now()).owed.map(([quote]) => quote)
+    // The issue's restart: friends heard m1 and the reply, and hears m2, which the reply had read, only now.
+    await tell(asks("m1", 0))
+    await tell(message("agent", 3, "both noted", { messageId: "sent-1", read: ["m1", "m2"] }))
+    await tell(asks("m2", 1))
+    expect(await owed()).toEqual([])
+    // The other way round: told before the next message, but not read by then.
+    await tell(asks("m3", 4), message("agent", 5, "one more thing", { read: ["m1", "m2"] }))
+    expect(await owed()).toEqual(["m3"])
+    // One without an id can't be listed, so it goes by the order, and a rest that had read nothing settles nothing else.
+    await tell(message("sam", 6, "no id", { to: ["agent"] }))
+    expect(await owed()).toEqual(["m3", "no id"])
+    await tell({ type: "rest", from: "agent", at: at(7), read: [] })
+    expect(await owed()).toEqual(["m3"])
+    const { observations } = (await living.getRoom(ROOM))!
+    await tell({ type: "rest", from: "agent", at: at(8), read: [observations.find((o) => o.messageId === "m3")!.id] })
+    expect(await owed()).toEqual([])
+    // A caller that doesn't say what was read: all it was told of before.
+    await tell(asks("m4", 9), message("agent", 10, "done"))
+    expect(await owed()).toEqual([])
+  })
+
+  it("takes what a reply had read when it is told of the reply again (#1081)", async () => {
+    const asks = (id: string, minute: number) => message("sam", minute, id, { messageId: id, to: ["agent"] })
+    const reply = (id: string, minute: number, read?: string[]) => message("agent", minute, id, { messageId: id, ...(read ? { read } : {}) })
+    const owed = async () => (await now()).owed.map(([quote]) => quote)
+    // It had read one friends hears of only now.
+    await tell(asks("m1", 0), reply("r1", 2))
+    await tell(asks("m1", 0), asks("m2", 1), reply("r1", 2, ["m1"]))
+    expect(await owed()).toEqual(["m2"])
+    await tell(reply("r1", 2, ["m2"]))
+    expect(await owed()).toEqual([])
+    // It hadn't read one friends had heard of.
+    await tell(asks("m3", 3), asks("m4", 4), reply("r2", 5))
+    expect(await owed()).toEqual([])
+    await tell(reply("r2", 5, ["m3"]))
+    expect(await owed()).toEqual(["m4"])
   })
 
   it("stays in a full log, where the first ones told go", async () => {
@@ -842,6 +1056,64 @@ describe("impressions: ask, correct, forget", () => {
     expect(friends.records.get("theo")).toBeDefined()
     expect(await forget(friends, living, { about: { room: ROOM } })).toMatchObject({ impressions: 1, observations: 1, stays: "the room's members and their friend records" })
     expect(await forget(friends, living, { about: { room: "group:none" } })).toMatchObject({ impressions: 0, observations: 0 })
+  })
+
+  it("reports messages under a reused handle without removing either holder's words", async () => {
+    const handle = "imessage-handle:+1shared"
+    await say([
+      { type: "message", from: handle, text: "earlier holder", at: at(0) },
+      { type: "message", from: handle, text: "before my record", at: at(1) },
+    ], new Date(at(1)))
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(2) }] }))
+    await say([{ type: "message", from: handle, text: "after my record", at: at(3) }], new Date(at(3)))
+
+    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
+    expect(result).toMatchObject({
+      ok: true, observations: 1,
+      stays: expect.stringContaining(`messages this copy keeps under a handle, which may be from whoever had it before: ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
+    })
+    if (!result.ok) throw new Error(result.message)
+    expect(result.stays).toContain("call forget with that room and no askedBy")
+    expect(await forget(friends, living, { about: { room: ROOM }, askedBy: "lee" })).toMatchObject({ ok: false, status: "refused" })
+    expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder", "before my record"])
+    expect((await dispatchTool(friends, "forget", { room: ROOM }, undefined, undefined, undefined, undefined, { store: living })).result).toMatchObject({ ok: true, observations: 2 })
+    expect((await living.getRoom(ROOM))!.observations).toEqual([])
+  })
+
+  it.each(["everything", "one impression"])("keeps an earlier holder's handle-keyed evidence when forgetting %s", async (scope) => {
+    const handle = "imessage-handle:+1shared"
+    await say([{ type: "message", from: handle, text: "earlier holder", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    const added = await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    if (!added.ok || !("after" in added)) throw new Error("impression was not added")
+
+    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee", ...(scope === "one impression" ? { impression: added.after.id } : {}) })
+    expect(result).toMatchObject({ ok: true, observations: 0, stays: expect.stringContaining(handle) })
+    expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder"])
+  })
+
+  it("still passes on that evidence missing from this copy's log was forgotten", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1shared", text: "earlier holder", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    const added = await correctImpression(friends, living, { about: { person: "lee" }, kind: "matters", text: "a guess", evidence: { room: ROOM, observationId: "elsewhere" }, now: T0 })
+    if (!added.ok || !("after" in added)) throw new Error("impression was not added")
+    const noted = vi.spyOn(living, "noteForgotten")
+    const result = await forget(friends, living, { about: { person: "lee" }, impression: added.after.id })
+    expect(noted).toHaveBeenCalledWith({ room: ROOM, observations: ["elsewhere"] })
+    expect(result).toMatchObject({ ok: true, stays: "their friend record, notes and trust; messages behind these impressions that this copy's log no longer has, so their sender is unknown: 1, and other copies drop them too" })
+  })
+
+  it("reports when forgetting also removes evidence from an earlier known holder", async () => {
+    const handle = "imessage-handle:+1shared"
+    await friends.put("old", person("old", "Old", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(0) }] }))
+    await say([{ type: "message", from: handle, text: "earlier holder", at: at(0) }])
+    await friends.put("old", person("old", "Old", { externalIds: [] }))
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    expect(await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })).toMatchObject({ ok: true })
+
+    expect(await forget(friends, living, { about: { person: "lee" } })).toMatchObject({
+      ok: true, observations: 1, stays: expect.stringContaining("other people's messages behind these impressions were removed too: 1"),
+    })
   })
 })
 

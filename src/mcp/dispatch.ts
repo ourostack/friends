@@ -36,7 +36,7 @@ import { linkExternalId, unlinkExternalId } from "../link-identity"
 import { upsertAgentPeer } from "../agent-peer"
 import { recordRelationshipOutcome } from "../outcomes"
 import { whoami } from "../whoami"
-import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, resolveParty } from "../living"
+import { observe, perceive, askImpressions, correctImpression, forget, keepUp, reflect, replaceRoster, resolveParty } from "../living"
 import { secretOf } from "../living/kinds"
 import type { LivingStore, ObserveEvent, RoomKind, Subject, Think, ThinkDepth } from "../living"
 import { prepareProfileShare, importProfileShare } from "../share"
@@ -472,15 +472,20 @@ export async function dispatchTool(
     case "upsert_group": {
       const groupExternalId = coerceString(args.groupExternalId).trim()
       const participants = listArg(args.participants, isGroupParticipant)
-      if (groupExternalId === "" || participants === INVALID_LIST) {
+      if (groupExternalId === "" || participants === INVALID_LIST || (args.replaceMembers !== undefined && typeof args.replaceMembers !== "boolean") || (args.replaceMembers === true && participants === undefined)) {
         return {
           result: {
             ok: false,
             status: "invalid",
-            message: `upsert_group needs a non-empty groupExternalId and participants [{ provider, externalId, displayName?, kind? }] with provider one of ${IDENTITY_PROVIDER_LIST}`,
+            message: `upsert_group needs a non-empty groupExternalId and participants [{ provider, externalId, displayName?, kind? }] with provider one of ${IDENTITY_PROVIDER_LIST}; replaceMembers must be boolean and requires the complete participants list`,
           },
           isError: true,
         }
+      }
+      if (args.replaceMembers === true) {
+        if (!living) return NO_LIVING
+        const members = await replaceRoster(living.store, groupExternalId, participants as GroupContextParticipant[])
+        return { result: { ok: true, status: "replaced", room: groupExternalId, members }, isError: false }
       }
       const results = await upsertGroupContextParticipants({
         store,
@@ -692,9 +697,10 @@ export async function dispatchTool(
 
     case "impressions": {
       if (!living) return NO_LIVING
-      const about = await subjectArg(store, args)
+      const room = coerceOptionalString(args.person)?.trim() ? coerceOptionalString(args.room)?.trim() || undefined : undefined
+      const about = await subjectArg(store, room ? { person: args.person } : args)
       if (isDispatchResult(about)) return about
-      return outcome(await askImpressions(store, living.store, { about, askedBy: coerceOptionalString(args.askedBy) }))
+      return outcome(await askImpressions(store, living.store, { about, room, topic: coerceOptionalString(args.topic)?.trim() || undefined, askedBy: coerceOptionalString(args.askedBy) }))
     }
 
     case "correct": {
@@ -710,6 +716,7 @@ export async function dispatchTool(
           about,
           text: coerceString(args.text),
           kind: coerceOptionalString(args.kind) as Parameters<typeof correctImpression>[2]["kind"],
+          topic: coerceOptionalString(args.topic)?.trim() || undefined,
           replaces: selector(args.replaces),
           version: selector(args.version),
           askedBy: coerceOptionalString(args.askedBy),

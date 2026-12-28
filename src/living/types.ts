@@ -1,11 +1,21 @@
 // The living side of friends: what happens in rooms (observations), what the agent comes to think of people and rooms
 // (impressions), and the rhythm it reflects on them. None of it is trust: learning never writes a trust field.
 
+import type { IdentityProvider } from "../types"
+
 /** Who did something: a friend id, a `provider:externalId` handle for someone not yet known, or the agent itself. */
 export type PartyRef = string
 
 /** The agent, wherever a party is named. */
 export const AGENT: PartyRef = "agent"
+
+/** Someone the harness says is in a room, as it knows them: who that is in the friend store is looked up when read. */
+export interface RosterMember {
+  provider: IdentityProvider
+  externalId: string
+  displayName?: string
+  kind?: "human" | "agent"
+}
 
 export type RoomKind = "group" | "direct"
 
@@ -27,6 +37,8 @@ export interface Observation {
   to?: PartyRef[]
   /** The observation (or the harness's own message id) this one answers or reacts to. */
   replyTo?: string
+  /** For the agent's own message or rest, when the harness says: what it had read by then, by observation id or `messageId`. */
+  read?: string[]
   /** The harness's own id for this message, so later replies and reactions can name it. */
   messageId?: string
   /** A short quote, kept so an impression can say why. At most 280 characters. */
@@ -47,6 +59,8 @@ export interface RoomLog {
   id: string
   name?: string
   kind: RoomKind
+  /** The latest complete membership supplied by the harness, including an empty roster. */
+  roster?: { members: RosterMember[]; updatedAt: string }
   /** The room's own time zone, when someone stated it; otherwise its members' zones speak for it. */
   timeZone?: string
   /** The observations friends was told of last, at most ROOM_LOG_LIMIT, in the order they happened. */
@@ -86,6 +100,8 @@ export interface Impression {
   about: Subject
   kind: ImpressionKind
   text: string
+  /** What it is about, in plain words (email, food), so everything on it can be asked for together. */
+  topic?: string
   basis: ImpressionBasis
   /** Strength at `lastConfirmedAt`; read it through `strengthAt`. */
   strength: number

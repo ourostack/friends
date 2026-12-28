@@ -79,6 +79,52 @@ describe("FileFriendStore", () => {
     }
   })
 
+  it("keeps a retired DID found only on the older snapshot through compaction and replay", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "pat.json")
+    const [older, newer] = readFileSync(join(__dirname, "../../fixtures/golden/merged-friend.jsonl"), "utf8").trim().split("\n")
+    const retiredDids = { "did:old": "did:next" }
+    const retired = JSON.stringify({ ...JSON.parse(older), retiredDids })
+    for (const lines of [[retired, newer], [newer, retired, newer]]) {
+      writeFileSync(file, lines.join("\n"))
+      const pat = (await s.get("pat"))!
+      expect(pat.retiredDids).toEqual(retiredDids)
+      expect(await s.findByExternalId("a2a-agent", "did:old")).toBeNull()
+      await s.put("pat", { ...pat, name: "Patricia" }, { expectedGeneration: pat.recordGeneration })
+      const compact = readFileSync(file, "utf8")
+      expect(JSON.parse(compact).retiredDids).toEqual(retiredDids)
+      writeFileSync(file, compact + newer)
+      expect((await new FileFriendStore(friendsPath).get("pat"))?.retiredDids).toEqual(retiredDids)
+    }
+    const next = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:next": "did:current" } })
+    writeFileSync(file, `${next}\n${retired}`)
+    expect((await s.get("pat"))?.retiredDids).toEqual({ "did:old": "did:next", "did:next": "did:current" })
+    const conflict = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:old": "did:other" } })
+    for (const lines of [[retired, conflict], [conflict, retired]]) {
+      writeFileSync(file, lines.join("\n"))
+      await expect(s.get("pat")).rejects.toThrow(/retired DID/)
+      expect(readFileSync(file, "utf8")).toBe(lines.join("\n"))
+    }
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(older), retiredDids: { "did:old": "did:old" } }))
+    await expect(new FriendResolver(s, { provider: "github", externalId: "other", displayName: "Other", channel: "cli" }).resolve()).rejects.toThrow(/unresolved/)
+  })
+
+  it("does not lose a legacy retirement when a caller omits history or supplies an older copy", async () => {
+    const { store: s, friendsPath } = store()
+    const file = join(friendsPath, "rec-1.json")
+    const retiredDids = { "did:old": "did:next" }
+    writeFileSync(file, JSON.stringify({ ...makeRecord(), retiredDids }, null, 2))
+    await s.put("rec-1", makeRecord({ name: "Pat" }))
+    expect(JSON.parse(readFileSync(file, "utf8")).retiredDids).toEqual(retiredDids)
+    await s.put("rec-1", { ...makeRecord(), retiredDids: { "did:next": "did:now" } })
+    expect((await s.get("rec-1"))?.retiredDids).toEqual({ ...retiredDids, "did:next": "did:now" })
+    for (const malformed of [[], null, { "did:old": 3 }, { "did:old": "" }]) {
+      writeFileSync(file, JSON.stringify({ ...makeRecord(), retiredDids: malformed }))
+      await expect(s.get("rec-1")).rejects.toThrow(/retired DID/)
+      await expect(s.put("rec-1", makeRecord())).rejects.toThrow(/retired DID/)
+    }
+  })
+
   it("rejects duplicate fields from a legacy union instead of accepting the last trust or note", async () => {
     const { store: s, friendsPath } = store()
     const file = join(friendsPath, "rec-1.json")

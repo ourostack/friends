@@ -49,6 +49,15 @@ export class StaleRecordError extends Error {
   }
 }
 
+/** More than one friend record holds an external identity, as while it moves between them, so whose it is can't be said. */
+export class AmbiguousIdentityError extends UnresolvedIdentityError {
+  readonly code = "ambiguous_identity"
+  constructor() {
+    super("external identity is ambiguously bound to multiple friends")
+    this.name = "AmbiguousIdentityError"
+  }
+}
+
 // Domain-specific store for friend records.
 // Implementations store unified friend records.
 export interface FriendStore {

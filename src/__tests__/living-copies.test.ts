@@ -171,6 +171,26 @@ describe("one friend's record on two copies", () => {
     expect((await pat(b)).relationshipPolicy?.preferences).toEqual({ tone: pref("brief") })
   })
 
+  it("retains the older copy's key history after a later note, another write and a cold read", async () => {
+    const retiredDids = { "did:before": "did:now" }
+    const current = { provider: "a2a-agent" as const, externalId: "did:now", linkedAt: at(0) }
+    await save(a, { kind: "agent", externalIds: [current], agentMeta: {
+      bundleName: "Pat", identity: { did: "did:now" }, familiarity: 0, sharedMissions: [], outcomes: [],
+    } })
+    expect(sync(a, b)).toEqual([])
+    await save(a, { retiredDids, updatedAt: at(1) })
+    await save(b, { notes: { drink: { value: "tea", savedAt: at(2) } }, updatedAt: at(2) })
+    expect(sync(b, a)).toEqual([])
+    expect(await pat(b)).toMatchObject({ retiredDids, updatedAt: at(2), notes: { drink: { value: "tea" } } })
+    expect(await note(a, "game", "chess")).toMatchObject({ ok: true })
+    expect(JSON.parse(readFileSync(a.file("pat.json"), "utf8")).retiredDids).toEqual(retiredDids)
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) {
+      expect((await copy.open().friends.findByExternalId("a2a-agent", "did:now"))?.retiredDids).toEqual(retiredDids)
+      expect(await copy.friends.findByExternalId("a2a-agent", "did:before")).toBeNull()
+    }
+  })
+
   it("keeps the first pin time for the same peer and key, and refuses competing keys", async () => {
     const pin = { did: "did:pat", pinnedKey: "same-key", handle: "pat" }
     const peer = { bundleName: "Pat", sharedMissions: [], outcomes: [], familiarity: 0, a2a: { did: pin.did } }
@@ -346,7 +366,7 @@ describe("one friend's record on two copies", () => {
     await linkExternalId(a.friends, "alex", link)
     await linkExternalId(b.friends, "pat", link)
     expect(sync(b, a)).toEqual([])
-    for (const copy of [a, b]) await expect(copy.open().friends.findByExternalId("github", "shared")).rejects.toThrow(/ambiguously bound/)
+    for (const copy of [a, b]) await expect(copy.open().friends.findByExternalId("github", "shared")).rejects.toMatchObject({ code: "ambiguous_identity" })
   })
 
   it("counts the shared history once, two equal turns twice and the same identified use once across restarts", async () => {
@@ -1172,6 +1192,19 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(picture.ok && picture.now.owed).toEqual([])
   })
 
+  it("keeps what either copy says a reply had read (#1081)", () => {
+    const head = { room: ROOM, kind: "group" as const, createdAt: at(0) }
+    const asked = (id: string, minutes: number) => ({ id: `o-${id}`, type: "message" as const, from: "pat", at: at(minutes), to: ["agent"], messageId: id, text: id })
+    const reply = { id: "o-r1", type: "message" as const, from: "agent", at: at(3), messageId: "r1", text: "both noted" }
+    const joined = (...reads: (string[] | undefined)[]) => {
+      const lines: RoomLine[] = [head, asked("m1", 0), asked("m2", 1), asked("m3", 2), ...reads.map((read) => (read ? { ...reply, read } : reply))]
+      return [lines, [...lines].reverse()].map((all) => joinRoom(all)!.room.observations.find((o) => o.id === "o-r1")!.read)
+    }
+    expect(joined(undefined, ["m1", "m2"])).toEqual([["m1", "m2"], ["m1", "m2"]])
+    expect(joined(["m2"], ["m1", "m2"])).toEqual([["m1", "m2"], ["m1", "m2"]])
+    expect(joined(undefined, undefined)).toEqual([undefined, undefined])
+  })
+
   it("reads what the other copy heard before the last thing this one read", async () => {
     const think = async () => "[]"
     await b.say([{ type: "message", from: "pat", text: "don't tell Vera", at: at(5) }], 5)
@@ -1560,6 +1593,22 @@ describe("the files themselves", () => {
     const zones = [zone("Asia/Tokyo", at(9), { timeZoneSource: "activity" }), zone("Asia/Seoul", at(8), { timeZoneSource: "agent" }), zone("Europe/Dublin", at(1), { timeZoneBasis: "stated" }), zone("Europe/Paris", at(1), { timeZoneBasis: "stated" })]
     expect(same<RhythmLine>((lines) => joinRhythm(lines).zone?.timeZone, zones)).toBe("Europe/Dublin")
     expect(same<RhythmLine>((lines) => joinRhythm(lines).zone?.timeZone, zones.slice(0, 2))).toBe("Asia/Seoul")
+  })
+
+  it("keeps the newest complete roster when room copies join", () => {
+    const head = (ids: string[], updatedAt: string) => ({
+      room: ROOM, kind: "group" as const, createdAt: at(0),
+      roster: { members: ids.map((externalId) => ({ provider: "local" as const, externalId })), updatedAt },
+    })
+    const older = head(["pat", "juno"], at(1))
+    const newer = head(["juno", "lee"], at(2))
+    for (const lines of [[older, newer], [newer, older]]) {
+      expect(joinRoom(lines)!.room.roster).toEqual(newer.roster)
+    }
+    const empty = head([], at(3))
+    expect(joinRoom([newer, empty])!.room.roster).toEqual(empty.roster)
+    const sameTime = head(["sam"], at(2))
+    expect(joinRoom([newer, sameTime])!.room.roster).toEqual(joinRoom([sameTime, newer])!.room.roster)
   })
 
   it("goes by the last time everything about someone was forgotten", () => {

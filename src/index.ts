@@ -60,7 +60,7 @@ export type {
   ExternalIdClaimTarget,
   ExternalIdClaimResult,
 } from "./store"
-export { StaleRecordError, UnresolvedIdentityError } from "./store"
+export { AmbiguousIdentityError, StaleRecordError, UnresolvedIdentityError } from "./store"
 export type { PutOptions } from "./store"
 export { retryOnStale } from "./record-update"
 export type { GrantStore } from "./grant-store"

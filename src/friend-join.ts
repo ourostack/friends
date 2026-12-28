@@ -30,6 +30,21 @@ const rank = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 const byValue = (a: unknown, b: unknown) => rank(JSON.stringify(a), JSON.stringify(b))
 const index = <T>(items: T[], key: (item: T) => string): Record<string, T> => Object.fromEntries(items.map((item) => [key(item), item]))
 
+/** A known retirement cannot be undone by a copy that hasn't followed the key change yet. */
+export function retirementHistory(...records: FriendRecord[]): Pick<FriendRecord, "retiredDids"> {
+  const next = new Map<string, string>()
+  for (const { retiredDids } of records) {
+    if (retiredDids === undefined) continue
+    if (!object(retiredDids)) throw new Error("invalid retired DID history")
+    for (const [old, successor] of Object.entries(retiredDids)) {
+      if (!old.trim() || typeof successor !== "string" || !successor.trim() || old === successor) throw new Error("invalid retired DID entry")
+      if (next.has(old) && next.get(old) !== successor) throw new Error("conflicting successors for a retired DID; verify the peer's key history")
+      next.set(old, successor)
+    }
+  }
+  return next.size ? { retiredDids: Object.fromEntries([...next].sort(([a], [b]) => rank(a, b))) } : {}
+}
+
 function access(r: FriendRecord) {
   return {
     trustLevel: r.trustLevel!, role: r.role, admissionState: r.admissionState!, initiativePolicy: r.initiativePolicy!,
@@ -248,6 +263,7 @@ function join(rows: Snapshot[]): Snapshot {
   const importedExternalIds = Object.values(table("importedExternalIds", (t) => t.importedExternalIds))
   return {
     ...rows[0], _sync: sync,
+    ...retirementHistory(...rows),
     ...table("access", (t) => t.access, (choices) => [restrict(choices)])[""],
     relationshipPolicy: { schemaVersion: 1, version: Math.max(...rows.map((row) => row.relationshipPolicy!.version)), preferences },
     name: table("name", (t) => t.name)[""], kind, externalIds,
@@ -323,6 +339,7 @@ export function potentialMatches(text: string): FriendRecord[] | null {
       for (const source of records) {
         const raw: StoredFriend = JSON.parse(source)
         rejectDuplicateKeys(source)
+        retirementHistory(raw)
         const legacy = conflict && records.length === 1 && !Object.hasOwn(raw, "_sync")
         if ((!legacy && (raw._sync?.v !== 1 || typeof raw.recordIncarnation !== "string"))
           || typeof raw.id !== "string" || typeof raw.name !== "string" || !Array.isArray(raw.externalIds)

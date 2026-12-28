@@ -1,11 +1,43 @@
 {
   "versions": [
     {
-      "version": "0.1.0-alpha.66",
+      "version": "0.1.0-alpha.70",
       "changes": [
         "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
         "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
-        "Even in ordinary stores, a lookup can now throw UnresolvedIdentityError if a conflicted record might match or an external identity belongs to more than one friend. Resolve the conflict before retrying."
+        "Even in ordinary stores, a lookup can now throw UnresolvedIdentityError if a conflicted record might match or an external identity belongs to more than one friend. Resolve the conflict before retrying.",
+        "Friend records keep the history of retired peer addresses across edits and merges. A retired address is not a sender identity. If two copies disagree about its successor, the record needs repair."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.69",
+      "changes": [
+        "Asking to be forgotten now says what is left (#1091). Messages someone sent before they had a friend record are kept under a handle, which may have been somebody else's then, so forget leaves them. Its reply names each handle and room, and says how to remove them along with everyone else's messages there.",
+        "Forget's reply also counts what else went with the impressions: other people's messages they rested on, and messages this copy no longer has."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.68",
+      "changes": [
+        "In a group, perceive can show the complete current roster, including members who have not spoken. The roster creates no friend records and changes no trust (#1087).",
+        "Messages from before a roster arrived stay under the handle that sent them, and a handle found on two records shows that person as a stranger instead of failing the room. findByExternalId throws AmbiguousIdentityError for such a handle, exported beside StaleRecordError.",
+        "Harnesses: call upsert_group with replaceMembers true and the complete participants list before perceive and whenever membership changes. A LivingStore must retain the room roster; update all copies together. Needs Ouro 2.0.12 or later."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.67",
+      "changes": [
+        "Everything someone has said about one topic can be asked for together (#1079): impressions takes topic, such as email, and each answer says whether it holds always, for now, as a guess, later or in the past, and names the other topics. Pass person and room together to get what someone likes and how the room does things.",
+        "correct takes a topic, and reflection gives one to what people like and how rooms work. A remark meant for one time (\"skip the greeting this time\") holds until midnight where they are, never ends what they said they always want, and correct's reply names the same last day impressions does.",
+        "What one person likes is no longer saved from someone else's words, unless those words name that person, and someone else's words never change when what they said outright ends.",
+        "For harnesses: impressions on disk gain an optional topic. Ones without it read as before, and older versions ignore it. Needs Ouro 2.0.10 or later, which engines says."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.66",
+      "changes": [
+        "A harness can say what the agent had read when it wrote or rested (#1081): observe takes read, a list of message ids, on the agent's own message or rest. That settles those messages alone, whatever order friends is told in. Before, a harness that told friends of a turn again after a restart could leave an answered message owed, or an unread one looking answered.",
+        "For harnesses: list what the agent read since its last message or rest. Lists add up, also when a message is told again and when two copies merge, and a message no list names stays owed. Send one every time: a message or rest without read still settles everything before it, as does any for messages without a messageId. Needs Ouro 2.0.9 or later, and a LivingStore of your own has to keep read."
       ]
     },
     {

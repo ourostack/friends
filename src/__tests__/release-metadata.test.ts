@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.66"
+const expectedVersion = "0.1.0-alpha.70"
 const expectedChanges = [
   "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
   "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
   "Even in ordinary stores, a lookup can now throw UnresolvedIdentityError if a conflicted record might match or an external identity belongs to more than one friend. Resolve the conflict before retrying.",
+  "Friend records keep the history of retired peer addresses across edits and merges. A retired address is not a sender identity. If two copies disagree about its successor, the record needs repair.",
 ]
 
 describe("release metadata", () => {

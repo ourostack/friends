@@ -78,13 +78,14 @@ const sinceOf = (item: ImpressionView) => (item.validFrom && item.validFrom > it
 export async function whereaboutsAround(
   friends: FriendStore,
   living: LivingStore,
-  input: { memberIds: readonly string[]; observations: readonly Observation[]; now: Date; direct: boolean },
+  input: { memberIds: readonly string[]; observations: readonly Observation[]; now: Date; direct: boolean; rosterRoom?: string },
 ): Promise<PersonWhereabouts[]> {
   const { now } = input
   const members = new Set(input.memberIds)
   const around = new Set(input.memberIds)
   const all: Impression[] = await living.listImpressions()
   for (const impression of all) {
+    if (input.rosterRoom) continue
     if (impression.kind !== "relation" || !("person" in impression.about) || !impression.with) continue
     if (!visible(impression, impression.about.person, members, input.direct)) continue
     if (members.has(impression.about.person)) around.add(impression.with)
@@ -93,18 +94,22 @@ export async function whereaboutsAround(
   const named = new Set<string>()
   const everyone: FriendRecord[] = (await friends.listAll?.()) ?? []
   const recent = input.observations.filter((o) => o.type === "message" && o.text).slice(-10).map((o) => o.text!).join("\n")
+  const plans = input.rosterRoom ? all.filter((item) => item.kind === "follow_up" && !item.doneAt && !item.over &&
+    (("room" in item.about && item.about.room === input.rosterRoom) || item.evidence.some((e) => e.room === input.rosterRoom))) : []
+  for (const plan of plans) if ("person" in plan.about) around.add(plan.about.person)
+  const relevantText = [recent, ...plans.map((plan) => plan.text)].join("\n")
   // A name can sit on several records (a stray "theo" beside Theo): it names the one trusted most.
   const byName = new Map<string, FriendRecord>()
   for (const friend of everyone) {
     if (isAgent(friend) || friend.name.length < 3 || /^(unknown|\+?\d)/i.test(friend.name)) continue
-    if (!names(recent, friend.name)) continue
+    if (!names(relevantText, friend.name)) continue
     const key = friend.name.toLowerCase()
     const seen = byName.get(key)
-    if (!seen || (TRUST_RANK[friend.trustLevel ?? ""] ?? 0) > (TRUST_RANK[seen.trustLevel ?? ""] ?? 0) || members.has(friend.id)) byName.set(key, friend)
+    if (!seen || (members.has(friend.id) && !members.has(seen.id)) || (members.has(friend.id) === members.has(seen.id) && (TRUST_RANK[friend.trustLevel ?? ""] ?? 0) > (TRUST_RANK[seen.trustLevel ?? ""] ?? 0))) byName.set(key, friend)
   }
   for (const friend of byName.values()) {
     around.add(friend.id)
-    named.add(friend.id)
+    if (names(recent, friend.name)) named.add(friend.id)
   }
 
   const out: PersonWhereabouts[] = []

@@ -33,6 +33,8 @@ export const LIVING_MATH = Object.freeze({
   likely: 0.4,
   /** Below this an impression has faded; dreaming lets it go. */
   faded: 0.05,
+  /** How long something with a topic that held only for a while can still be asked for once it has run out. */
+  pastDays: 90,
 })
 
 function clamp01(value: number): number {

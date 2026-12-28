@@ -89,6 +89,15 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   impressions start strong and fade slowly; inferences start faint and fade fast until something
   confirms them. Contradiction fades them. friends owns the math (`LIVING_MATH`), so every harness
   sees the same strengths.
+- **What someone has said about one topic comes back together.** An impression can carry a topic in plain
+  words (email, food). `impressions {person, topic: "email"}` returns everything on it with the words
+  behind each, and `holds` says how to take it: `always`, `for_now`, `guess`, `later` or `past`. A
+  guess is worked out, or comes from what someone said about a room or another person. "Skip
+  the greeting this time" holds for that day, then reads as past for 90 days. What a person likes is
+  never saved from someone else's words, unless they were telling the agent about that person. Rooms
+  have topics too: how a team uses its channel is a norm of the room, even when one of them said it
+  once. Pass `person` and `room` together to get both. Impressions with no topic still come back when
+  their own words name it.
 - **Everyone has a clock.** Each person's time zone is learned from when they write, or taken as
   stated when a sense reports the device's zone or they say it. The picture shows
   `Theo (family), 4:02pm Sun` and `Juno, 1:00am Mon`, so the agent never does UTC math in its head.
@@ -159,6 +168,8 @@ Each shared write replaces `friends/<friendId>.json` with one complete object on
 `listAll()` omits unresolved files and emits `friends.record_refused`. Use `listAll({ requireComplete: true })` when a partial list could change an identity decision. A direct read of a refused record fails. Name, handle and DID searches can still resolve unrelated friends, but fail with `UnresolvedIdentityError` when a refused file might match or its identities cannot be read. For a Git conflict, the store reconstructs each side, including a diff3 base, from its changes and the common lines. Each side must yield a readable ordinary record or complete shared snapshots. They can only rule out a match. The store never chooses a side.
 
 **Disputed pins:** identical peer bindings with different `pinnedAt` timestamps keep the earliest recorded time. If the peer or key differs, stop writes and sync for that record and retain both snapshots. Have the owner verify the peer and key through a separate trusted channel. Resolve the binding on both branches with the host's verified pin or rotation process, preserving the history and any revocations, then merge and check that both cold readers agree before resuming. If the binding cannot be verified, leave the record unavailable. Never select a key by timestamp or line order.
+
+`retiredDids` maps each former peer address to its successor. Friends retains every recorded change across merges and rewrites, even when only an older copy knew about it. This history does not identify a sender. If two copies name different successors for the same address, verify the key history before repairing the record.
 
 **History cost:** each store instance that updates a shared record adds one writer counter and entries for the keys it changes. Reuse the store across turns. Each distinct `usage.usageId` adds a digest and count. Use the same id for retries or when two copies can receive the same usage report. Without an id, calls count separately. `maxSyncBytes` is the host's per-record budget for the UTF-8 JSON of `_sync`. Merged input can exceed that budget and remains readable. Writes over budget must strictly reduce access or unlink an identity, with no unrelated edits. This lets a revocation take effect immediately and keeps its removal history. Raise the budget before retrying other changes; pruning counters, removals or ids can resurrect data or count a turn twice.
 
@@ -422,7 +433,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `list_friends` | List friends, optionally filtered by trust / kind and limited. |
 | `save_note` | Save a friend's name, a tool preference, or a general note (with `override`). |
 | `record_interaction` | Accumulate token usage and/or append a shared-mission outcome. |
-| `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances. |
+| `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances, or replace its roster without changing trust. |
 | `set_trust` | Set a friend's trust level (mirrored onto `role`). |
 | `link_identity` | Link an external identity, merging any orphan record that holds it. |
 | `unlink_identity` | Remove an external identity from a friend. |
@@ -430,10 +441,10 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `connect_to` | **Control plane** — the owner links one of their OWN agents into the fleet (introduce a peer by agentId/did/name; the link lands at `stranger` unless a trust level is given, and `family` additionally needs `operatorConfirmed: true`, an explicit step by the owner rather than something a model can supply). Authority-gated to a management sense (`local` commits; an `open` sense downgrades to a confirm-prompt; `closed` is gated by a roster/membership check); a bare name with no resolvable handle/DID returns `needs_handle_or_introduction` (never fabricates). Writes an `action:"connect"` control-plane audit. |
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
-| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. Learns each sender's time zone. |
+| `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. The agent's own message or rest can carry `read`, the messages it read since its last one: it settles those alone, and any other with a `messageId` stays owed until a later list names it or one comes without `read`. Learns each sender's time zone. |
 | `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
-| `impressions` | What the agent thinks of a person or room, and why (the observations behind each). A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
-| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `time_zone` sets their time zone. |
+| `impressions` | What the agent thinks of a person, a room or both, and why (the observations behind each). `topic` returns only what is about one thing, each saying whether it holds always, for now, as a guess, later or in the past. A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
+| `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `topic` says what it is about, such as email. `time_zone` sets their time zone. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |
 | `keep_up` | Who has drifted (quiet much longer than usual for them), follow-ups due, what matters to each, and the limits to keep to. |
 | `reflect` | Turn observations into impressions: a quick pass on a room that went quiet, or a deep pass (dreaming) that consolidates and lets faded impressions go. Uses the client's model through MCP sampling, or hands the brief back for the agent to think through. `every` sets how often to dream. |
@@ -492,6 +503,15 @@ Trust is **assigned, not guessed**:
   and its bundle, so they are never a stranger.
 - A **shared group** (a group chat) promotes its participants from `stranger` to `acquaintance` —
   the agent now knows them *through* a context it trusts (`upsertGroupContextParticipants`).
+  To report membership without assigning trust, the harness instead calls
+  `upsert_group` with `{ "groupExternalId": "<room id>", "participants": [{ "provider": "<identity provider>", "externalId": "<participant id>", "displayName": "<optional name>", "kind": "human" }], "replaceMembers": true }`.
+  Send the complete current roster (excluding the agent itself), including `participants: []` for an empty room,
+  whenever it changes and before `perceive`. This requires a rooms-and-impressions store. It
+  creates no friend records and changes no trust: `perceive` looks each member up when it runs, and shows someone
+  with no record as a stranger by `displayName`, or by `externalId` without one. `perceive` treats that roster as authoritative,
+  says when Friends holds no recent message from a member, and shows nonmembers in whereabouts only when
+  named in recent messages or connected to an open follow-up for the room. Without `replaceMembers`, the
+  existing additive, trust-promoting behavior remains.
 
 ### Consent-gated sharing
 
