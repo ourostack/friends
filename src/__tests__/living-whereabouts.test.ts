@@ -333,6 +333,27 @@ describe("telling the agent about someone else", () => {
 })
 
 describe("reflect learns where people are, who they are to each other, and limits in their words", () => {
+  it.each(["whereabouts", "limit"] as const)("keeps a reflected %s through the named local day", async (kind) => {
+    await friends.put("subject", person("subject", "Subject", "friend"))
+    await say(DM, "direct", [{ type: "message", from: "subject", timeZone: "America/Los_Angeles", text: "Please wait until the 29th.", at: NOW.toISOString() }])
+    await reflect(friends, living, {
+      room: DM,
+      now: NOW,
+      proposals: [{ op: "add", about: { person: "subject" }, kind, text: kind === "limit" ? "Please wait until the 29th." : "away", until: "2026-12-29", evidence: [{ room: DM, observationId: "o1" }] }],
+    })
+    const item = (await living.getImpressions({ person: "subject" }))[0]
+    expect(item.validUntil).toBe("2026-12-30T08:00:00.000Z")
+    expect(inSpan(item, new Date("2026-12-30T07:59:00Z"))).toBe(true)
+    expect(inSpan(item, new Date("2026-12-30T08:00:00Z"))).toBe(false)
+  })
+
+  it.each(["whereabouts", "limit"] as const)("keeps a corrected %s through the named local day", async (kind) => {
+    await friends.put("subject", person("subject", "Subject", "friend"))
+    await say(DM, "direct", [{ type: "message", from: "subject", timeZone: "America/Los_Angeles", text: "Hello", at: NOW.toISOString() }])
+    const result = await correctImpression(friends, living, { about: { person: "subject" }, askedBy: "subject", kind, text: "Away", until: "2026-12-29", now: NOW })
+    expect(result).toMatchObject({ ok: true, after: { validUntil: "2026-12-30T08:00:00.000Z" }, saved: expect.stringContaining("until Dec 29") })
+  })
+
   it("adds them from what one person said, and refuses what isn't so", async () => {
     await say(DM, "direct", [
       { type: "message", from: "theo", text: "I'm in Ireland till the 9th. Vera is my sister, she has my spare key. Don't text Vera.", at: NOW.toISOString() },

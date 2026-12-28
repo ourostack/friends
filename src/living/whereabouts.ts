@@ -165,15 +165,15 @@ export async function describeWhereabouts(people: readonly PersonWhereabouts[], 
   const where: string[] = []
   const limits: string[] = []
   for (const person of people) {
-    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names, now)}.`)
+    for (const limit of person.limits) limits.push(`About ${person.name}, ${await describeImpression(limit, names, now, person.clock?.timeZone)}.`)
     const place = person.where ?? person.lastKnown
     if (person.hidden || !(place || person.next || person.relations.length > 0 || physical)) continue
     const parts: string[] = []
     const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names, now)))
     const who = `${person.name}${relations.length > 0 ? `, ${relations.join("; ")}` : ""}`
-    if (place) parts.push(await describeImpression(place, names, now))
+    if (place) parts.push(await describeImpression(place, names, now, person.clock?.timeZone))
     else parts.push("where they are isn't known; ask")
-    if (person.next) parts.push(`next: ${await describeImpression(person.next, names, now)}`)
+    if (person.next) parts.push(`next: ${await describeImpression(person.next, names, now, person.clock?.timeZone)}`)
     if (person.deviceTimeZone) parts.push(`their phone says ${person.deviceTimeZone}`)
     if (person.clock) parts.push(`${describeClock(person.clock)} there`)
     where.push(`- ${who}: ${parts.join("; ")}.`)

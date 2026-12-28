@@ -446,7 +446,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         // "until the 9th" means through the 9th, as it does in correct.
         const day = wholeDay(p.until)
         const end = isoTime(p.until)
-        const until = end && day ? endOfDay(day, "UTC") : end
+        const until = end && day ? endOfDay(day, (await zoneOf(living, subject, teller)) ?? "UTC") : end
         if (from) extra.validFrom = from
         if (until) extra.validUntil = until
         if (kind === "whereabouts") extra.source = "said"

@@ -270,9 +270,9 @@ function lastDayHeld(validUntil: string, zone?: string): string {
 
 async function askedLine(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
   const where = isWhereKind(item.kind)
-  if (!item.holds) return where ? await describeImpression(item, names, now) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
+  if (!item.holds) return where ? await describeImpression(item, names, now, zone) : `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${item.text}`
   const label = { always: "always", for_now: "for now", guess: "a guess", later: "not yet", past: "past" }[item.holds]
-  if (where) return `${label}: ${await describeImpression(item, names, now)}`
+  if (where) return `${label}: ${await describeImpression(item, names, now, zone)}`
   const last = item.validUntil && lastDayHeld(item.validUntil, zone)
   const span = item.holds === "later" ? `, from ${shortDate(item.validFrom!)}` : last ? `, until ${last}` : ""
   return `${label}${span}: ${item.text}`
@@ -503,7 +503,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const evidence: Evidence[] = input.evidence ? [{ ...input.evidence, at: now.toISOString(), ...(quote ? { quote } : {}) }] : []
   // What someone asks for today holds until midnight where they are.
   const zone = await zoneOf(living, input.about, who.saidBy)
-  const day = ofTheirs(kind) ? wholeDay(input.until) : undefined
+  const day = kind !== "follow_up" ? wholeDay(input.until) : undefined
   let until = day ? endOfDay(day, zone ?? "UTC") : validUntil
   // With no time zone known, a day just over in UTC can still be today where they are.
   if (day && !zone && until! <= now.toISOString() && now.getTime() - Date.parse(until!) < 12 * 3_600_000) until = endOfDay(dayIn(now, "UTC"), "UTC")
@@ -596,7 +596,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
-  const last = item.validUntil && (ofTheirs(item.kind) ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
+  const last = item.validUntil && (ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
   const span =
     item.validFrom && last ? `, ${shortDate(item.validFrom)} to ${last}`
     : last ? `, until ${last}`
