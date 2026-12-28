@@ -145,7 +145,7 @@ export async function perceive(
   const roomImpressions = roomViews.filter((v) => v.kind !== "norm").slice(0, SHOWN).map(brief)
   const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
-  const landing = agentLanding(observations)
+  const landing = agentLanding(observations, input.self, log?.kind)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
 
@@ -160,7 +160,7 @@ export async function perceive(
   text.push(
     `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}` +
       (pace.share && pace.share !== "usual" ? ` (${pace.share === "more" ? "more" : "quieter"} than usual for you here).` : ".") +
-      (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages went unanswered.` : "") +
+      (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
   for (const norm of norms) text.push(`Norm (${line(norm)})`)
@@ -224,7 +224,7 @@ function describeNow(current: Turn, nameOf: (party: string) => string, now: Date
     case "hold_back":
       if (speak.why === "mid_exchange") return `Now: ${speak.between!.map(nameOf).join(" and ")} are mid-exchange. Hold back unless you'd add something no one else will.`
       if (speak.why === "saying_more_than_usual") return `Now: ${speaker} spoke to the room, and you've said more than usual here. Hold back.`
-      return `Now: ${speaker} spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.`
+      return `Now: ${speaker} spoke to the room, and your recent messages have had no direct reply. Speak less until someone brings you in.`
     case "may":
       return `Now: ${speaker} spoke to the room. Speak only if you'd add something no one else will.`
   }
