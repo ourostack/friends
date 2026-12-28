@@ -14,6 +14,7 @@
 import { dayIn } from "./clock"
 import { isTransit } from "./kinds"
 import type { Impression, ImpressionBasis, StrengthBand } from "./types"
+import { AGENT } from "./types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -98,6 +99,12 @@ export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00
 
 /** The day something is due, where it is. */
 export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
+
+/** Whether a one-off follow-up's stated moment has passed; promises and repeating follow-ups remain open. */
+export function followUpPastDue(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy">, now: Date, zone = "UTC"): boolean {
+  if (item.kind !== "follow_up" || !item.dueAt || item.everyDays || item.saidBy === AGENT) return false
+  return dueAllDay(item.dueAt) ? dueDay(item.dueAt, zone) < dayIn(now, zone) : Date.parse(item.dueAt) < now.getTime()
+}
 
 function timesOn({ dueAt, everyDays }: Repeating, times: number): string {
   const at = new Date(Date.parse(dueAt) + times * everyDays * DAY_MS).toISOString()
