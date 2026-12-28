@@ -135,7 +135,8 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   for (const d of drifting) {
     text.push(`${d.name}: quiet for ${d.silentDays} days (usually every ${d.usualGapDays}).${d.matters.length > 0 ? ` What matters to them: ${d.matters.map((m) => m.text).join("; ")}.` : ""}${d.limitIds.length ? ` Keep to limits ${d.limitIds.join(", ")}.` : ""}`)
   }
-  for (const f of followUps) text.push(`${f.promised ? "You promised" : "Follow up with"} ${f.name}${f.dueAt ? ` by ${dueDays.get(f.id)}` : ""}${thenEvery(f.everyDays)}: ${f.text} (observe followed_up with impressionId ${f.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way${f.limitIds.length > 0 ? `, or ruled_out with it and the limitId when a limit doesn't allow it; keep to limits ${f.limitIds.join(", ")}` : ""})`)
+  for (const f of followUps) text.push(`${f.promised ? "You promised" : "Follow up with"} ${f.name}${f.dueAt ? ` by ${dueDays.get(f.id)}` : ""}${thenEvery(f.everyDays)}: ${f.text} (impressionId ${f.id}${f.limitIds.length > 0 ? `; keep to limits ${f.limitIds.join(", ")}` : ""})`)
+  if (followUps.length > 0) text.push("When done, observe followed_up with the impressionId; or overtaken with it and replyTo or text saying why when settled some other way; or ruled_out with it and the limitId when a limit doesn't allow it.")
   for (const limit of held.filter((item) => limits.has(item.id))) {
     const who = "person" in limit.about ? await nameOf(limit.about.person) : "the room"
     text.push(`  Keep to this about ${who}: ${await describeImpression(view(limit, now), nameOf, now, await zoneOf(living, limit.about, limit.saidBy))}.${limit.secret === false || ("person" in limit.about && limit.saidBy === limit.about.person) ? "" : ` Never let ${who} know it, or that there is one.`} (limitId ${limit.id})`)
