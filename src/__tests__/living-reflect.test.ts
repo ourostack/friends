@@ -518,21 +518,19 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     friends.records.set("nameless", { ...person("nameless", ""), name: undefined as unknown as string })
 
     const r = await keepUp(friends, living, { now: days(1) })
-    const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limits.map((l) => l.id).sort()
+    const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limitIds.sort()
     expect(limits(old)).toEqual([secret, manners].sort())
     expect(limits(plain.id)).toEqual([])
     expect(limits(group.id)).toEqual([secret, quiet.id, own].sort())
     expect(limits(elsewhere.id)).toEqual([])
-    const lines = r.text.split("\n")
-    const from = lines.findIndex((l) => l.includes("Tell Juno about the job, and"))
-    expect(lines[from]).toContain("or ruled_out with it and the limitId when a limit below doesn't allow it")
-    expect(lines.slice(from + 1, from + 3).sort()).toEqual([
-      `  Keep to this about Juno: limit, in Theo's words: "Don't tell Juno about the job" (Theo said, Dec 21). Never let Juno know it, or that there is one. (limitId ${secret})`,
-      `  Keep to this about Sam Reed: limit, in Theo's words: "Don't text Sam" (Theo said, Dec 21). (limitId ${manners})`,
-    ])
-    expect(lines).toContain(`  Keep to this about the room: limit, in their words: "No links in here" (said outright, Dec 20). (limitId ${quiet.id})`)
-    expect(lines).toContain(`  Keep to this about Pat: limit, in Pat's words: "Don't call me before noon" (Pat said, Dec 21). (limitId ${own})`)
-    expect(lines.find((l) => l.includes("audition went"))).not.toContain("ruled_out")
+    expect(r.limits.map((l) => l.id).sort()).toEqual([secret, manners, quiet.id, own].sort())
+    expect(r.limits.find((l) => l.id === secret)).toMatchObject({ about: { person: "juno" }, secret: true })
+    expect(r.limits.find((l) => l.id === manners)).toMatchObject({ about: { person: "sam" }, secret: false })
+    expect(r.limits.find((l) => l.id === quiet.id)).toMatchObject({ about: { room: ROOM }, secret: false })
+    expect(r.limits.find((l) => l.id === own)).toMatchObject({ about: { person: "pat" }, saidBy: "pat" })
+    expect(JSON.stringify(r).split("Don't tell Juno about the job")).toHaveLength(2)
+    expect(r.text).toContain(`Never let Juno know it, or that there is one. (limitId ${secret})`)
+    expect(r.text.split("\n").find((l) => l.includes("audition went"))).not.toContain("ruled_out")
 
     // Nobody Juno asks learns of it: her own view has neither the limit nor what it closed.
     await observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", impressionId: old, limitId: secret }], now: days(1) })
@@ -542,7 +540,7 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     // A store that can't list people still shows the limits about the person.
     const alone: FriendStore = { get: (id) => friends.get(id), put: async () => {}, delete: async () => {}, findByExternalId: async () => null }
     const next = await followUp("Tell Juno the date")
-    expect((await keepUp(alone, living, { now: days(1) })).followUps.find((f) => f.id === next)!.limits.map((l) => l.id)).toEqual([secret])
+    expect((await keepUp(alone, living, { now: days(1) })).followUps.find((f) => f.id === next)!.limitIds).toEqual([secret])
   })
 })
 
