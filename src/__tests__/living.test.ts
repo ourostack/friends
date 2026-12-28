@@ -1070,11 +1070,10 @@ describe("impressions: ask, correct, forget", () => {
     const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
     expect(result).toMatchObject({
       ok: true, observations: 1,
-      stays: expect.stringContaining(`messages or other events remain under ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
+      stays: expect.stringContaining(`messages kept under a handle, which may be from whoever had it before: ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
     })
     if (!result.ok) throw new Error(result.message)
-    expect(result.stays).toContain("forget")
-    expect(result.stays).toContain("entire room")
+    expect(result.stays).toContain("To remove them, forget the room, which removes everyone's messages")
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder", "before my record"])
     expect((await dispatchTool(friends, "forget", { room: ROOM }, undefined, undefined, undefined, undefined, { store: living })).result).toMatchObject({ ok: true, observations: 2 })
     expect((await living.getRoom(ROOM))!.observations).toEqual([])
@@ -1092,12 +1091,15 @@ describe("impressions: ask, correct, forget", () => {
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder"])
   })
 
-  it("reports evidence absent from the local log instead of deleting it unseen", async () => {
-    const result = await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "a guess", evidence: { room: ROOM, observationId: "elsewhere" }, now: T0 })
-    expect(result).toMatchObject({ ok: true })
-    expect(await forget(friends, living, { about: { person: "theo" } })).toMatchObject({
-      ok: true, stays: expect.stringContaining(`some evidence was not in the local log for ${JSON.stringify(ROOM)}`),
-    })
+  it("still passes on that evidence missing from this copy's log was forgotten", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1shared", text: "earlier holder", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    const added = await correctImpression(friends, living, { about: { person: "lee" }, kind: "matters", text: "a guess", evidence: { room: ROOM, observationId: "elsewhere" }, now: T0 })
+    if (!added.ok || !("after" in added)) throw new Error("impression was not added")
+    const noted = vi.spyOn(living, "noteForgotten")
+    const result = await forget(friends, living, { about: { person: "lee" }, impression: added.after.id })
+    expect(noted).toHaveBeenCalledWith({ room: ROOM, observations: ["elsewhere"] })
+    expect(result).toMatchObject({ ok: true, stays: "their friend record, notes and trust" })
   })
 
   it("reports when forgetting also removes evidence from an earlier known holder", async () => {
