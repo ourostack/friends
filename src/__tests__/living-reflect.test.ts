@@ -497,6 +497,25 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     expect(asked[0].prompt).toContain(`you closed ${tell}, ruled out by ${hold}`)
   })
 
+  it("keeps evidence references for a shared limit without repeating its quote", async () => {
+    await reflect(friends, living, {
+      room: ROOM, now: T0, proposals: [
+        { op: "add", about: { person: "theo" }, kind: "limit", text: "no emojis please", evidence: ev("o4") },
+      ],
+    })
+    const [limit] = await living.getImpressions({ person: "theo" })
+    const followUps = ["Ask about the audition", "Share the date"].map((text) =>
+      newImpression({ about: { person: "theo" }, kind: "follow_up", text, basis: "stated", evidence: [], now: T0 }),
+    )
+    await living.updateImpressions({ person: "theo" }, (list) => [...list, ...followUps])
+
+    const result = await keepUp(friends, living, { now: T0 })
+    expect(result.followUps.map((item) => item.limitIds)).toEqual([[limit.id], [limit.id]])
+    expect(result.limits).toHaveLength(1)
+    expect(result.limits[0].why).toEqual([{ room: ROOM, observationId: "o4", at: at(3) }])
+    expect(result.text.split("no emojis please")).toHaveLength(2)
+  })
+
   it("keep_up shows the limits beside an older follow-up, and says which are a secret", async () => {
     friends.records.set("sam", person("sam", "Sam Reed"))
     friends.records.set("blank", person("blank", ""))
@@ -518,21 +537,19 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     friends.records.set("nameless", { ...person("nameless", ""), name: undefined as unknown as string })
 
     const r = await keepUp(friends, living, { now: days(1) })
-    const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limits.map((l) => l.id).sort()
+    const limits = (id: string) => r.followUps.find((f) => f.id === id)!.limitIds.sort()
     expect(limits(old)).toEqual([secret, manners].sort())
     expect(limits(plain.id)).toEqual([])
     expect(limits(group.id)).toEqual([secret, quiet.id, own].sort())
     expect(limits(elsewhere.id)).toEqual([])
-    const lines = r.text.split("\n")
-    const from = lines.findIndex((l) => l.includes("Tell Juno about the job, and"))
-    expect(lines[from]).toContain("or ruled_out with it and the limitId when a limit below doesn't allow it")
-    expect(lines.slice(from + 1, from + 3).sort()).toEqual([
-      `  Keep to this about Juno: limit, in Theo's words: "Don't tell Juno about the job" (Theo said, Dec 21). Never let Juno know it, or that there is one. (limitId ${secret})`,
-      `  Keep to this about Sam Reed: limit, in Theo's words: "Don't text Sam" (Theo said, Dec 21). (limitId ${manners})`,
-    ])
-    expect(lines).toContain(`  Keep to this about the room: limit, in their words: "No links in here" (said outright, Dec 20). (limitId ${quiet.id})`)
-    expect(lines).toContain(`  Keep to this about Pat: limit, in Pat's words: "Don't call me before noon" (Pat said, Dec 21). (limitId ${own})`)
-    expect(lines.find((l) => l.includes("audition went"))).not.toContain("ruled_out")
+    expect(r.limits.map((l) => l.id).sort()).toEqual([secret, manners, quiet.id, own].sort())
+    expect(r.limits.find((l) => l.id === secret)).toMatchObject({ about: { person: "juno" }, secret: true })
+    expect(r.limits.find((l) => l.id === manners)).toMatchObject({ about: { person: "sam" }, secret: false })
+    expect(r.limits.find((l) => l.id === quiet.id)).toMatchObject({ about: { room: ROOM }, secret: false })
+    expect(r.limits.find((l) => l.id === own)).toMatchObject({ about: { person: "pat" }, saidBy: "pat" })
+    expect(JSON.stringify(r).split("Don't tell Juno about the job")).toHaveLength(2)
+    expect(r.text).toContain(`Never let Juno know it, or that there is one. (limitId ${secret})`)
+    expect(r.text.split("\n").find((l) => l.includes("audition went"))).not.toContain("ruled_out")
 
     // Nobody Juno asks learns of it: her own view has neither the limit nor what it closed.
     await observe(friends, living, { room: { id: ROOM }, events: [{ type: "ruled_out", from: "agent", impressionId: old, limitId: secret }], now: days(1) })
@@ -542,7 +559,7 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     // A store that can't list people still shows the limits about the person.
     const alone: FriendStore = { get: (id) => friends.get(id), put: async () => {}, delete: async () => {}, findByExternalId: async () => null }
     const next = await followUp("Tell Juno the date")
-    expect((await keepUp(alone, living, { now: days(1) })).followUps.find((f) => f.id === next)!.limits.map((l) => l.id)).toEqual([secret])
+    expect((await keepUp(alone, living, { now: days(1) })).followUps.find((f) => f.id === next)!.limitIds).toEqual([secret])
   })
 })
 
@@ -582,6 +599,20 @@ describe("a follow-up that was overtaken (#1065)", () => {
     expect(line).toContain('(from "')
     expect(line).toContain(audition.evidence[0].at.slice(0, 16))
     expect(asked[0].prompt).toContain("# Follow-ups before you answer")
+  })
+
+  it("revisits already reflected messages in a deep pass to settle an open follow-up", async () => {
+    const audition = await followUp("Ask how the audition went")
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    await tell({ type: "message", from: "juno", text: "the play is cancelled, no auditions", at: at(9) })
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    const before = await living.getRoom(ROOM)
+    const { think, asked } = lane([{ op: "end", impressions: [audition.id], evidence: ev("o5") }])
+    expect(await reflect(friends, living, { depth: "deep", now: T0 }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [], unreflected: 0 })
+    expect(asked[0].prompt).toContain("# Previously reflected observations for checking open follow-ups only")
+    expect(asked[0].prompt).toContain("the play is cancelled, no auditions")
+    expect((await living.getRoom(ROOM))?.lastReflectedAt).toBe(before?.lastReflectedAt)
+    expect((await closed(audition.id)).overtakenBy).toBe("o5")
   })
 
   it("stays open when it came up again since, or what is cited says nothing", async () => {

@@ -133,12 +133,14 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   whoever said it says so. The next deep pass still sees what a quick pass ended, to end anything
   that one missed, and then lets it go.
 - **Keeping friends.** `keep_up` lists people who have gone quiet for much longer than usual for
-  them, follow-ups that are due, and what matters to each. The limits people set stand beside both,
-  since a follow-up can be older than the limit that rules it out. `reflect` writes follow-ups that
+  them, follow-ups that are due, and what matters to each. Each entry's `limitIds` points to shared
+  `limits`; their words are shown once in `text` with the matching id, since a follow-up can be older
+  than the limit that rules it out. `reflect` writes follow-ups that
   keep to those limits. One a limit doesn't allow is closed with `ruled_out` rather than
   `followed_up`, and isn't written again while the limit holds. One whose subject was called off or
   settled some other way is closed as `overtaken`, by the agent or by reflection, with the message
-  that settled it.
+  that settled it. Deep reflection also revisits up to 100 previously read messages from the rooms
+  those open follow-ups came from, to find settlements an earlier pass missed.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
   learns changes trust. People can ask what the agent thinks of them (`impressions` with
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions

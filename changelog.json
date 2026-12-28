@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.74",
+      "changes": [
+        "Reflection revisits up to 100 previously read messages to find evidence that an open follow-up was settled (#1103).",
+        "keep_up shows each limit and its closure instructions once, with follow-ups referring to shared limits by ID (#1103)."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.73",
       "changes": [
         "What the agent said it would do is kept as its own promise, with when it's due and how often it repeats: perceive shows it on a line of its own as \"You promised\", keep_up says so too, it doesn't fade before it's due, and doing one that repeats moves it to its next date (#1098).",
