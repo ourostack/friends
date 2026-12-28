@@ -1070,12 +1070,14 @@ describe("impressions: ask, correct, forget", () => {
     const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
     expect(result).toMatchObject({
       ok: true, observations: 1,
-      stays: expect.stringContaining(`messages remain under ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
+      stays: expect.stringContaining(`messages or other events remain under ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
     })
     if (!result.ok) throw new Error(result.message)
     expect(result.stays).toContain("forget")
     expect(result.stays).toContain("entire room")
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder", "before my record"])
+    expect((await dispatchTool(friends, "forget", { room: ROOM }, undefined, undefined, undefined, undefined, { store: living })).result).toMatchObject({ ok: true, observations: 2 })
+    expect((await living.getRoom(ROOM))!.observations).toEqual([])
   })
 
   it("keeps an earlier holder's handle-keyed message even when it is impression evidence", async () => {
@@ -1087,6 +1089,14 @@ describe("impressions: ask, correct, forget", () => {
     const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
     expect(result).toMatchObject({ ok: true, observations: 0, stays: expect.stringContaining(handle) })
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder"])
+  })
+
+  it("reports evidence absent from the local log instead of deleting it unseen", async () => {
+    const result = await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "a guess", evidence: { room: ROOM, observationId: "elsewhere" }, now: T0 })
+    expect(result).toMatchObject({ ok: true })
+    expect(await forget(friends, living, { about: { person: "theo" } })).toMatchObject({
+      ok: true, stays: expect.stringContaining(`some evidence was not in the local log for ${JSON.stringify(ROOM)}`),
+    })
   })
 })
 
