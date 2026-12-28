@@ -288,7 +288,7 @@ describe("what the picture says", () => {
   it("takes a location to be as old as it says", async () => {
     await put(THEO, { kind: "whereabouts", text: "at the office", saidBy: "theo" }, "stated")
     const now = new Date("2026-12-20T17:00:00.000Z")
-    await observe(friends, living, { room: { id: ROOM }, now, events: [{ type: "message", from: "theo", text: "[shared location: 37.33,-122.01 ±3m, at 2026-12-20T15:00:00Z]", at: now.toISOString() }] })
+    await observe(friends, living, { room: { id: ROOM }, now, events: [{ type: "message", from: "theo", text: "[shared location: 37.3347,-122.0090 ±3m, at 2026-12-20T15:00:00Z]", at: now.toISOString() }] })
     const { text } = await picture(now)
     expect(text).toContain("at the office")
     expect(text).not.toContain("shared their location near")
