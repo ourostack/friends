@@ -721,7 +721,6 @@
           },
           "confirmations": "number",
           "contradictions?": "number",
-          "didAt?": "string",
           "doneAt?": "string",
           "dueAt?": "string",
           "everyDays?": "number",

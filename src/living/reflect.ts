@@ -16,8 +16,9 @@ import { secretOf, topicOf } from "./kinds"
 import { dayIn, endOfDay } from "./clock"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
-import { confirm, contradict, dueTime, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
+import { confirm, contradict, dueDay, dueTime, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
+import { dueZone } from "./room-clock"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Evidence, Impression, ImpressionKind, Observation, RoomLog, Subject } from "./types"
@@ -487,11 +488,12 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const secret = secretOf(p.secret)
         if (secret !== undefined) extra.secret = secret
       }
+      const zone = extra.dueAt ? await dueZone(friends, living, subject) : undefined
       const everything = [...all.values()]
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && (kind === "follow_up" || item.saidBy === extra.saidBy) && !(ofTheirs(item.kind) && apart(item, extra)))
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
         // The same words from the same messages, already run out, are nothing new.
         return list.some((item) => item.id === made.id && ended(item, now)) ? list : [...list, made]
@@ -529,7 +531,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         text,
         ...(canEnd(keep) ? widestSpan(items) : {}),
         topic: keep.topic ?? items.find((item) => item.topic)?.topic,
-        ...(dated ? { dueAt: dated.dueAt, everyDays: dated.everyDays } : {}),
+        ...(dated ? { dueAt: dated.dueAt, everyDays: dated.everyDays, lastDueAt: dated.lastDueAt } : {}),
         ...(outright ? { basis: outright.basis, saidBy: outright.saidBy } : {}),
         strength: Math.max(...items.map((item) => strengthAt(item, now))),
         confirmations: items.reduce((sum, item) => sum + item.confirmations, 0) + rest.length,
@@ -617,9 +619,11 @@ const LIKES: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["preference"
 const REPEATS: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["norm", "matters", "works_on", "follow_up"])
 
 /** The due time of something said again: the later one, so rereading old words doesn't bring back a time already done.
- * Words newer than those, and than the last time it was done, can bring it forward. */
-function laterDue(item: Impression, said: Partial<Impression>, evidence: readonly Evidence[]): Partial<Impression> {
-  return item.dueAt && said.dueAt && item.dueAt > said.dueAt && !evidence.some((e) => e.at > lastSaid(item) && !(item.didAt && e.at <= item.didAt)) ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
+ * Words newer than those can bring it forward, though not to a day already done. */
+function laterDue(item: Impression, said: Partial<Impression>, evidence: readonly Evidence[], zone: string | undefined): Partial<Impression> {
+  if (!item.dueAt || !said.dueAt || item.dueAt <= said.dueAt) return {}
+  const done = item.lastDueAt !== undefined && dueDay(said.dueAt, zone) <= dueDay(item.lastDueAt, zone)
+  return done || !evidence.some((e) => e.at > lastSaid(item)) ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
 }
 
 type Span = Pick<Impression, "validFrom" | "validUntil">

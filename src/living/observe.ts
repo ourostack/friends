@@ -253,7 +253,7 @@ async function closeFollowUps(friends: FriendStore, living: LivingStore, room: R
     if (by.type === "followed_up" && impression.everyDays && again) continue
     const change = (item: Impression): Impression => {
       // Doing one that repeats settles this time only.
-      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, dueAt: nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, new Date(by.at), zone), didAt: by.at }
+      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, ...nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, new Date(by.at), zone) }
       const done = { ...item, doneAt: now.toISOString() }
       if (by.type === "ruled_out") return { ...done, ruledOutBy: by.limitId }
       return by.type === "overtaken" ? withEvidence({ ...done, overtakenBy: settled.id }, [evidenceOf(room.id, settled)]) : done

@@ -104,10 +104,11 @@ function timesOn({ dueAt, everyDays }: Repeating, times: number): string {
   return dueAllDay(dueAt) ? at : dueTime(at)
 }
 
-/** When something that repeats is due after being done at `done`. One done early or late keeps to its days. */
-export function nextTime(item: Repeating, done: Date, zone = "UTC"): string {
+/** When something that repeats is due after being done at `done`, and the date that settled. One done early or late keeps to its days. */
+export function nextTime(item: Repeating, done: Date, zone = "UTC"): { dueAt: string; lastDueAt: string } {
   const at = dueAllDay(item.dueAt) ? Date.parse(dayIn(done, zone)) : done.getTime()
-  return timesOn(item, Math.max(1, Math.floor((at - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) + 1))
+  const times = Math.max(1, Math.floor((at - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) + 1)
+  return { dueAt: timesOn(item, times), lastDueAt: timesOn(item, times - 1) }
 }
 
 /** When something that repeats comes round, from today on: today's counts until the day is over. */

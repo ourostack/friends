@@ -399,7 +399,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "didAt" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
     id: impressionId(input),
@@ -550,7 +550,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     ...(kind === "whereabouts" ? { source: "said" as const } : {}),
     ...(withId ? { with: withId } : {}),
     // A follow-up in new words is due when it was, and still promised.
-    ...(kind === "follow_up" && replaced?.kind === kind ? { ...pick(replaced, ["dueAt", "everyDays", "didAt"]), ...(promised(replaced) ? { saidBy: AGENT } : {}) } : {}),
+    ...(kind === "follow_up" && replaced?.kind === kind ? { ...pick(replaced, ["dueAt", "everyDays", "lastDueAt"]), ...(promised(replaced) ? { saidBy: AGENT } : {}) } : {}),
   }
   // Saying the same thing again confirms it: same words, from the same teller, and for where someone is, who they are
   // to someone or a limit, the same kind and person. Something whose span has ended is not confirmed, it is said anew.

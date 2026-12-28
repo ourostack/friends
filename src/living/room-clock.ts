@@ -36,7 +36,7 @@ export function busyZone(observations: readonly { type: string; at: string }[]):
     days.add(Math.floor(at.getTime() / 86_400_000))
   }
   activity.activeDays = days.size
-  return inferTimeZone(activity)
+  return inferTimeZone(activity) ?? undefined
 }
 
 /** The zone something is due in: `zoneOf`, or for a room that states none, the one `perceive` shows for it. */

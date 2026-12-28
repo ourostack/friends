@@ -147,17 +147,33 @@ describe("what the agent promised", () => {
     expect((await keepUp(friends, living, { now: day("2026-12-30") })).text).toContain("You promised group:new by 2026-12-31: Say hello")
   })
 
-  it("isn't due again for words from before it was done", async () => {
+  it("doesn't come back on a day already done, though it can be moved to one before the next", async () => {
+    await inZone("America/New_York")
     await propose([REMIND])
     const says = (text: string, at: string) => observe(friends, living, { room: { id: ROOM }, now: new Date(at), events: [{ type: "message", from: "theo", text, at }] })
-    await says("so Wednesday, right?", "2026-12-29T15:00:00.000Z")
-    expect(await did("2026-12-30T16:00:00.000Z")).toEqual([1, "2027-01-13T00:00:00.000Z"])
+    await says("so Wednesday, right?", "2026-12-28T15:00:00.000Z")
+    await says("after Wednesday's, do the next one on the 11th", "2026-12-29T15:00:00.000Z")
+    // Done a day early, which settles Wednesday's.
+    expect(await did("2026-12-29T16:00:00.000Z")).toEqual([1, "2027-01-13T00:00:00.000Z"])
     const again = (dueAt: string, observationId: string) => propose([{ ...REMIND, dueAt, evidence: [{ room: ROOM, observationId }] }], day("2026-12-31"))
     await again("2026-12-30", "o3")
-    expect(await saved(HERE)).toMatchObject([{ dueAt: "2027-01-13T00:00:00.000Z", didAt: "2026-12-30T16:00:00.000Z" }])
-    await says("do the next one on the 11th", "2026-12-31T15:00:00.000Z")
-    await again("2027-01-11", "o5")
-    expect(await saved(HERE)).toMatchObject([{ dueAt: "2027-01-11T00:00:00.000Z" }])
+    expect(await saved(HERE)).toMatchObject([{ dueAt: "2027-01-13T00:00:00.000Z", lastDueAt: "2026-12-30T00:00:00.000Z" }])
+    // The same evening, which is the next day in UTC.
+    await again("2026-12-30T20:00:00-05:00", "o4")
+    expect(await saved(HERE)).toMatchObject([{ dueAt: "2027-01-13T00:00:00.000Z" }])
+  })
+
+  it("moves for words from before it was last done, and a merge keeps what was done", async () => {
+    await propose([REMIND])
+    await observe(friends, living, { room: { id: ROOM }, now: day("2026-12-29"), events: [{ type: "message", from: "theo", text: "after Wednesday's, do the next one on the 11th", at: "2026-12-29T15:00:00.000Z" }] })
+    await did("2026-12-30T16:00:00.000Z")
+    await propose([{ ...REMIND, dueAt: "2027-01-11", evidence: [{ room: ROOM, observationId: "o3" }] }], day("2026-12-31"))
+    const [promise] = await saved(HERE)
+    expect(promise).toMatchObject({ dueAt: "2027-01-11T00:00:00.000Z", lastDueAt: "2026-12-30T00:00:00.000Z" })
+    const plan = await put(HERE, { kind: "follow_up", text: "Bring up the kiln" })
+    await living.updateImpressions(HERE, (list) => list.map((item) => (item.id === plan.id ? { ...item, id: "i-0" } : item)))
+    await propose([{ op: "merge", impressions: [promise.id, "i-0"] }], day("2026-12-31"))
+    expect(await saved(HERE)).toMatchObject([{ id: "i-0", dueAt: "2027-01-11T00:00:00.000Z", lastDueAt: "2026-12-30T00:00:00.000Z" }])
   })
 
   it("is brought forward by newer words", async () => {

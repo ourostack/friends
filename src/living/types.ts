@@ -116,8 +116,8 @@ export interface Impression {
   dueAt?: string
   /** It comes round again every so many days from `dueAt`: a promised reminder, a class every other Thursday. */
   everyDays?: number
-  /** When one that comes round again was last done, which moved `dueAt` on. */
-  didAt?: string
+  /** The date before `dueAt` of a follow-up that comes round again, kept once that date's was done. */
+  lastDueAt?: string
   /** When a follow-up was closed: it was done, or `ruledOutBy` or `overtakenBy` says why it wasn't. */
   doneAt?: string
   /** The limit (an impression id) a follow-up would have broken, so it was closed without being done. Kept while that
