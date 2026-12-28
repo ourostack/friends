@@ -88,6 +88,8 @@ export interface Impression {
   about: Subject
   kind: ImpressionKind
   text: string
+  /** What it is about, in plain words (email, food), so everything on it can be asked for together. */
+  topic?: string
   basis: ImpressionBasis
   /** Strength at `lastConfirmedAt`; read it through `strengthAt`. */
   strength: number

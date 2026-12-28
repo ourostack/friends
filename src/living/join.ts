@@ -105,6 +105,7 @@ export function latest(evidence: Evidence[]): Evidence[] {
 }
 
 /** When someone said that what this rested on is over, if they did. Before `over`, only its evidence told. */
+/** When someone said it was over, if they did. */
 const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
@@ -164,6 +165,8 @@ function joinCopies(all: readonly Impression[]): Impression {
   const harmless = sorted.every((item) => item.secret === false) && sorted.some((item) => new Set(item.evidence.map(key)).size === evidence.size)
   const since = sorted.map((item) => item.since).reduce(later, undefined)
   if (since) joined.since = since
+  const topic = sorted.find((item) => item.topic)?.topic
+  if (topic) joined.topic = topic
   joined.secret = sorted.some((item) => item.secret) || (harmless ? false : undefined)
   // Set apart from another wording on either copy, it keeps that id.
   const apart = sorted.filter((item) => item.of).sort((a, b) => order(a.id, b.id))[0]

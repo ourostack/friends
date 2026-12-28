@@ -27,6 +27,23 @@ export function localTime(at: Date, timeZone: string): string {
   return `${get("hour")}:${get("minute")}${get("dayPeriod").toLowerCase()} ${get("weekday")}`
 }
 
+/** The day it is somewhere: "2026-12-20". */
+export function dayIn(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at)
+}
+
+/** When a day ("2026-12-20") is over somewhere. */
+export function endOfDay(day: string, timeZone: string): string {
+  const midnight = Date.parse(day) + 86_400_000
+  const ahead = (at: number) => {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(at))
+    const get = (type: string) => Number(parts.find((part) => part.type === type)!.value)
+    return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")) - at
+  }
+  // The clocks can change between the two.
+  return new Date(midnight - ahead(midnight - ahead(midnight))).toISOString()
+}
+
 /** The longest run of hours (wrapping past midnight) with no activity: [start, length]. */
 function longestQuiet(histogram: readonly number[]): [number, number] {
   let best: [number, number] = [0, 0]
