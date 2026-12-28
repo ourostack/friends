@@ -41,7 +41,7 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-type Fading = Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt"> & Partial<Pick<Impression, "kind" | "text" | "source" | "validFrom" | "validUntil">>
+type Fading = Pick<Impression, "strength" | "basis" | "confirmations" | "lastConfirmedAt"> & Partial<Pick<Impression, "kind" | "text" | "source" | "validFrom" | "validUntil" | "dueAt">>
 
 export function halfLifeDays(basis: ImpressionBasis, confirmations: number): number {
   return LIVING_MATH.halfLifeDays[basis] * (1 + LIVING_MATH.halfLifeGrowthPerConfirmation * confirmations)
@@ -71,7 +71,8 @@ export function limitHolds(impression: Partial<Pick<Impression, "kind" | "validF
 }
 
 /** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
- * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip. */
+ * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip, and what is due
+ * later from when it is due. */
 export function strengthAt(impression: Fading, now: Date): number {
   if (isTransit(impression) ? upcoming(impression, now) : !inSpan(impression, now)) return 0
   return clamp01(impression.strength * 2 ** (-elapsedDays(impression, now) / halfLifeOf(impression)))
@@ -83,8 +84,14 @@ export function movedOn(impression: Fading, now: Date): boolean {
 }
 
 function elapsedDays(impression: Fading, now: Date): number {
-  const since = Math.max(Date.parse(impression.lastConfirmedAt), impression.validFrom ? Date.parse(impression.validFrom) : -Infinity)
+  const since = Math.max(...[impression.lastConfirmedAt, impression.validFrom, impression.dueAt].flatMap((at) => (at ? [Date.parse(at)] : [])))
   return Math.max(0, now.getTime() - since) / DAY_MS
+}
+
+/** The next time something that repeats comes round after `now`. One done early or late keeps to its days. */
+export function nextTime({ dueAt, everyDays }: { dueAt: string; everyDays: number }, now: Date): string {
+  const [first, step] = [Date.parse(dueAt), everyDays * DAY_MS]
+  return new Date(first + step * Math.max(1, Math.floor((now.getTime() - first) / step) + 1)).toISOString()
 }
 
 export function bandOf(strength: number): StrengthBand {

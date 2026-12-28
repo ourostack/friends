@@ -13,7 +13,7 @@ import { isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { evidenceOf, newImpression, withEvidence } from "./impressions"
-import { lastSaid, limitHolds } from "./math"
+import { lastSaid, limitHolds, nextTime } from "./math"
 import { observationId } from "./observation-id"
 import { newestObservations } from "./join"
 import { toldAfter, waitingIn } from "./unread"
@@ -246,6 +246,8 @@ async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Obse
     const settled = reply?.text && reply.at > lastSaid(impression) ? reply : by
     if (by.type === "overtaken" && !settled.text) continue
     const change = (item: Impression): Impression => {
+      // Doing one that repeats settles this time only.
+      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, dueAt: nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, now) }
       const done = { ...item, doneAt: now.toISOString() }
       if (by.type === "ruled_out") return { ...done, ruledOutBy: by.limitId }
       return by.type === "overtaken" ? withEvidence({ ...done, overtakenBy: settled.id }, [evidenceOf(room.id, settled)]) : done

@@ -40,7 +40,7 @@ export interface AgentLanding {
   answered: number
   /** How many were passed over: others kept talking (three messages or more) and nobody did any of that. */
   ignored: number
-  /** Median seconds from an agent message to the first reply, when there was one. */
+  /** Median seconds from the last of the agent's messages in a row to the first reply, when there was one. */
   medianReplySeconds?: number
   reactions: string[]
 }
@@ -80,7 +80,9 @@ export function agentLanding(log: readonly Observation[], selfName?: string, kin
     reactions.push(...responses.filter((o) => o.type === "reaction" && target(o, log) === message).map((o) => o.reaction!))
     if (responses.length > 0) answered += 1
     else if (after.filter((o) => o.type === "message" && o.from !== AGENT).length >= 3) ignored += 1
-    if (reply) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
+    // One wait for all it said in a row, so a long gap after three messages isn't three long gaps.
+    const following = after.find((o) => o.type === "message")
+    if (reply && following?.from !== AGENT) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
   }
   latencies.sort((a, b) => a - b)
   return {
@@ -165,11 +167,13 @@ export interface Turn {
   speak?: Verdict
 }
 
-/** Two people trading the last three messages within ten minutes, without the agent. */
-function midExchange(messages: readonly Observation[]): [string, string] | undefined {
+const EXCHANGE = 10 * 60 * 1000
+
+/** Two people trading the last three messages within ten minutes, without the agent, and not yet ten minutes ago. */
+function midExchange(messages: readonly Observation[], now: Date): [string, string] | undefined {
   const [a, b, c] = messages.slice(-3)
   if (!c || [a, b, c].some((o) => o.from === AGENT)) return undefined
-  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > 10 * 60 * 1000) return undefined
+  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > EXCHANGE || now.getTime() - Date.parse(c.at) > EXCHANGE) return undefined
   return [b.from, c.from]
 }
 
@@ -197,7 +201,7 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
   const addressed = last.from === AGENT ? undefined : addressing(last, log, selfName, kind)
   const replied = target(last, log)
   const to = last.to ?? (replied ? [replied.from] : [])
-  const pair = midExchange(messages)
+  const pair = midExchange(messages, now)
   const share = tempo(log, now).share
   const speak: Verdict =
     owed.length > 0

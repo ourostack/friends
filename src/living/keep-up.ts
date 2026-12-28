@@ -4,7 +4,7 @@
 // for someone stand beside both: a follow-up says to do something, and may be older than the limit that rules it out.
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { describeImpression, liveImpressions, nameLookup, view } from "./impressions"
+import { describeImpression, liveImpressions, nameLookup, promised, thenEvery, view } from "./impressions"
 import type { ImpressionView } from "./impressions"
 import { bandOf, limitHolds, strengthAt } from "./math"
 import type { LivingStore } from "./store"
@@ -44,6 +44,9 @@ export interface FollowUp {
   name: string
   text: string
   dueAt?: string
+  everyDays?: number
+  /** You said you would. */
+  promised?: true
   /** The limits to keep to: about this person or room, anyone it names, and anyone in the room. */
   limits: HeldLimit[]
 }
@@ -111,7 +114,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     const friendId = "person" in impression.about ? impression.about.person : undefined
     const room = "room" in impression.about ? impression.about.room : undefined
     const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-    followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(impression.dueAt ? { dueAt: impression.dueAt } : {}), limits: limitsFor(impression.about, impression.text) })
+    followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(impression.dueAt ? { dueAt: impression.dueAt } : {}), ...(impression.everyDays ? { everyDays: impression.everyDays } : {}), ...(promised(impression) ? { promised: true as const } : {}), limits: limitsFor(impression.about, impression.text) })
   }
   // Dated follow-ups first, soonest first; undated after them.
   followUps.sort((a, b) => (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff"))
@@ -129,7 +132,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   for (const d of drifting) {
     text.push(`${d.name}: quiet for ${d.silentDays} days (usually every ${d.usualGapDays}).${d.matters.length > 0 ? ` What matters to them: ${d.matters.map((m) => m.text).join("; ")}.` : ""}`, ...(await limitLines(d.limits)))
   }
-  for (const f of followUps) text.push(`Follow up with ${f.name}${f.dueAt ? ` by ${f.dueAt.slice(0, 10)}` : ""}: ${f.text} (observe followed_up with impressionId ${f.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way${f.limits.length > 0 ? ", or ruled_out with it and the limitId when a limit below doesn't allow it" : ""})`, ...(await limitLines(f.limits)))
+  for (const f of followUps) text.push(`${f.promised ? "You promised" : "Follow up with"} ${f.name}${f.dueAt ? ` by ${f.dueAt.slice(0, 10)}` : ""}${thenEvery(f.everyDays)}: ${f.text} (observe followed_up with impressionId ${f.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way${f.limits.length > 0 ? ", or ruled_out with it and the limitId when a limit below doesn't allow it" : ""})`, ...(await limitLines(f.limits)))
   if (text.length === 0) text.push("Nobody has drifted and no follow-ups are due.")
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })

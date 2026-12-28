@@ -14,7 +14,7 @@ import type { PartyRef, RoomKind, RosterMember } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock, emptyActivity, inferTimeZone } from "./clock"
 import type { Clock } from "./clock"
-import { ago, nameLookup, secondsSince } from "./impressions"
+import { ago, describeDue, nameLookup, promised, secondsSince } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
 import { rosterParties } from "./roster"
@@ -32,6 +32,15 @@ export interface PerceivedImpression {
   basis: ImpressionView["basis"]
   kind: ImpressionView["kind"]
   text: string
+  /** When a follow-up is due, or something that repeats next happens. */
+  dueAt?: string
+  everyDays?: number
+}
+
+/** Something you said you would do, for this room or someone in it. */
+export interface PerceivedPromise extends PerceivedImpression {
+  /** Whom it is for. */
+  to: string
 }
 
 export interface PerceivedMember {
@@ -65,6 +74,8 @@ export interface Perception {
   landing: AgentLanding
   norms: PerceivedImpression[]
   roomImpressions: PerceivedImpression[]
+  /** What you promised this room and the people in it and haven't done, soonest first. */
+  promises: PerceivedPromise[]
   /** Where everyone around the room is, who they are to each other, and the limits people set, each with who said it. */
   whereabouts: PersonWhereabouts[]
   /** Whether the conversation touches something physical, so where people are matters now. */
@@ -82,11 +93,12 @@ export interface PerceiveInput {
 }
 
 function brief(view: ImpressionView): PerceivedImpression {
-  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text }
+  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text, ...(view.dueAt ? { dueAt: view.dueAt } : {}), ...(view.everyDays ? { everyDays: view.everyDays } : {}) }
 }
 
-function line(item: PerceivedImpression): string {
-  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}`
+function line(item: PerceivedImpression, now: Date, zone?: string): string {
+  const due = describeDue(item, now, zone)
+  return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}${due ? ` (${due})` : ""}`
 }
 
 export async function perceive(
@@ -110,6 +122,7 @@ export async function perceive(
     : linked.map((friend) => [friend.id, { friend }]))
   if (!log?.roster) for (const o of observations) for (const party of [o.from, ...(o.to ?? [])]) if (party !== AGENT && !parties.has(party)) parties.set(party, { friend: await friends.get(party) })
   const members: PerceivedMember[] = []
+  const promises: (PerceivedPromise & { zone?: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
   // saying that whoever holds the handle now has been quiet.
   const wroteByHandle = new Set<PartyRef>()
@@ -123,14 +136,16 @@ export async function perceive(
     const clock = rhythm?.timeZone
       ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
       : undefined
+    const name = friend?.name ?? member?.displayName ?? member?.externalId ?? party
+    promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone })))
     members.push({
       party,
-      name: friend?.name ?? member?.displayName ?? member?.externalId ?? party,
+      name,
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
       ...(!friend && member ? { trust: "stranger" as const, kind: member.kind ?? (member.provider === "a2a-agent" ? "agent" : "human") } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
-      impressions: views.slice(0, SHOWN).map(brief),
+      impressions: views.filter((v) => !promised(v)).slice(0, SHOWN).map(brief),
     })
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
@@ -142,12 +157,14 @@ export async function perceive(
 
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
-  const roomImpressions = roomViews.filter((v) => v.kind !== "norm").slice(0, SHOWN).map(brief)
+  const roomImpressions = roomViews.filter((v) => v.kind !== "norm" && !promised(v)).slice(0, SHOWN).map(brief)
   const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
   const landing = agentLanding(observations, input.self, log?.kind)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
+  promises.push(...roomViews.filter(promised).map((v) => ({ ...brief(v), to: room.kind === "group" ? "this room" : room.name ?? "this chat", zone: roomClock?.timeZone })))
+  promises.sort((a, b) => (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff"))
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
   const physical = touchesPhysical(observations)
@@ -163,12 +180,16 @@ export async function perceive(
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
-  for (const norm of norms) text.push(`Norm (${line(norm)})`)
-  for (const item of roomImpressions) text.push(`About the room (${line(item)})`)
+  for (const norm of norms) text.push(`Norm (${line(norm, now, roomClock?.timeZone)})`)
+  for (const item of roomImpressions) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  for (const { id, to, text: what, zone, ...item } of promises) {
+    const due = describeDue(item, now, zone)
+    text.push(`You promised ${to}${due ? ` (${due})` : ""}: ${what} (observe followed_up with impressionId ${id} when done)`)
+  }
   const nowLine = describeNow(current, nameOf, now, room.kind)
   if (nowLine) text.push(nowLine)
   for (const member of members) {
-    const about = member.impressions.map(line).join("; ")
+    const about = member.impressions.map((item) => line(item, now, member.clock?.timeZone)).join("; ")
     const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
     text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
   }
@@ -194,6 +215,7 @@ export async function perceive(
     landing,
     norms,
     roomImpressions: roomImpressions,
+    promises: promises.map(({ zone: _zone, ...promise }) => promise),
     whereabouts: around,
     physical,
     dreamDue: dreamDue(await living.getState(), now),

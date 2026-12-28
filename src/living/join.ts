@@ -109,8 +109,9 @@ export function latest(evidence: Evidence[]): Evidence[] {
 const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
-const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other }: Impression) =>
-  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other])
+const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other, everyDays }: Impression) =>
+  // Only when set, so what was saved before it existed keeps its version.
+  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other, ...(everyDays ? [everyDays] : [])])
 
 /** Names a version, the same on every copy. What it replaced is part of it, so going back to old words is new. */
 export const versionOf = (item: Impression): string => shortHash(`${said(item)} ${(item.past ?? []).join()}`, 8)
