@@ -430,6 +430,33 @@ describe("one friend's record on two copies", () => {
     expect((await pat(a)).importedOutcomes).toEqual(expected)
   })
 
+  it.each(["removal first", "correction first"])("keeps an explicit removal when the same write refills a full peer slot, %s", async (order) => {
+    const peer = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({
+      missionId: `trip-${i}`, timestamp: at(0), result: "partial" as const, importedAt: at(i), assertedBy: { agentId: "peer" },
+    }))
+    const original = { ...await pat(a), id: "full", name: "Full", importedOutcomes: { peer } }
+    await a.friends.put("full", original)
+    expect(sync(a, b)).toEqual([])
+    const baseline = readFileSync(a.file("full.json"), "utf8")
+    // Same size and same event as the eviction case. This time the writer explicitly removed it.
+    const replacement = { ...peer[0], missionId: "added", importedAt: at(300) }
+    const correction = { ...peer[0], result: "success" as const, importedAt: at(301) }
+    const kept = [...peer.slice(1), replacement]
+    await a.friends.put("full", { ...original, importedOutcomes: { peer: kept } })
+    await b.friends.put("full", { ...original, importedOutcomes: { peer: [...peer.slice(1), correction] } })
+    expect(order === "removal first" ? sync(a, b) : sync(b, a)).toEqual([])
+    const raw = readFileSync(a.file("full.json"), "utf8")
+    for (const copy of [a, b]) {
+      const joined = (await copy.open().friends.get("full"))!
+      expect(joined.importedOutcomes?.peer.some((o) => o.missionId === "trip-0")).toBe(false)
+      expect(joined.importedOutcomes?.peer).toEqual(kept)
+      await copy.friends.put("full", joined)
+      const compact = readFileSync(copy.file("full.json"), "utf8")
+      writeFileSync(copy.file("full.json"), copy === a ? baseline + raw + compact : compact + raw + baseline)
+      expect((await copy.open().friends.get("full"))?.importedOutcomes?.peer).toEqual(kept)
+    }
+  })
+
   it("keeps a fresh reimport when the other copy evicted its old version at capacity", async () => {
     const externalIds = [{ provider: "github" as const, externalId: "pat", linkedAt: at(0) }]
     const peer = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({

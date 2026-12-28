@@ -29,6 +29,8 @@ export interface PutOptions {
   expectedGeneration?: number
   /** Stable turn id when two copies can report the same token use. */
   usageId?: string
+  /** Event keys displaced by the profile importer's per-peer limit, not explicitly removed. */
+  evictedOutcomeKeys?: readonly string[]
   /** An explicit unlink must also retire a claim that returns from another copy. */
   unlinked?: ExternalId
   /** Only a deliberate link to this record may supersede an earlier unlink. */
