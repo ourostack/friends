@@ -779,6 +779,7 @@
           },
           "strength": "number",
           "text": "string",
+          "topic?": "string",
           "validFrom?": "string",
           "validUntil?": "string",
           "with?": "string"
@@ -1268,8 +1269,8 @@
     ],
     "_impressions/c813dee54e6ef4d504334bc25b9ae086.jsonl": [
       "[",
-      "{\"id\":\"i-1\",\"about\":{\"person\":\"pat\"},\"kind\":\"limit\",\"text\":\"no calls after six\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}]},",
-      "{\"id\":\"i-4\",\"about\":{\"person\":\"pat\"},\"kind\":\"follow_up\",\"text\":\"ask about the hut\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}],\"doneAt\":\"2026-01-02T03:04:05.000Z\",\"overtakenBy\":\"o-1\"},",
+      "{\"id\":\"i-1\",\"about\":{\"person\":\"pat\"},\"kind\":\"limit\",\"text\":\"no calls after six\",\"topic\":\"calls\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}]},",
+      "{\"id\":\"i-4\",\"about\":{\"person\":\"pat\"},\"kind\":\"follow_up\",\"text\":\"ask about the hut\",\"topic\":\"calls\",\"basis\":\"stated\",\"strength\":1,\"confirmations\":1,\"formedAt\":\"2026-01-02T03:04:05.000Z\",\"lastConfirmedAt\":\"2026-01-02T03:04:05.000Z\",\"lastContradictedAt\":\"2026-01-02T03:04:05.000Z\",\"contradictions\":1,\"saidAt\":\"2026-01-02T03:04:05.000Z\",\"saidBy\":\"pat\",\"secret\":true,\"validFrom\":\"2026-01-02T03:04:05.000Z\",\"validUntil\":\"2026-01-02T03:04:05.000Z\",\"evidence\":[{\"room\":\"group:hikes\",\"observationId\":\"o-1\",\"at\":\"2026-01-02T03:04:05.000Z\",\"quote\":\"hello\"}],\"doneAt\":\"2026-01-02T03:04:05.000Z\",\"overtakenBy\":\"o-1\"},",
       "{\"id\":\"i-2\",\"versions\":[\"100feb8d\"],\"forgotten\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"id\":\"i-3\",\"versions\":[\"100feb8d\"],\"letGo\":\"2026-01-02T03:04:05.000Z\"},",
       "{\"id\":\"end\"}]",

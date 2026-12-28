@@ -82,11 +82,11 @@ extension PerceiveInput: ReinsInput {
 }
 
 extension ImpressionsInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "askedBy": .string], required: []) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "topic": .string, "askedBy": .string], required: []) }
 }
 
 extension CorrectInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit", "time_zone"]), "replaces": .string, "version": .string, "askedBy": .string, "with": .string, "secret": .boolean, "from": .string, "until": .string], required: ["text"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit", "time_zone"]), "topic": .string, "replaces": .string, "version": .string, "askedBy": .string, "with": .string, "secret": .boolean, "from": .string, "until": .string], required: ["text"]) }
 }
 
 extension ForgetInput: ReinsInput {

@@ -693,9 +693,10 @@ export async function dispatchTool(
 
     case "impressions": {
       if (!living) return NO_LIVING
-      const about = await subjectArg(store, args)
+      const room = coerceOptionalString(args.person)?.trim() ? coerceOptionalString(args.room)?.trim() || undefined : undefined
+      const about = await subjectArg(store, room ? { person: args.person } : args)
       if (isDispatchResult(about)) return about
-      return outcome(await askImpressions(store, living.store, { about, askedBy: coerceOptionalString(args.askedBy) }))
+      return outcome(await askImpressions(store, living.store, { about, room, topic: coerceOptionalString(args.topic)?.trim() || undefined, askedBy: coerceOptionalString(args.askedBy) }))
     }
 
     case "correct": {
@@ -711,6 +712,7 @@ export async function dispatchTool(
           about,
           text: coerceString(args.text),
           kind: coerceOptionalString(args.kind) as Parameters<typeof correctImpression>[2]["kind"],
+          topic: coerceOptionalString(args.topic)?.trim() || undefined,
           replaces: selector(args.replaces),
           version: selector(args.version),
           askedBy: coerceOptionalString(args.askedBy),

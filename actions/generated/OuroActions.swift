@@ -2669,10 +2669,12 @@ extension PerceiveButton where Label == Text {
 public struct ImpressionsInput: Codable, Sendable, Hashable {
     public var person: String?
     public var room: String?
+    public var topic: String?
     public var askedBy: String?
-    public init(person: String? = nil, room: String? = nil, askedBy: String? = nil) {
+    public init(person: String? = nil, room: String? = nil, topic: String? = nil, askedBy: String? = nil) {
         self.person = person
         self.room = room
+        self.topic = topic
         self.askedBy = askedBy
     }
 }
@@ -2726,8 +2728,10 @@ public struct ImpressionsIntent: AppIntent {
 
     @Parameter(title: "Person", description: "the friend id the impressions are about")
     public var person: String?
-    @Parameter(title: "Room", description: "the room id the impressions are about")
+    @Parameter(title: "Room", description: "the room id the impressions are about; with person, both")
     public var room: String?
+    @Parameter(title: "Topic", description: "only what is about this, in a word or two: email, food")
+    public var topic: String?
     @Parameter(title: "Asked by", description: "who is asking, when it is a person (friend id or provider:externalId); omit when you are asking yourself")
     public var askedBy: String?
 
@@ -2737,11 +2741,12 @@ public struct ImpressionsIntent: AppIntent {
         self.init()
         self.person = input.person
         self.room = input.room
+        self.topic = input.topic
         self.askedBy = input.askedBy
     }
 
     public var input: ImpressionsInput {
-        ImpressionsInput(person: person, room: room, askedBy: askedBy)
+        ImpressionsInput(person: person, room: room, topic: topic, askedBy: askedBy)
     }
 
     @MainActor
@@ -2824,6 +2829,7 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var room: String?
     public var text: String
     public var kind: CorrectKindValue?
+    public var topic: String?
     public var replaces: String?
     public var version: String?
     public var askedBy: String?
@@ -2831,11 +2837,12 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var secret: Bool?
     public var from: String?
     public var until: String?
-    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, replaces: String? = nil, version: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, topic: String? = nil, replaces: String? = nil, version: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
         self.person = person
         self.room = room
         self.text = text
         self.kind = kind
+        self.topic = topic
         self.replaces = replaces
         self.version = version
         self.askedBy = askedBy
@@ -2901,6 +2908,8 @@ public struct CorrectIntent: AppIntent {
     public var text: String
     @Parameter(title: "Kind", description: "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)")
     public var kind: CorrectKindValue?
+    @Parameter(title: "Topic", description: "what it is about, in a word or two: email, food (default: the replaced one's)")
+    public var topic: String?
     @Parameter(title: "Replaces", description: "the id of the impression they are correcting")
     public var replaces: String?
     @Parameter(title: "Version", description: "the version read with replaces, required after two copies reword the same impression")
@@ -2924,6 +2933,7 @@ public struct CorrectIntent: AppIntent {
         self.room = input.room
         self.text = input.text
         self.kind = input.kind
+        self.topic = input.topic
         self.replaces = input.replaces
         self.version = input.version
         self.askedBy = input.askedBy
@@ -2934,7 +2944,7 @@ public struct CorrectIntent: AppIntent {
     }
 
     public var input: CorrectInput {
-        CorrectInput(person: person, room: room, text: text, kind: kind, replaces: replaces, version: version, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
+        CorrectInput(person: person, room: room, text: text, kind: kind, topic: topic, replaces: replaces, version: version, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
     }
 
     @MainActor
