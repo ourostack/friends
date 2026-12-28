@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
-  FileLivingStore, accumulateFriendTokens, applyFriendNote, correctImpression, forget, linkExternalId, perceive,
+  FileLivingStore, FriendResolver, accumulateFriendTokens, applyFriendNote, correctImpression, forget, linkExternalId, perceive,
   recordRelationshipOutcome, reflect, restate, setFriendAccess, setFriendTrust, unlinkExternalId,
 } from "../index"
 import type { FriendRecord, Impression, ObserveEvent } from "../index"
@@ -18,6 +18,7 @@ import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { dispatchTool } from "../mcp/dispatch"
 import { FileFriendStore } from "../store-file"
+import { MAX_IMPORTED_OUTCOMES_PER_PEER } from "../share"
 
 // Every sync here is some twenty git commands.
 vi.setConfig({ testTimeout: 60_000 })
@@ -322,10 +323,21 @@ describe("one friend's record on two copies", () => {
       expect((await copy.friends.listAll())[0].externalIds.map((id) => id.tenantId).sort()).toEqual(["one", "two"])
       expect((await copy.friends.findByExternalId("aad", "p", "two"))?.id).toBe("pat")
     }
+    const before = readFileSync(a.file("pat.json"), "utf8")
+    const sender = new FriendResolver(a.friends, { provider: "github", externalId: "old", displayName: "New sender", channel: "cli" })
+    await expect(sender.resolve()).rejects.toThrow(/unlinked/)
+    await a.friends.put("alex", { ...await pat(a), id: "alex", name: "Alex", externalIds: [], trustLevel: "stranger" })
+    await expect(a.friends.claimExternalId({ target: { kind: "link", friendId: "alex" }, externalId: old })).rejects.toThrow(/unlinked/)
+    await expect(save(a, { externalIds: [...(await pat(a)).externalIds, old] })).rejects.toThrow(/unlinked/)
+    expect(readFileSync(a.file("pat.json"), "utf8")).toBe(before)
+    expect(await a.friends.findByExternalId("github", "old")).toBeNull()
     await a.friends.claimExternalId({ target, externalId: { ...old, externalId: "other" } })
     expect(await a.friends.findByExternalId("github", "old")).toBeNull()
     await a.friends.claimExternalId({ target, externalId: old })
     expect((await a.friends.findByExternalId("github", "old"))?.id).toBe("pat")
+    await unlinkExternalId(a.friends, "pat", old)
+    expect(await linkExternalId(a.friends, "pat", old)).toMatchObject({ status: "linked" })
+    expect((await a.open().friends.findByExternalId("github", "old"))?.id).toBe("pat")
   })
 
   it("takes the lower standing, keeps revocation and rejects a pre-merge write, even after many other edits", async () => {
@@ -401,6 +413,33 @@ describe("one friend's record on two copies", () => {
     expect(agent.sharedMissions.sort()).toEqual(["one", "shared", "two"])
     expect(agent.familiarity).toEqual(2)
     expect(await pat(a)).toEqual(await pat(b))
+  })
+
+  it("keeps one version per peer, mission and timestamp when imports arrive at different times", async () => {
+    const entry = (by: string, minutes: number, timestamp = at(0)) => ({
+      missionId: "trip", result: "success" as const, timestamp, assertedBy: { agentId: by }, importedAt: at(minutes),
+    })
+    await save(a, { importedOutcomes: { peer: [entry("peer", 1), entry("peer", 3, at(2))], other: [entry("other", 1)] } })
+    await save(b, { importedOutcomes: { peer: [{ ...entry("peer", 4), note: "corrected" }] } })
+    expect(sync(a, b)).toEqual([])
+    const raw = readFileSync(a.file("pat.json"), "utf8")
+    const expected = { peer: [entry("peer", 3, at(2)), { ...entry("peer", 4), note: "corrected" }], other: [entry("other", 1)] }
+    for (const copy of [a, b]) expect((await pat(copy)).importedOutcomes).toEqual(expected)
+    await note(a, "drink", "tea")
+    writeFileSync(a.file("pat.json"), raw + readFileSync(a.file("pat.json"), "utf8"))
+    expect((await pat(a)).importedOutcomes).toEqual(expected)
+  })
+
+  it("caps a merged peer's imported outcomes without evicting another peer's entries", async () => {
+    const make = (start: number, length: number, by: string) => Array.from({ length }, (_, index) => ({
+      missionId: `trip-${start + index}`, timestamp: at(0), result: "partial" as const, importedAt: at(start + index), assertedBy: { agentId: by },
+    }))
+    const half = MAX_IMPORTED_OUTCOMES_PER_PEER / 2
+    await save(a, { importedOutcomes: { peer: make(0, half + 2, "peer"), other: make(0, 1, "other") } })
+    await save(b, { importedOutcomes: { peer: make(half + 2, half, "peer") } })
+    expect(sync(b, a)).toEqual([])
+    const expected = { peer: make(2, MAX_IMPORTED_OUTCOMES_PER_PEER, "peer"), other: make(0, 1, "other") }
+    for (const copy of [a, b]) expect((await pat(copy)).importedOutcomes).toEqual(expected)
   })
 
   it("keeps imported facts separate from local facts and refuses a disputed delegation", async () => {

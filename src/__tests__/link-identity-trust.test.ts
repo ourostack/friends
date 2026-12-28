@@ -135,6 +135,25 @@ describe("linkExternalId never raises trust (audit finding 7)", () => {
     expect(store.records.has("theo")).toBe(false)
   })
 
+  it("retains both retirement histories when folding an orphan into the target", async () => {
+    const store = new MemoryStore([
+      owner({ trustLevel: "stranger", retiredDids: { "did:a": "did:b" } }),
+      person({ id: "target", retiredDids: { "did:b": "did:c" } }),
+    ])
+    const result = await linkExternalId(store, "target", theoTelegram)
+    expect(result.status).toBe("merged")
+    expect((await store.get("target"))?.retiredDids).toEqual({ "did:a": "did:b", "did:b": "did:c" })
+    expect(await store.get("theo")).toBeNull()
+  })
+
+  it.each([{ "did:a": "did:other" }, { "did:b": "did:a" }])("leaves both records alone when retirement histories conflict: %j", async (retiredDids) => {
+    const original = owner({ trustLevel: "stranger", retiredDids: { "did:a": "did:b" } })
+    const target = person({ id: "target", retiredDids })
+    const store = new MemoryStore([original, target])
+    expect(await linkExternalId(store, "target", theoTelegram)).toMatchObject({ ok: false, status: "conflict_requires_operator" })
+    expect(await store.listAll()).toEqual([original, target])
+  })
+
   it("loses nothing when the write of the merged target fails: the orphan is still there", async () => {
     const store = new MemoryStore([owner({ trustLevel: "stranger" }), person({ id: "t", name: "Target" })])
     store.failPutFor = "t"

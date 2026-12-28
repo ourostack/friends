@@ -377,6 +377,8 @@ export async function importProfileShare(
 /** One peer may hold at most this many shared outcomes on a record; the oldest go first. */
 export const MAX_IMPORTED_OUTCOMES_PER_PEER = 256
 
+export const importedOutcomeKey = (by: string, outcome: ImportedOutcome) => JSON.stringify([by, outcome.missionId, outcome.timestamp])
+
 const OUTCOME_RESULTS: ReadonlySet<string> = new Set(["success", "partial", "failed"])
 
 /** The envelope's outcomes that are well formed, stamped with who asserted them. */
@@ -404,10 +406,10 @@ function mergeImportedOutcomes(
 ): FriendRecord["importedOutcomes"] {
   if (incoming.length === 0) return record.importedOutcomes
   const existing = record.importedOutcomes ?? {}
-  const sameOutcome = (a: ImportedOutcome, b: ImportedOutcome) => a.missionId === b.missionId && a.timestamp === b.timestamp
+  const replaced = new Set(incoming.map((outcome) => importedOutcomeKey(fromAgentId, outcome)))
   const slot = Object.hasOwn(existing, fromAgentId) ? existing[fromAgentId] : []
   const kept = (Array.isArray(slot) ? slot : []).filter(
-    (have) => !!have && typeof have === "object" && typeof have.missionId === "string" && !incoming.some((next) => sameOutcome(have, next)),
+    (have) => !!have && typeof have === "object" && typeof have.missionId === "string" && !replaced.has(importedOutcomeKey(fromAgentId, have)),
   )
   const merged = [...kept, ...incoming].slice(-MAX_IMPORTED_OUTCOMES_PER_PEER)
   return { ...existing, [fromAgentId]: merged }

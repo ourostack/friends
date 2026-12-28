@@ -99,6 +99,13 @@ describe("FileFriendStore", () => {
     const next = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:next": "did:current" } })
     writeFileSync(file, `${next}\n${retired}`)
     expect((await s.get("pat"))?.retiredDids).toEqual({ "did:old": "did:next", "did:next": "did:current" })
+    const cycle = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:next": "did:old" } })
+    for (const text of [`${retired}\n${cycle}`, `${cycle}\n${retired}`]) {
+      writeFileSync(file, text)
+      await expect(s.get("pat")).rejects.toThrow(/cycle/)
+      await expect(s.put("pat", makeRecord({ id: "pat" }))).rejects.toThrow(/cycle/)
+      expect(readFileSync(file, "utf8")).toBe(text)
+    }
     const conflict = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:old": "did:other" } })
     for (const lines of [[retired, conflict], [conflict, retired]]) {
       writeFileSync(file, lines.join("\n"))
@@ -123,6 +130,20 @@ describe("FileFriendStore", () => {
       await expect(s.get("rec-1")).rejects.toThrow(/retired DID/)
       await expect(s.put("rec-1", makeRecord())).rejects.toThrow(/retired DID/)
     }
+  })
+
+  it.each([
+    { "did:c": " did:c " },
+    { " did:a": "did:b" },
+    { "did:b": "did:a" },
+    { "did:b": "did:c", "did:c": "did:a" },
+  ])("rejects padded and cyclic retirements before writing: %j", async (retiredDids) => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    await s.put("rec-1", makeRecord({ retiredDids: { "did:a": "did:b" } }))
+    const before = readFileSync(file, "utf8")
+    await expect(s.put("rec-1", makeRecord({ retiredDids }))).rejects.toThrow(/retired DID/)
+    expect(readFileSync(file, "utf8")).toBe(before)
   })
 
   it("rejects duplicate fields from a legacy union instead of accepting the last trust or note", async () => {
@@ -261,6 +282,19 @@ describe("FileFriendStore", () => {
       await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
       expect((await s.get("rec-1"))?.id).toBe("rec-1")
     }
+  })
+
+  it("keeps a fresh sender separate after an unlink and refuses to relink the old record through create", async () => {
+    const { store: s } = store(true)
+    const sender = new FriendResolver(s, { provider: "github", externalId: "old", displayName: "New sender", channel: "cli" })
+    const handle = { provider: "github" as const, externalId: "old", linkedAt: makeRecord().createdAt }
+    await s.put("rec-1", makeRecord({ trustLevel: "family", externalIds: [handle] }))
+    await unlinkExternalId(s, "rec-1", handle)
+    await expect(s.claimExternalId({ target: { kind: "create", record: { id: "rec-1", name: "Jordan" } }, externalId: handle })).rejects.toThrow(/unlinked/)
+    const { friend } = await sender.resolve()
+    expect(friend.id).not.toBe("rec-1")
+    expect(friend.trustLevel).toBe("stranger")
+    expect((await s.get("rec-1"))?.externalIds).toEqual([])
   })
 
   it("allows a revocation and an unlink when an over-budget record gets its handle from a pending claim", async () => {

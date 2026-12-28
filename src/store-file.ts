@@ -283,7 +283,8 @@ export class FileFriendStore implements ExternalIdClaimStore {
       if (this.shared && !journal) {
         // A durable pending claim is itself visible on reads. Check capacity before making that promise.
         const externalIds = [...requestedTarget.externalIds, input.externalId]
-        await this.sharedSnapshot({ ...requestedTarget, externalIds, recordGeneration: requestedTarget.recordGeneration! + 1 }, stored, {})
+        await this.sharedSnapshot({ ...requestedTarget, externalIds, recordGeneration: requestedTarget.recordGeneration! + 1 }, stored,
+          { relinked: input.target.kind === "link" ? input.externalId : undefined })
       }
       const pending = journal ?? await this.createOrReadPendingClaim(input, requestedTarget)
       phase = "journal_durable"
@@ -291,8 +292,9 @@ export class FileFriendStore implements ExternalIdClaimStore {
       if (!pendingTarget) {
         return this.emitClaimResult(input, { ok: false, status: "not_found" })
       }
+      const relink = input.target.kind === "link" && input.target.friendId === pendingTarget.id
       const updated = await withRecordLock(path.join(this.friendsPath, `${pendingTarget.id}.json`), () =>
-        this.reconcileClaimedExternalIds(pendingTarget, pending.externalId))
+        this.reconcileClaimedExternalIds(pendingTarget, pending.externalId, relink))
       phase = "friend_durable"
       await this.commitClaimIndex(pending)
       phase = "committed"
@@ -935,12 +937,15 @@ export class FileFriendStore implements ExternalIdClaimStore {
     return claims
   }
 
-  private async reconcileClaimedExternalIds(target: FriendRecord, requested: ExternalId): Promise<FriendRecord> {
+  private async reconcileClaimedExternalIds(target: FriendRecord, requested: ExternalId, relink: boolean): Promise<FriendRecord> {
     for (let attempt = 0; attempt < 32; attempt += 1) {
       const existing = await this.getExact(target.id, false)
       const current = existing ?? target
       if (current.recordIncarnation !== target.recordIncarnation) {
         throw new Error("external identity claim target incarnation changed during commit")
+      }
+      if (!relink && existing && wasUnlinked(existing, requested)) {
+        throw new UnresolvedIdentityError("this identity was unlinked; explicitly link it to the intended friend")
       }
       const file = path.join(this.friendsPath, `${target.id}.json`)
       const include = (claim: ExternalIdClaimJournal) => !existing || !wasUnlinked(existing, claim.externalId) || identityKey(claim.externalId) === identityKey(requested)
@@ -957,7 +962,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
         recordGeneration: current.recordGeneration! + 1,
         updatedAt: new Date().toISOString(),
       })
-      await this.writeJson(file, updated, existing)
+      await this.writeJson(file, updated, existing, { relinked: relink ? requested : undefined })
       const verified = await this.getExact(updated.id)
       const latestClaims = (await this.readAllClaimsForTarget(updated.id, updated.recordIncarnation!)).filter(include)
       if (verified && latestClaims.every((claim) => verified.externalIds.some((candidate) => identityKey(candidate) === identityKey(claim.externalId)))) {

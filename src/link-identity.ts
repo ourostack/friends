@@ -9,6 +9,7 @@
 // holding a capability profile, delegation grant or active admission is refused
 // (`conflict_requires_operator`). A missing friend is a normal `not_found` result.
 import { retryOnStale } from "./record-update"
+import { combineRetirements } from "./friend-join"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { ExternalId, FriendRecord, IdentityProvider } from "./types"
@@ -158,8 +159,10 @@ export async function linkExternalId(
 
   // The target keeps its own trust. Write the merged target BEFORE deleting the
   // orphans, so a failure between the two steps leaves both records, not neither.
-  const updated: FriendRecord = { ...current, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  const history = combineRetirements([current, ...orphans])
+  if (history instanceof Error) return { ok: false, status: "conflict_requires_operator", message: history.message }
+  const updated: FriendRecord = { ...current, ...history, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, relinked: linked })
   for (const orphan of orphans) await store.delete(orphan.id)
 
   return { ok: true, status: orphans.length > 0 ? "merged" : "linked", record: updated }

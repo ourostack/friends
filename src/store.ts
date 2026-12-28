@@ -31,6 +31,8 @@ export interface PutOptions {
   usageId?: string
   /** An explicit unlink must also retire a claim that returns from another copy. */
   unlinked?: ExternalId
+  /** Only a deliberate link to this record may supersede an earlier unlink. */
+  relinked?: ExternalId
   /** An explicit decision counts even when it reaffirms the current standing. */
   accessDecision?: boolean
 }

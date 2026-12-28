@@ -2,7 +2,8 @@
 // read after a merge. Only the store sees _sync; an ordinary put must carry forward the version it read from disk.
 import { isDeepStrictEqual } from "node:util"
 import { shortHash } from "./living/join"
-import { AlreadyCounted } from "./store"
+import { AlreadyCounted, UnresolvedIdentityError } from "./store"
+import { importedOutcomeKey, MAX_IMPORTED_OUTCOMES_PER_PEER } from "./share"
 import type { PutOptions } from "./store"
 import type { AgentMeta, ExternalId, FriendRecord, ImportedNote, ImportedOutcome } from "./types"
 import { TRUST_RANK } from "./trust-mutation"
@@ -31,18 +32,37 @@ const byValue = (a: unknown, b: unknown) => rank(JSON.stringify(a), JSON.stringi
 const index = <T>(items: T[], key: (item: T) => string): Record<string, T> => Object.fromEntries(items.map((item) => [key(item), item]))
 
 /** A known retirement cannot be undone by a copy that hasn't followed the key change yet. */
-export function retirementHistory(...records: FriendRecord[]): Pick<FriendRecord, "retiredDids"> {
+export function combineRetirements(records: FriendRecord[]): Pick<FriendRecord, "retiredDids"> | Error {
   const next = new Map<string, string>()
   for (const { retiredDids } of records) {
     if (retiredDids === undefined) continue
-    if (!object(retiredDids)) throw new Error("invalid retired DID history")
+    if (!object(retiredDids)) return new Error("invalid retired DID history")
     for (const [old, successor] of Object.entries(retiredDids)) {
-      if (!old.trim() || typeof successor !== "string" || !successor.trim() || old === successor) throw new Error("invalid retired DID entry")
-      if (next.has(old) && next.get(old) !== successor) throw new Error("conflicting successors for a retired DID; verify the peer's key history")
+      if (!old || old.trim() !== old || typeof successor !== "string" || !successor || successor.trim() !== successor) {
+        return new Error("invalid retired DID entry")
+      }
+      if (next.has(old) && next.get(old) !== successor) return new Error("conflicting successors for a retired DID; verify the peer's key history")
       next.set(old, successor)
     }
   }
+  const checked = new Set<string>()
+  for (const old of next.keys()) {
+    const path = new Set<string>()
+    let did: string | undefined = old
+    while (did !== undefined && !checked.has(did)) {
+      if (path.has(did)) return new Error("cycle in retired DID history; verify the peer's key history")
+      path.add(did)
+      did = next.get(did)
+    }
+    for (const seen of path) checked.add(seen)
+  }
   return next.size ? { retiredDids: Object.fromEntries([...next].sort(([a], [b]) => rank(a, b))) } : {}
+}
+
+export function retirementHistory(...records: FriendRecord[]): Pick<FriendRecord, "retiredDids"> {
+  const history = combineRetirements(records)
+  if (history instanceof Error) throw history
+  return history
 }
 
 function access(r: FriendRecord) {
@@ -124,7 +144,7 @@ function entries(r: FriendRecord) {
     missions: index(sharedMissions, (m) => m),
     outcomes: index(outcomes, (o) => JSON.stringify(o)),
     importedNotes: index(importedNotes, ({ by, key }) => JSON.stringify([by, key])),
-    importedOutcomes: index(importedOutcomes, ({ by, outcome }) => JSON.stringify([by, outcome])),
+    importedOutcomes: index(importedOutcomes, ({ by, outcome }) => importedOutcomeKey(by, outcome)),
     importedExternalIds: index(r.importedExternalIds ?? [], (id) => JSON.stringify(id)),
   }
 }
@@ -174,7 +194,15 @@ export function changedFriend(previous: StoredFriend | null, next: FriendRecord,
       clock[copy] = own.writes
     }
   }
-  if (sync.unlinked) sync.unlinked = sync.unlinked.filter((key) => !next.externalIds.some((id) => linkKey(id) === key))
+  if (sync.unlinked) {
+    const relink = options.relinked && linkKey(options.relinked)
+    for (const id of next.externalIds) {
+      const key = linkKey(id)
+      if (!sync.unlinked.includes(key)) continue
+      if (key !== relink) throw new UnresolvedIdentityError("this identity was unlinked; explicitly link it to the intended friend")
+      sync.unlinked = sync.unlinked.filter((removed) => removed !== key)
+    }
+  }
   return { ...next, _sync: sync }
 }
 
@@ -259,7 +287,12 @@ function join(rows: Snapshot[]): Snapshot {
   const importedNotes: Record<string, Record<string, ImportedNote>> = Object.create(null)
   const importedOutcomes: Record<string, ImportedOutcome[]> = Object.create(null)
   for (const { by, key, note } of Object.values(table("importedNotes", (t) => t.importedNotes))) (importedNotes[by] ??= Object.create(null))[key] = note
-  for (const { by, outcome } of Object.values(table("importedOutcomes", (t) => t.importedOutcomes))) (importedOutcomes[by] ??= []).push(outcome)
+  const outcomes = table("importedOutcomes", (t) => t.importedOutcomes, (choices) =>
+    [choices.sort((a, b) => rank(b.outcome.importedAt, a.outcome.importedAt))[0]])
+  for (const { by, outcome } of Object.values(outcomes)) (importedOutcomes[by] ??= []).push(outcome)
+  for (const [by, slot] of Object.entries(importedOutcomes)) {
+    importedOutcomes[by] = slot.sort((a, b) => rank(a.importedAt, b.importedAt)).slice(-MAX_IMPORTED_OUTCOMES_PER_PEER)
+  }
   const importedExternalIds = Object.values(table("importedExternalIds", (t) => t.importedExternalIds))
   return {
     ...rows[0], _sync: sync,
