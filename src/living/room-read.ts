@@ -165,11 +165,13 @@ export interface Turn {
   speak?: Verdict
 }
 
-/** Two people trading the last three messages within ten minutes, without the agent. */
-function midExchange(messages: readonly Observation[]): [string, string] | undefined {
+const EXCHANGE = 10 * 60 * 1000
+
+/** Two people trading the last three messages within ten minutes, without the agent, and not yet ten minutes ago. */
+function midExchange(messages: readonly Observation[], now: Date): [string, string] | undefined {
   const [a, b, c] = messages.slice(-3)
   if (!c || [a, b, c].some((o) => o.from === AGENT)) return undefined
-  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > 10 * 60 * 1000) return undefined
+  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > EXCHANGE || now.getTime() - Date.parse(c.at) > EXCHANGE) return undefined
   return [b.from, c.from]
 }
 
@@ -197,7 +199,7 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
   const addressed = last.from === AGENT ? undefined : addressing(last, log, selfName, kind)
   const replied = target(last, log)
   const to = last.to ?? (replied ? [replied.from] : [])
-  const pair = midExchange(messages)
+  const pair = midExchange(messages, now)
   const share = tempo(log, now).share
   const speak: Verdict =
     owed.length > 0
