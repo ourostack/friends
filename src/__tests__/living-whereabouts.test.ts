@@ -344,8 +344,8 @@ describe("reflect learns where people are, who they are to each other, and limit
       now: after(NOW, 1),
       proposals: [
         { op: "add", about: { person: "theo" }, kind: "whereabouts", text: "in Ireland", until: "2026-12-23", from: "2026-12-18", evidence: ev("o1") },
-        { op: "add", about: { person: "vera" }, kind: "relation", with: "theo", text: "Theo's sister; has his spare key", evidence: ev("o1") },
-        { op: "add", about: { person: "vera" }, kind: "limit", text: "Don't text Vera", evidence: ev("o1") },
+        { op: "add", about: { person: "vera" }, kind: "relation", with: "theo", text: "Theo's sister; has his spare key", until: "2026-12-32", evidence: ev("o1") },
+        { op: "add", about: { person: "vera" }, kind: "limit", text: "Don't text Vera", until: "2026-12-22", evidence: ev("o1") },
         { op: "add", about: { person: "vera" }, kind: "limit", text: "Vera is unavailable", evidence: ev("o1") },
         { op: "add", about: { person: "vera" }, kind: "relation", text: "someone's sister", evidence: ev("o1") },
         { op: "add", about: { room: DM }, kind: "whereabouts", text: "Leeds", evidence: ev("o1") },
@@ -368,7 +368,9 @@ describe("reflect learns where people are, who they are to each other, and limit
       ["relation", "theo", "stated", 1],
       ["limit", "theo", "stated", 0],
     ])
-    expect((await living.getImpressions({ person: "theo" }))[0]).toMatchObject({ validFrom: "2026-12-18T00:00:00.000Z", validUntil: "2026-12-23T00:00:00.000Z", source: "said" })
+    // The last day they gave still counts.
+    expect(vera[1].validUntil).toBe("2026-12-23T00:00:00.000Z")
+    expect((await living.getImpressions({ person: "theo" }))[0]).toMatchObject({ validFrom: "2026-12-18T00:00:00.000Z", validUntil: "2026-12-24T00:00:00.000Z", source: "said" })
   })
 })
 

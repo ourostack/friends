@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.71",
+      "changes": [
+        "A limit, or where someone is, that reflect saves with a day as its end now holds through that day (#937). Before, it ended as that day began, so \"please don't ask before the 30th\" stopped holding a day early. correct already kept the whole day."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.70",
       "changes": [
         "An answer now counts as an answer when it names the agent or comes in a 1:1, without needing a reply marker (#937). Before, perceive called those messages unanswered and, after two, told the agent to speak less.",
