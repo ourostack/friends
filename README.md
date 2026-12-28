@@ -491,7 +491,7 @@ Trust is **assigned, not guessed**:
   Send the complete current roster (excluding the agent itself), including `participants: []` for an empty room,
   whenever it changes and before `perceive`. This requires a rooms-and-impressions store. It
   creates no friend records and changes no trust: `perceive` looks each member up when it runs, and shows someone
-  with no record as a stranger by `displayName`. `perceive` treats that roster as authoritative,
+  with no record as a stranger by `displayName`, or by `externalId` without one. `perceive` treats that roster as authoritative,
   says when Friends holds no recent message from a member, and shows nonmembers in whereabouts only when
   named in recent messages or connected to an open follow-up for the room. Without `replaceMembers`, the
   existing additive, trust-promoting behavior remains.

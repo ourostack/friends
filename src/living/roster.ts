@@ -1,6 +1,7 @@
 // A room's roster: everyone the harness says is in it, whether or not they have spoken. It is kept as the harness's own
 // handles and makes no friend records, so it never decides who anyone is or how far they are trusted.
 import { emitNervesEvent } from "../observability"
+import { AmbiguousIdentityError } from "../store"
 import type { FriendStore } from "../store"
 import type { FriendRecord } from "../types"
 import type { LivingStore } from "./store"
@@ -27,10 +28,13 @@ export interface RosterParty {
   member: RosterMember
 }
 
-/** Everyone on a roster, by friend id, or by handle for someone with no friend record. */
+/** Everyone on a roster, by friend id, or by handle for someone with no friend record or whose handle two records hold. */
 export async function rosterParties(friends: FriendStore, members: readonly RosterMember[]): Promise<Map<PartyRef, RosterParty>> {
   const found = await Promise.all(members.map(async (member): Promise<[PartyRef, RosterParty]> => {
-    const friend = await friends.findByExternalId(member.provider, member.externalId)
+    const friend = await friends.findByExternalId(member.provider, member.externalId).catch((error: unknown) => {
+      if (error instanceof AmbiguousIdentityError) return null
+      throw error
+    })
     return [friend?.id ?? `${member.provider}:${member.externalId}`, { friend, member }]
   }))
   return new Map(found)

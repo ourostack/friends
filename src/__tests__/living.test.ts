@@ -34,6 +34,7 @@ import {
 import { observe } from "./_told"
 import { FriendResolver } from "../resolver"
 import { replaceRoster } from "../living/roster"
+import { AmbiguousIdentityError } from "../store"
 import type { FriendRecord, FriendStore, Impression, ObserveEvent } from "../index"
 import { dispatchTool } from "../mcp/dispatch"
 import { newImpression } from "../living/impressions"
@@ -164,6 +165,32 @@ describe("authoritative group roster", () => {
     if (!picture.ok) throw new Error("not ok")
     expect(picture.members[0]).toMatchObject({ name: "New", lastSpokeAt: at(0) })
     expect(picture.text).toContain("New wrote to you")
+  })
+
+  it("keeps an old message under its handle when the handle has gone to someone else", async () => {
+    await say([{ type: "message", from: "imessage-handle:+1old", to: ["agent"], text: "can you help?", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1old", linkedAt: at(1) }] }))
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1old" }], T0)
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(2)) })
+    if (!picture.ok) throw new Error("not ok")
+    expect(picture.members).toMatchObject([{ party: "lee", name: "Lee" }])
+    expect(picture.members[0].lastSpokeAt).toBeUndefined()
+    expect(picture.text).not.toMatch(/Lee (asked|wrote)/)
+    expect(picture.text).not.toContain("no recent message")
+  })
+
+  it("shows someone whose handle two records hold as a stranger, and reports any other failed lookup", async () => {
+    await replaceRoster(living, ROOM, [{ provider: "imessage-handle", externalId: "+1juno", displayName: "Juno B" }, { provider: "imessage-handle", externalId: "+1theo" }], T0)
+    const find = friends.findByExternalId.bind(friends)
+    let failure: Error = new AmbiguousIdentityError()
+    friends.findByExternalId = async (provider, externalId) => {
+      if (externalId === "+1juno") throw failure
+      return find(provider, externalId)
+    }
+    const picture = await perceive(friends, living, { room: ROOM, now: new Date(at(1)) })
+    expect(picture.ok && picture.members.map(({ name, trust }) => [name, trust])).toEqual([["Juno B", "stranger"], ["Theo", "family"]])
+    failure = new Error("disk unavailable")
+    await expect(perceive(friends, living, { room: ROOM })).rejects.toThrow("disk unavailable")
   })
 
   it("starts a room nobody has spoken in, showing people and agents it has not met as strangers", async () => {

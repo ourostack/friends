@@ -9,7 +9,7 @@ import { capStructuredRecordString } from "./util/cap-string"
 import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
 import { isSafeRecordId } from "./util/safe-id"
-import { StaleRecordError } from "./store"
+import { AmbiguousIdentityError, StaleRecordError } from "./store"
 import type {
   PutOptions,
   ExternalIdClaimInput,
@@ -217,7 +217,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
         matches.push(record)
       }
     }
-    if (matches.length > 1) throw new Error("external identity is ambiguously bound to multiple friends")
+    if (matches.length > 1) throw new AmbiguousIdentityError()
     return matches[0] ?? null
   }
 
@@ -508,7 +508,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
       candidate.externalId === externalId &&
       candidate.tenantId === tenantId,
     ))
-    if (matches.length > 1) throw new Error("external identity is ambiguously bound to multiple friends")
+    if (matches.length > 1) throw new AmbiguousIdentityError()
     return matches[0] ?? null
   }
 
