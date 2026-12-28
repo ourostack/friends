@@ -584,6 +584,20 @@ describe("a follow-up that was overtaken (#1065)", () => {
     expect(asked[0].prompt).toContain("# Follow-ups before you answer")
   })
 
+  it("revisits already reflected messages in a deep pass to settle an open follow-up", async () => {
+    const audition = await followUp("Ask how the audition went")
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    await tell({ type: "message", from: "juno", text: "the play is cancelled, no auditions", at: at(9) })
+    await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)
+    const before = await living.getRoom(ROOM)
+    const { think, asked } = lane([{ op: "end", impressions: [audition.id], evidence: ev("o5") }])
+    expect(await reflect(friends, living, { depth: "deep", now: T0 }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [], unreflected: 0 })
+    expect(asked[0].prompt).toContain("# Previously reflected observations for checking open follow-ups only")
+    expect(asked[0].prompt).toContain("the play is cancelled, no auditions")
+    expect((await living.getRoom(ROOM))?.lastReflectedAt).toBe(before?.lastReflectedAt)
+    expect((await closed(audition.id)).overtakenBy).toBe("o5")
+  })
+
   it("stays open when it came up again since, or what is cited says nothing", async () => {
     const audition = await followUp("Ask how the audition went")
     await tell({ type: "message", from: "juno", text: "cancelled", at: at(9) }, { type: "message", from: "theo", text: "it's back on", at: at(10) }, { type: "rest", from: "agent", at: at(11) })

@@ -79,6 +79,7 @@ export type ReflectResult =
 const QUICK_OBSERVATIONS = 120
 const DEEP_OBSERVATIONS = 400
 const DEEP_IMPRESSIONS = 300
+const DEEP_FOLLOW_UP_HISTORY = 100
 
 /** Room for a pass's thinking and its answer; the harness lowers it to what its model can write. Measured 2026-12-23
  * (#980): a real quick brief needed about 1,400 tokens for the answer alone, and thinking counts too. Set by an agent
@@ -286,6 +287,15 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   const impressions: Impression[] = []
   if (depth === "deep") impressions.push(...open.sort((a, b) => Number(b.kind === "limit") - Number(a.kind === "limit")).slice(0, DEEP_IMPRESSIONS))
   else impressions.push(...open.filter((item) => item.kind === "limit" || inBrief(item) || (item.kind === "follow_up" && item.evidence.some((e) => logs.has(e.room)))))
+  const history: string[] = []
+  if (depth === "deep") {
+    const followUps = impressions.filter((item) => item.kind === "follow_up")
+    const candidates = [...logs.values()].flatMap((log) => {
+      const unread = new Set(waitingIn(log).map((o) => o.id))
+      return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id) && followUps.some((item) => item.evidence.some((e) => e.room === log.id) && o.at > lastSaid(item))).map((o) => ({ log, o }))
+    }).sort((a, b) => b.o.at.localeCompare(a.o.at)).slice(0, DEEP_FOLLOW_UP_HISTORY)
+    for (const { log, o } of candidates.reverse()) history.push(`Room ${JSON.stringify(log.id)}: ${await describe(o, nameOf, stillOpen)}`)
+  }
   const aboutWhom = async (about: Subject) => ("person" in about ? `person ${JSON.stringify(about.person)} (${await nameOf(about.person)})` : `room ${JSON.stringify(about.room)}`)
   const known: string[] = []
   const limits: string[] = []
@@ -322,6 +332,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     ...(over.length > 0 ? ["# Already over: end any current impression that rested on the same thing, citing the same words", over.join("\n")] : []),
     "# Observations since the last reflection",
     lines.length > 0 ? lines.join("\n") : "(none)",
+    ...(history.length > 0 ? ["# Previously reflected observations for checking open follow-ups only", "These are not new observations. Use them only to check whether a follow-up was settled, not to add or confirm impressions.", history.join("\n")] : []),
     // Last, where a cheap model still has them in mind, with who set each: "my plans" means nothing without it (#1052).
     ...(limits.length > 0 ? ["# Current limits, which every follow_up keeps to", limits.join("\n")] : []),
     // Last too, since a cheap model otherwise ends only what names the thing that is over (#1059).
@@ -578,6 +589,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
           const settled = evidence.filter((e) => e.quote && e.at > lastSaid(target)).at(-1)
           if (!settled) { reject(`${id} came up again after those words, or they say nothing, so they can't settle it`); continue }
           await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, doneAt: now.toISOString(), overtakenBy: settled.observationId }, [settled]) : item)))
+          justEnded.add(target.id)
           applied.ended += 1
           continue
         }
