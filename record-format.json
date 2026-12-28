@@ -752,6 +752,7 @@
           },
           "lastConfirmedAt": "string",
           "lastContradictedAt?": "string",
+          "lastDueAt?": "string",
           "of?": "string",
           "over?": "string",
           "overtakenBy?": "string",
