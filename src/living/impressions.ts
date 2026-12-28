@@ -661,6 +661,10 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   const drop = new Map<string, Set<string>>()
   const setsLimit = ({ room, observationId }: Evidence) => held.some((limit) => limit.evidence.some((e) => e.room === room && e.observationId === observationId))
   const rooms = await living.listRooms()
+  const person = "person" in input.about ? input.about.person : undefined
+  const handles = new Set(person ? (await friends.get(person))?.externalIds.map(({ provider, externalId }) => `${provider}:${externalId}`) : [])
+  const stayed = new Set<string>()
+  const unseen = new Set<string>()
   // What someone else said that settled a follow-up is their own news, so it stays.
   const settledBy = ({ overtakenBy, about }: Impression, { room, observationId }: Evidence) => {
     const from = observationId === overtakenBy ? rooms.find(({ id }) => id === room)?.observations.find((o) => o.id === observationId)?.from : undefined
@@ -668,17 +672,30 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   }
   for (const evidence of doomed.flatMap((impression) => impression.evidence.filter((e) => !settledBy(impression, e)))) {
     if (setsLimit(evidence)) continue
+    const observation = rooms.find(({ id }) => id === evidence.room)?.observations.find((o) => o.id === evidence.observationId)
+    // What came in under a handle may be from whoever had it before, so it stays and the result says so.
+    if (observation && handles.has(observation.from)) {
+      stayed.add(evidence.room)
+      continue
+    }
+    if (!observation) unseen.add(evidence.observationId)
     drop.set(evidence.room, (drop.get(evidence.room) ?? new Set()).add(evidence.observationId))
   }
   let observations = 0
+  let othersRemoved = 0
+  const underHandle: string[] = []
   const wholeRoom = !input.impression && "room" in input.about ? input.about.room : undefined
   for (const room of rooms) {
+    if (!input.impression || stayed.has(room.id)) {
+      for (const handle of new Set(room.observations.map((o) => o.from).filter((from) => handles.has(from)))) underHandle.push(`${JSON.stringify(handle)} in room ${JSON.stringify(room.id)}`)
+    }
     const ids = drop.get(room.id)
     const gone = (o: { id: string; from: string }) =>
       room.id === wholeRoom || ids?.has(o.id) === true || (!input.impression && "person" in input.about && o.from === input.about.person)
     const removed = room.observations.filter(gone)
     if (removed.length === 0) continue
     observations += removed.length
+    if (person) othersRemoved += removed.filter((o) => o.from !== person && o.from !== AGENT).length
     const removedIds = new Set(removed.map((o) => o.id))
     await scrubEvidence(living, room.id, removedIds)
     /* v8 ignore start -- defensive: the log is only null if the room file is removed between listRooms and this write @preserve */
@@ -705,7 +722,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; other people's messages behind these impressions were removed too: ${othersRemoved}` : "") : "the room's members and their friend records",
   }
 }
 

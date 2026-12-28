@@ -3,11 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.68"
+const expectedVersion = "0.1.0-alpha.69"
 const expectedChanges = [
-  "In a group, perceive can show the complete current roster, including members who have not spoken. The roster creates no friend records and changes no trust (#1087).",
-  "Messages from before a roster arrived stay under the handle that sent them, and a handle found on two records shows that person as a stranger instead of failing the room. findByExternalId throws AmbiguousIdentityError for such a handle, exported beside StaleRecordError.",
-  "Harnesses: call upsert_group with replaceMembers true and the complete participants list before perceive and whenever membership changes. A LivingStore must retain the room roster; update all copies together. Needs Ouro 2.0.12 or later.",
+  "Asking to be forgotten now says what is left (#1091). Messages someone sent before they had a friend record are kept under a handle, which may have been somebody else's then, so forget leaves them. Its reply names each handle and room, and says how to remove them along with everyone else's messages there.",
+  "Forget's reply also counts what else went with the impressions: other people's messages they rested on, and messages this copy no longer has.",
 ]
 
 describe("release metadata", () => {
