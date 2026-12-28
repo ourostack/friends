@@ -129,7 +129,7 @@ const NEVER = /nobody|no one|unavailable|not available|can't be reached|cannot b
 describe("the stopped heater: who can physically get to it", () => {
   it("says Vera is home and reached through Theo, quotes the limit, and never says nobody or unavailable", async () => {
     const limit = await seedFamily()
-    expect(limit.saved).toBe(`Saved: Vera: limit, in Theo's words: "don't call Vera at work" (Theo said, Dec 20). Private to you.`)
+    expect(limit.saved).toBe(`Saved: Vera: limit, in Theo's words: "don't call Vera at work" (Theo said, Dec 20).`)
     await say(DM, "direct", [{ type: "message", from: "theo", to: ["agent"], text: "the heater stopped, I'm in Ireland", at: NOW.toISOString() }])
 
     const p = await picture(DM, after(NOW, 0.05))
@@ -277,7 +277,7 @@ describe("telling the agent about someone else", () => {
 
     const hers = await correctImpression(friends, living, { about: { person: "vera" }, kind: "whereabouts", text: "at the library", askedBy: "vera", now: NOW })
     if (!hers.ok || !("after" in hers)) throw new Error("not saved")
-    expect(hers.saved).toBe("Saved: Vera: at the library (Vera said, just now). Private to you.")
+    expect(hers.saved).toBe("Saved: Vera: at the library (Vera said, just now).")
     expect(await correctImpression(friends, living, { about: { person: "vera" }, text: "home", replaces: hers.after.id, askedBy: "theo" })).toMatchObject({ ok: false, status: "refused" })
 
     const his = await correctImpression(friends, living, { about: { person: "vera" }, kind: "whereabouts", text: "home", askedBy: "theo", now: NOW })
@@ -297,17 +297,17 @@ describe("telling the agent about someone else", () => {
     expect(await correctImpression(friends, living, { about: { person: "vera" }, kind: "limit", text: "x", from: "2026-12-22", until: "2026-12-21" })).toMatchObject({ status: "invalid" })
 
     const own = await correctImpression(friends, living, { about: { person: "vera" }, kind: "relation", text: "Theo's sister", with: "imessage-handle:+1theo", now: NOW })
-    expect(own).toMatchObject({ ok: true, status: "added", after: { with: "theo", basis: "stated" }, saved: "Saved: Vera: Theo's sister (with Theo) (said outright, Dec 21). Private to you." })
+    expect(own).toMatchObject({ ok: true, status: "added", after: { with: "theo", basis: "stated" }, saved: "Saved: Vera: Theo's sister (with Theo) (said outright, Dec 21)." })
     if (!own.ok || !("after" in own)) throw new Error("not saved")
     // Replacing a relation keeps who it is with.
     expect(await correctImpression(friends, living, { about: { person: "vera" }, text: "Theo's younger sister", replaces: own.after.id, now: NOW })).toMatchObject({ after: { with: "theo" } })
 
     const brief = await correctImpression(friends, living, { about: { person: "walt" }, kind: "limit", text: "no calls before noon", until: "2026-12-25", askedBy: "agent", now: NOW })
     expect(await correctImpression(friends, living, { about: { person: "walt" }, kind: "limit", text: "no calls tonight", until: "2026-12-21T23:00:00Z", now: NOW })).toMatchObject({ saved: expect.stringContaining("until Dec 21:") })
-    expect(brief).toMatchObject({ saved: `Saved: Walt: limit, in their words, until Dec 25: "no calls before noon" (said outright, Dec 21). Private to you.` })
+    expect(brief).toMatchObject({ saved: `Saved: Walt: limit, in their words, until Dec 25: "no calls before noon" (said outright, Dec 21).` })
     const room = await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi" }])
     expect(room.ok).toBe(true)
-    expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "theo", now: NOW })).toMatchObject({ ok: true, saved: "Saved: room imessage:family: be brief (Theo said, Dec 21). Private to you." })
+    expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "theo", now: NOW })).toMatchObject({ ok: true, saved: "Saved: room imessage:family: be brief (Theo said, Dec 21)." })
     expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "pat" })).toMatchObject({ status: "refused" })
   })
 

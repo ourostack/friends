@@ -558,7 +558,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   const names = await nameLookup(friends)
   const subjectName = await nameSubject(input.about, names)
   const result = view(stored, now)
-  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, zone)}. ${stored.topic ? `Under ${JSON.stringify(stored.topic)}. ` : ""}Private to you.`
+  const saved = `Saved: ${subjectName}: ${await describeImpression(result, names, now, zone)}.${stored.topic ? ` Under ${JSON.stringify(stored.topic)}.` : ""}`
   return { ok: true, status, ...(replaced ? { before: view(replaced, now) } : {}), after: result, saved }
 }
 
@@ -722,7 +722,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; other people's messages behind these impressions were removed too: ${othersRemoved}` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too; other people's messages, including any that name them, may remain") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (underHandle.length > 0 ? `; and messages this copy keeps under a handle, which may be from whoever had it before: ${underHandle.join(", ")}. To remove them, decide it yourself and call forget with that room and no askedBy: it removes everyone's messages there and what you think of the room, and keeps what you think of its people` : "") + (unseen.size > 0 ? `; messages behind these impressions that this copy's log no longer has, so their sender is unknown: ${unseen.size}, and other copies drop them too` : "") + (othersRemoved ? `; other people's messages behind these impressions were removed too: ${othersRemoved}` : "") : "the room's members and their friend records",
   }
 }
 
