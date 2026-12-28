@@ -752,7 +752,7 @@
     {
       "name": "forget",
       "title": "Forget",
-      "description": "To forget one impression and its observations, pass its id as impression and its version. If stale, choose the intended wording from choices and retry with its id and version. Omit both only to forget everything about the person (their impressions and the messages they sent once they had a friend record; stays names any earlier ones) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "description": "To forget one impression and its observations, pass its id as impression and its version. If stale, choose the intended wording from choices and retry with its id and version. Omit both only to forget everything about the person (their impressions and the messages they sent once they had a friend record; stays names any earlier ones under the handles they have now) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
       "inputSchema": {
         "type": "object",
         "properties": {
