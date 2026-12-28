@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.71"
+const expectedVersion = "0.1.0-alpha.72"
 const expectedChanges = [
-  "A limit, or where someone is, that reflect saves with a day as its end now holds through that day (#937). Before, it ended as that day began, so \"please don't ask before the 30th\" stopped holding a day early. correct already kept the whole day.",
+  "perceive no longer says two people are mid-exchange, and to hold back, once they've been quiet for ten minutes (#937). Before, it went on saying so until somebody else wrote, even a day later.",
 ]
 
 describe("release metadata", () => {

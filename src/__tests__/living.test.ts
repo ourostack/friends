@@ -514,9 +514,11 @@ describe("room reading", () => {
     const log = (events: Partial<Observation>[]): Observation[] =>
       events.map((e, i) => ({ type: "message", id: `o${i + 1}`, at: at(i), ...e }) as Observation)
     const exchange = log([{ from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "theo", text: "c" }])
-    expect(turn(exchange).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["juno", "theo"] })
+    expect(turn(exchange, undefined, "group", new Date(at(12))).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["juno", "theo"] })
+    // Once they've gone quiet, it's over.
+    expect(turn(exchange, undefined, "group", new Date(at(13))).speak).toEqual({ verdict: "may" })
     const slow = log([{ from: "theo", text: "a" }, { from: "juno", text: "b", at: at(30) }, { from: "theo", text: "c", at: at(31) }])
-    expect(turn(slow).speak).toEqual({ verdict: "may" })
+    expect(turn(slow, undefined, "group", new Date(at(32))).speak).toEqual({ verdict: "may" })
 
     // Usually the agent says about 1 in 10 here; lately it has said 8 of the last 20.
     const usual = Array.from({ length: 40 }, (_, i) => ({ from: i % 10 === 0 ? "agent" : i % 2 ? "theo" : "juno", text: "x" }))
