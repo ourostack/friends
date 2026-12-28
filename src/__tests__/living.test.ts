@@ -1112,7 +1112,7 @@ describe("impressions: ask, correct, forget", () => {
     expect(await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })).toMatchObject({ ok: true })
 
     expect(await forget(friends, living, { about: { person: "lee" } })).toMatchObject({
-      ok: true, observations: 1, stays: expect.stringContaining("also removed 1 observation from other people as impression evidence"),
+      ok: true, observations: 1, stays: expect.stringContaining("other people's messages behind these impressions were removed too: 1"),
     })
   })
 })
