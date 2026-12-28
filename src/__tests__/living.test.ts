@@ -1057,6 +1057,37 @@ describe("impressions: ask, correct, forget", () => {
     expect(await forget(friends, living, { about: { room: ROOM } })).toMatchObject({ impressions: 1, observations: 1, stays: "the room's members and their friend records" })
     expect(await forget(friends, living, { about: { room: "group:none" } })).toMatchObject({ impressions: 0, observations: 0 })
   })
+
+  it("reports messages under a reused handle without removing either holder's words", async () => {
+    const handle = "imessage-handle:+1shared"
+    await say([
+      { type: "message", from: handle, text: "earlier holder", at: at(0) },
+      { type: "message", from: handle, text: "before my record", at: at(1) },
+    ], new Date(at(1)))
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(2) }] }))
+    await say([{ type: "message", from: handle, text: "after my record", at: at(3) }], new Date(at(3)))
+
+    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
+    expect(result).toMatchObject({
+      ok: true, observations: 1,
+      stays: expect.stringContaining(`messages remain under ${JSON.stringify(handle)} in room ${JSON.stringify(ROOM)}`),
+    })
+    if (!result.ok) throw new Error(result.message)
+    expect(result.stays).toContain("forget")
+    expect(result.stays).toContain("entire room")
+    expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder", "before my record"])
+  })
+
+  it("keeps an earlier holder's handle-keyed message even when it is impression evidence", async () => {
+    const handle = "imessage-handle:+1shared"
+    await say([{ type: "message", from: handle, text: "earlier holder", at: at(0) }])
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    expect(await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })).toMatchObject({ ok: true })
+
+    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
+    expect(result).toMatchObject({ ok: true, observations: 0, stays: expect.stringContaining(handle) })
+    expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder"])
+  })
 })
 
 describe("keep_up", () => {
