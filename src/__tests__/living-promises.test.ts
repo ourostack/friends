@@ -6,7 +6,7 @@ import { join } from "path"
 
 import { AGENT, FileLivingStore, askImpressions, correctImpression, keepUp, perceive, reflect } from "../index"
 import { newImpression } from "../living/impressions"
-import { versionOf } from "../living/join"
+import { joinImpressions, versionOf } from "../living/join"
 import { agentLanding } from "../living/room-read"
 import { FileFriendStore } from "../store-file"
 import type { FriendRecord, Impression, Observation, Subject } from "../index"
@@ -42,6 +42,12 @@ const propose = async (proposals: unknown[], now = T0) => {
   const r = await reflect(friends, living, { room: ROOM, now, proposals })
   if (!r.ok || r.status !== "reflected") throw new Error(JSON.stringify(r))
   return r
+}
+const inZone = (timeZone: string) => living.updateRoom(ROOM, (room) => ({ ...room!, timeZone }))
+const did = async (at: string, now = new Date(at)) => {
+  const [{ id }] = await saved(HERE)
+  const r = await observe(friends, living, { room: { id: ROOM }, now, events: [{ type: "followed_up", from: "agent", impressionId: id, at }] })
+  return [r.ok && r.closedFollowUps.length, (await saved(HERE))[0].dueAt]
 }
 const saved = (about: Subject) => living.getImpressions(about)
 const picture = async (now = T0, room = ROOM) => {
@@ -100,6 +106,54 @@ describe("what the agent promised", () => {
     expect((await saved(HERE)).find((item) => item.id === remind.id)).toMatchObject({ dueAt: "2027-02-24T00:00:00.000Z", everyDays: 14 })
     await propose([{ ...REMIND, dueAt: "2027-03-03" }], day("2027-02-12"))
     expect((await saved(HERE)).find((item) => item.id === remind.id)).toMatchObject({ dueAt: "2027-03-03T00:00:00.000Z" })
+  })
+
+  it("counts the day where they are, once for each time done, from when it was done", async () => {
+    await inZone("America/Los_Angeles")
+    await propose([{ ...REMIND, everyDays: 1 }])
+    // 8 in the evening of the 30th there is already the 31st in UTC.
+    expect(await did("2026-12-31T04:00:00.000Z")).toEqual([1, "2026-12-31T00:00:00.000Z"])
+    expect(await did("2026-12-31T04:05:00.000Z")).toEqual([0, "2026-12-31T00:00:00.000Z"])
+    expect(await did("2027-01-01T03:00:00.000Z", day("2027-01-05"))).toEqual([1, "2027-01-01T00:00:00.000Z"])
+  })
+
+  it("keeps a time at midnight in UTC apart from a day", async () => {
+    await inZone("America/New_York")
+    await propose([{ ...REMIND, dueAt: "2026-12-30T19:00:00-05:00", everyDays: 1 }])
+    expect((await picture()).text).toContain("(by Dec 30, then every day)")
+    expect((await keepUp(friends, living, { now: T0 })).text).toContain("by 2026-12-30, then every day")
+    expect(await did("2026-12-31T00:05:00.000Z")).toEqual([1, "2027-01-01T00:00:00Z"])
+    await propose([{ ...REMIND, text: "Order clay", dueAt: "2026-12-30T00:00:00.000Z" }])
+    expect((await picture()).text).toContain("(by Dec 30, then every 2 weeks): Order clay")
+  })
+
+  it("is brought forward by newer words", async () => {
+    await propose([REMIND])
+    await observe(friends, living, { room: { id: ROOM }, now: T0, events: [{ type: "message", from: "theo", text: "make it Monday the 28th", at: "2026-12-20T15:30:00.000Z" }] })
+    await propose([{ ...REMIND, dueAt: "2026-12-28", evidence: [{ room: ROOM, observationId: "o3" }] }])
+    expect(await saved(HERE)).toMatchObject([{ saidBy: AGENT, dueAt: "2026-12-28T00:00:00.000Z" }])
+  })
+
+  it("stays called off when another copy had only done it once", () => {
+    const first = newImpression({ about: HERE, kind: "follow_up", text: REMIND.text, basis: "stated", evidence: [], now: T0, extra: { saidBy: AGENT, dueAt: "2026-12-30T00:00:00.000Z", everyDays: 14 } })
+    const moved = { ...first, dueAt: "2027-01-13T00:00:00.000Z", past: [versionOf(first)] }
+    const doneAt = day("2026-12-30").toISOString()
+    const after = (close: Partial<Impression>, change: Partial<Impression> = {}) => joinImpressions([{ ...moved, ...change }, { ...first, doneAt, ...close }]).impressions
+    expect(after({ overtakenBy: "o9" })).toMatchObject([{ dueAt: moved.dueAt, doneAt, overtakenBy: "o9" }])
+    expect(after({ ruledOutBy: "i-9" })).toMatchObject([{ doneAt, ruledOutBy: "i-9" }])
+    for (const [close, change] of [[{}, {}], [{ overtakenBy: "o9" }, { saidAt: doneAt }], [{ overtakenBy: "o9" }, { text: "Remind everyone about the glaze" }]]) {
+      const [open] = after(close, change)
+      expect(open.doneAt).toBeUndefined()
+    }
+  })
+
+  it("needs no date, and two plans keep the one they have", async () => {
+    await propose([{ ...REMIND, dueAt: undefined, everyDays: undefined }])
+    const asked = await askImpressions(friends, living, { about: HERE, now: T0 })
+    expect(asked.ok && asked.summary).toBe("you promised: Remind everyone about the kiln")
+    const plans = [await put(THEO, { kind: "follow_up", text: "Ask about Lisbon", dueAt: "2026-12-25T00:00:00.000Z" }), await put(THEO, { kind: "follow_up", text: "Ask how the trip was" })]
+    await propose([{ op: "merge", impressions: plans.map((plan) => plan.id) }])
+    expect((await saved(THEO)).map((item) => item.dueAt)).toEqual(["2026-12-25T00:00:00.000Z"])
   })
 
   it("isn't dropped or merged into something else, and a plan merged with it is still promised", async () => {
@@ -162,6 +216,18 @@ describe("what comes round again", () => {
     expect(asked.ok && asked.summary).toContain("always: Pottery every other Thursday (next Dec 24, then every 2 weeks)")
   })
 
+  it("is today's until the day is over where it happens", async () => {
+    await inZone("America/Los_Angeles")
+    const o1 = [{ room: ROOM, observationId: "o1" }]
+    await propose([
+      { op: "add", about: HERE, kind: "norm", text: "Pottery night", evidence: o1, dueAt: "2026-12-24", everyDays: 14 },
+      { op: "add", about: THEO, kind: "works_on", text: "Morning stand-up", evidence: o1, dueAt: "2026-12-21T09:00:00Z", everyDays: 1 },
+    ])
+    expect((await picture(new Date("2026-12-25T01:00:00.000Z"))).text).toContain("Pottery night (next Dec 24,")
+    expect((await picture(new Date("2026-12-25T09:00:00.000Z"))).text).toContain("Pottery night (next Jan 7,")
+    expect((await picture(new Date("2027-01-08T08:00:00.000Z"))).text).toContain("Morning stand-up (next Jan 8,")
+  })
+
   it("keeps a merged one's date only where it means something", async () => {
     const a = await put(HERE, { kind: "norm", text: "Kiln day" })
     const b = await put(HERE, { kind: "norm", text: "The kiln runs on Wednesdays", dueAt: "2026-12-23T00:00:00.000Z", everyDays: 7 })
@@ -206,6 +272,26 @@ describe("what the picture says", () => {
     const item = await put(THEO, { kind: "trait", text: "patient", saidAt: "2026-12-01T00:00:00.000Z" })
     const asked = await askImpressions(friends, living, { about: THEO, now: T0 })
     expect(asked.ok && asked.impressions.find((x) => x.id === item.id)!.lastConfirmedAt).toBe("2026-12-01T00:00:00.000Z")
+  })
+
+  it("gives a last day as they said it, also for someone who isn't here", async () => {
+    await friends.put("pia", { ...(await friends.get("theo"))!, id: "pia", name: "Pia" })
+    for (const from of ["theo", "pia"]) await observe(friends, living, { room: { id: `chat:${from}`, kind: "direct" }, now: T0, events: [{ type: "message", from, text: "hi", timeZone: "America/Los_Angeles", at: T0.toISOString() }] })
+    await correctImpression(friends, living, { about: THEO, kind: "limit", text: "No calls until the 29th", until: "2026-12-29", secret: false, now: T0 })
+    await put(THEO, { kind: "follow_up", text: "Ask about calls" })
+    expect((await keepUp(friends, living, { now: T0 })).text).toContain("until Dec 29:")
+    await put({ person: "pia" }, { kind: "whereabouts", text: "at the lake", saidBy: "theo", validUntil: "2026-12-30T08:00:00.000Z" }, "stated")
+    await observe(friends, living, { room: { id: ROOM }, now: T0, events: [{ type: "message", from: "theo", text: "Is Pia home?", at: T0.toISOString() }] })
+    expect((await picture()).text).toContain("at the lake, until Dec 29")
+  })
+
+  it("takes a location to be as old as it says", async () => {
+    await put(THEO, { kind: "whereabouts", text: "at the office", saidBy: "theo" }, "stated")
+    const now = new Date("2026-12-20T17:00:00.000Z")
+    await observe(friends, living, { room: { id: ROOM }, now, events: [{ type: "message", from: "theo", text: "[shared location: 37.33,-122.01 ±3m, at 2026-12-20T15:00:00Z]", at: now.toISOString() }] })
+    const { text } = await picture(now)
+    expect(text).toContain("at the office")
+    expect(text).not.toContain("shared their location near")
   })
 
   it("counts one wait for several messages in a row in the usual reply time", () => {

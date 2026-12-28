@@ -11,6 +11,7 @@
 //   every 12 hours; a whereabouts said with no end is a home base and fades like anything said outright.
 // - A departure or a place in transit ("at the gate, flying out") is where someone is for an hour, whatever end it was
 //   given; after that it is only last known, and it halves every 12 hours like a shared location.
+import { dayIn } from "./clock"
 import { isTransit } from "./kinds"
 import type { Impression, ImpressionBasis, StrengthBand } from "./types"
 
@@ -88,10 +89,32 @@ function elapsedDays(impression: Fading, now: Date): number {
   return Math.max(0, now.getTime() - since) / DAY_MS
 }
 
-/** The next time something that repeats comes round after `now`. One done early or late keeps to its days. */
-export function nextTime({ dueAt, everyDays }: { dueAt: string; everyDays: number }, now: Date): string {
-  const [first, step] = [Date.parse(dueAt), everyDays * DAY_MS]
-  return new Date(first + step * Math.max(1, Math.floor((now.getTime() - first) / step) + 1)).toISOString()
+type Repeating = { dueAt: string; everyDays: number }
+
+/** Whether something is due on a day, whatever the time zone. A day is saved as midnight in full, so a time that falls on
+ * midnight in UTC is saved by `dueTime` without its milliseconds. */
+const dueAllDay = (dueAt: string): boolean => dueAt.endsWith("T00:00:00.000Z")
+export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00:00:00Z")
+
+/** The day something is due, where it is. */
+export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
+
+function timesOn({ dueAt, everyDays }: Repeating, times: number): string {
+  const at = new Date(Date.parse(dueAt) + times * everyDays * DAY_MS).toISOString()
+  return dueAllDay(dueAt) ? at : dueTime(at)
+}
+
+/** When something that repeats is due after being done at `done`. One done early or late keeps to its days. */
+export function nextTime(item: Repeating, done: Date, zone = "UTC"): string {
+  const at = dueAllDay(item.dueAt) ? Date.parse(dayIn(done, zone)) : done.getTime()
+  return timesOn(item, Math.max(1, Math.floor((at - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) + 1))
+}
+
+/** When something that repeats comes round, from today on: today's counts until the day is over. */
+export function comingTime(item: Repeating, now: Date, zone = "UTC"): string {
+  let times = Math.max(0, Math.floor((now.getTime() - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) - 1)
+  while (dueDay(timesOn(item, times), zone) < dayIn(now, zone)) times++
+  return timesOn(item, times)
 }
 
 export function bandOf(strength: number): StrengthBand {

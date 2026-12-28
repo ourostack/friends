@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { emitNervesEvent } from "../observability"
 import { isSafeRecordId } from "../util/safe-id"
 import type { FriendStore } from "../store"
-import { bandOf, confirm, inSpan, lastSaid, limitHolds, movedOn, nextTime, startStrength, strengthAt, upcoming } from "./math"
+import { bandOf, comingTime, confirm, dueDay, inSpan, lastSaid, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { dayIn, endOfDay, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
@@ -77,17 +77,15 @@ function round(value: number): number {
 /** Whether it is something the agent said it would do. */
 export const promised = (item: Pick<Impression, "kind" | "saidBy">): boolean => item.kind === "follow_up" && item.saidBy === AGENT
 
-/** The due time to show. Something that happens again and again is never past: today's is over when the day is. */
-function dueNext({ kind, dueAt, everyDays }: Impression, now: Date): string | undefined {
-  if (!dueAt || !everyDays || kind === "follow_up") return dueAt
-  const from = new Date(now.getTime() - 86_400_000)
-  return Date.parse(dueAt) > from.getTime() ? dueAt : nextTime({ dueAt, everyDays }, from)
+/** The due time to show. Something that happens again and again is never past. */
+function dueNext({ kind, dueAt, everyDays }: Impression, now: Date, zone?: string): string | undefined {
+  return dueAt && everyDays && kind !== "follow_up" ? comingTime({ dueAt, everyDays }, now, zone) : dueAt
 }
 
 /** "by Dec 30, then every 2 weeks", "was due Dec 23", "next Jan 7, then every week"; nothing without a date. */
 export function describeDue(item: Pick<ImpressionView, "kind" | "dueAt" | "everyDays">, now: Date, zone = "UTC"): string {
   if (!item.dueAt) return ""
-  const day = item.dueAt.endsWith("T00:00:00.000Z") ? item.dueAt.slice(0, 10) : dayIn(new Date(item.dueAt), zone)
+  const day = dueDay(item.dueAt, zone)
   const lead = item.kind !== "follow_up" ? "next" : day < dayIn(now, zone) ? "was due" : "by"
   return `${lead} ${shortDate(day)}${thenEvery(item.everyDays)}`
 }
@@ -99,8 +97,9 @@ export function thenEvery(everyDays: number | undefined): string {
   return `, then every ${n === 1 ? unit : `${n} ${unit}s`}`
 }
 
-export function view(impression: Impression, now: Date): ImpressionView {
-  const dueAt = dueNext(impression, now)
+/** `zone`: where it is about, which says when today is over. */
+export function view(impression: Impression, now: Date, zone?: string): ImpressionView {
+  const dueAt = dueNext(impression, now, zone)
   const strength = strengthAt(impression, now)
   return {
     id: impression.id,
@@ -113,7 +112,8 @@ export function view(impression: Impression, now: Date): ImpressionView {
     band: bandOf(strength),
     strength: round(strength),
     confirmations: impression.confirmations,
-    lastConfirmedAt: lastSaid(impression),
+    // A location is as old as it says, not as the message that carried it.
+    lastConfirmedAt: impression.source === "shared_location" ? impression.lastConfirmedAt : lastSaid(impression),
     ...(dueAt ? { dueAt } : {}),
     ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "source", "place", "with", "secret"]),
     ...(movedOn(impression, now) ? { movedOn: true as const } : {}),
@@ -147,9 +147,10 @@ function holds(item: ImpressionView, now: Date): Holds {
  * relationship preferences already on the friend record appear as stated lines, so there is one picture.
  * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
 export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
+  const zone = await zoneOf(living, subject)
   const views = (await living.getImpressions(subject))
     .filter((impression) => !impression.doneAt)
-    .map((impression) => view(impression, now))
+    .map((impression) => view(impression, now, zone))
     .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
   if ("person" in subject) {
     const friend = await friends.get(subject.person)

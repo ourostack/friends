@@ -9,10 +9,10 @@ import { feedbackSignals, isToAgent, target } from "./room-read"
 import type { FeedbackSignal, Impression, Observation, ObservationType, PartyRef, PersonRhythm, RoomKind, RoomLog } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
 import { dreamDue } from "./rhythm"
-import { isTimeZone } from "./clock"
+import { dayIn, isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
-import { evidenceOf, newImpression, withEvidence } from "./impressions"
+import { evidenceOf, newImpression, withEvidence, zoneOf } from "./impressions"
 import { lastSaid, limitHolds, nextTime } from "./math"
 import { observationId } from "./observation-id"
 import { newestObservations } from "./join"
@@ -245,9 +245,14 @@ async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Obse
     const reply = target(by, room.observations)
     const settled = reply?.text && reply.at > lastSaid(impression) ? reply : by
     if (by.type === "overtaken" && !settled.text) continue
+    const zone = await zoneOf(living, impression.about)
+    // Told twice of the same time done, as by a harness that tried again.
+    const today = (o: Observation) => dayIn(new Date(o.at), zone ?? "UTC")
+    const again = room.observations.some((o) => o.type === "followed_up" && o.impressionId === impression.id && today(o) === today(by) && !recorded.some((one) => one.id === o.id))
+    if (by.type === "followed_up" && impression.everyDays && again) continue
     const change = (item: Impression): Impression => {
       // Doing one that repeats settles this time only.
-      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, dueAt: nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, now) }
+      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, dueAt: nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, new Date(by.at), zone) }
       const done = { ...item, doneAt: now.toISOString() }
       if (by.type === "ruled_out") return { ...done, ruledOutBy: by.limitId }
       return by.type === "overtaken" ? withEvidence({ ...done, overtakenBy: settled.id }, [evidenceOf(room.id, settled)]) : done

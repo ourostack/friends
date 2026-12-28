@@ -16,7 +16,7 @@ import { secretOf, topicOf } from "./kinds"
 import { dayIn, endOfDay } from "./clock"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
-import { confirm, contradict, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
+import { confirm, contradict, dueTime, lastSaid, limitHolds, strengthAt, upcoming, LIVING_MATH } from "./math"
 import { describeEvery, nextDreamAt, parseEvery } from "./rhythm"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
@@ -428,7 +428,9 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (!text) { reject("text is empty"); continue }
       const { evidence, speakers } = await evidenceFor(p.evidence)
       if (evidence.length === 0) { reject("an impression needs evidence: observation ids from the brief"); continue }
-      const dueAt = isoTime(wholeDay(p.dueAt) ?? p.dueAt)
+      const due = isoTime(wholeDay(p.dueAt) ?? p.dueAt)
+      // A day copied back from the brief is still a day.
+      const dueAt = due && !wholeDay(p.dueAt) && p.dueAt !== due ? dueTime(due) : due
       const kind = p.kind
       const teller = speakers.size === 1 ? [...speakers][0] : undefined
       // Said outright only when the person themselves is the one speaking in every cited observation, or, for where
@@ -489,7 +491,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       await update(subject, (list) => {
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !item.doneAt && !ended(item, now) && (kind === "follow_up" || item.saidBy === extra.saidBy) && !(ofTheirs(item.kind) && apart(item, extra)))
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
         // The same words from the same messages, already run out, are nothing new.
         return list.some((item) => item.id === made.id && ended(item, now)) ? list : [...list, made]
@@ -614,9 +616,10 @@ const LIKES: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["preference"
 /** What can come round again: what someone does or has on, how a room works, and what the agent means to do. */
 const REPEATS: ReadonlySet<ImpressionKind> = new Set<ImpressionKind>(["norm", "matters", "works_on", "follow_up"])
 
-/** The due time of something said again: the later one, so rereading old words doesn't bring back a time already done. */
-function laterDue(item: Impression, said: Partial<Impression>): Partial<Impression> {
-  return item.dueAt && said.dueAt && item.dueAt > said.dueAt ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
+/** The due time of something said again: the later one, so rereading old words doesn't bring back a time already done.
+ * Newer words can bring it forward. */
+function laterDue(item: Impression, said: Partial<Impression>, evidence: readonly Evidence[]): Partial<Impression> {
+  return item.dueAt && said.dueAt && item.dueAt > said.dueAt && !evidence.some((e) => e.at > lastSaid(item)) ? { dueAt: item.dueAt, everyDays: item.everyDays } : {}
 }
 
 type Span = Pick<Impression, "validFrom" | "validUntil">

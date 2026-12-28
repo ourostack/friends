@@ -168,7 +168,7 @@ export async function perceive(
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
   const physical = touchesPhysical(observations)
-  const said = await describeWhereabouts(around, await nameLookup(friends), physical, now)
+  const said = await describeWhereabouts(living, around, await nameLookup(friends), physical, now)
   // Shown when the talk is physical, or when anything about where people are can be said here.
   const showWhere = physical || around.some((person) => !person.hidden && (person.where || person.lastKnown || person.next))
 
