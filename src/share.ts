@@ -342,8 +342,7 @@ export async function importProfileShare(
   }
 
   const now = new Date().toISOString()
-  // The number that lands: the newest MAX_IMPORTED_OUTCOMES_PER_PEER when the share carries more.
-  const sharedOutcomes = Math.min(importedOutcomesFrom(input.envelope, input.fromAgentId, now).length, MAX_IMPORTED_OUTCOMES_PER_PEER)
+  const incoming = importedOutcomesFrom(input.envelope, input.fromAgentId, now)
   const existing = await resolveSubject(store, input.envelope, input.fromAgentId)
 
   if (!existing) {
@@ -352,7 +351,7 @@ export async function importProfileShare(
       return { ok: false, status: "untrusted_introduction" }
     }
     const seeded = seedRecord(input.envelope, input.fromAgentId, now)
-    const withNotes = applyEnvelopeToRecord(seeded, input.envelope, input.fromAgentId, now)
+    const withNotes = applyEnvelopeToRecord(seeded, input.envelope, input.fromAgentId, now, incoming)
     await store.put(withNotes.id, withNotes)
     emitNervesEvent({
       component: "friends",
@@ -360,10 +359,10 @@ export async function importProfileShare(
       message: "seeded new party from profile share",
       meta: { friendId: withNotes.id, fromAgentId: input.fromAgentId },
     })
-    return { ok: true, status: "seeded", record: withNotes, importedOutcomes: sharedOutcomes }
+    return { ok: true, status: "seeded", record: withNotes, importedOutcomes: incoming.length }
   }
 
-  const updated = applyEnvelopeToRecord(existing, input.envelope, input.fromAgentId, now)
+  const updated = applyEnvelopeToRecord(existing, input.envelope, input.fromAgentId, now, incoming)
   await store.put(updated.id, updated, { expectedGeneration: existing.recordGeneration })
   emitNervesEvent({
     component: "friends",
@@ -371,7 +370,7 @@ export async function importProfileShare(
     message: "imported profile share into existing party",
     meta: { friendId: updated.id, fromAgentId: input.fromAgentId, scope: input.envelope.scope },
   })
-  return { ok: true, status: "imported", record: updated, importedOutcomes: sharedOutcomes }
+  return { ok: true, status: "imported", record: updated, importedOutcomes: incoming.length }
 }
 
 /** One peer may hold at most this many shared outcomes on a record; the oldest go first. */
@@ -385,17 +384,24 @@ const OUTCOME_RESULTS: ReadonlySet<string> = new Set(["success", "partial", "fai
 function importedOutcomesFrom(envelope: ProfileShareEnvelope, fromAgentId: string, now: string): ImportedOutcome[] {
   // Only an outcomes share carries outcomes; the producer sends them in no other scope.
   if (envelope.scope !== "outcomes" || !Array.isArray(envelope.outcomes)) return []
-  return envelope.outcomes
-    .filter((outcome) => outcome && typeof outcome.missionId === "string" && outcome.missionId.length > 0 &&
-      OUTCOME_RESULTS.has(outcome.result) && typeof outcome.timestamp === "string")
-    .map((outcome) => ({
+  const distinct = new Map<string, ImportedOutcome>()
+  for (const outcome of envelope.outcomes) {
+    if (!outcome || typeof outcome.missionId !== "string" || !outcome.missionId ||
+      !OUTCOME_RESULTS.has(outcome.result) || typeof outcome.timestamp !== "string") continue
+    const imported: ImportedOutcome = {
       missionId: outcome.missionId,
       result: outcome.result,
       timestamp: outcome.timestamp,
       ...(typeof outcome.note === "string" ? { note: outcome.note } : {}),
       importedAt: now,
       assertedBy: { agentId: fromAgentId },
-    }))
+    }
+    // A correction occupies its last position in the envelope, just as in two successive imports.
+    const key = importedOutcomeKey(fromAgentId, imported)
+    distinct.delete(key)
+    distinct.set(key, imported)
+  }
+  return [...distinct.values()].slice(-MAX_IMPORTED_OUTCOMES_PER_PEER)
 }
 
 /** Merge shared outcomes into the peer's slot: one re-shared (same mission and timestamp) replaces its earlier copy. */
@@ -435,6 +441,7 @@ function applyEnvelopeToRecord(
   envelope: ProfileShareEnvelope,
   fromAgentId: string,
   now: string,
+  incoming: ImportedOutcome[],
 ): FriendRecord {
   const importedNotes =
     envelope.notes && envelope.notes.length > 0
@@ -454,7 +461,7 @@ function applyEnvelopeToRecord(
     assertedBy: { agentId: fromAgentId },
     importedAt: now,
   }))
-  const importedOutcomes = mergeImportedOutcomes(record, importedOutcomesFrom(envelope, fromAgentId, now), fromAgentId)
+  const importedOutcomes = mergeImportedOutcomes(record, incoming, fromAgentId)
   const importedExternalIds = newClaims.length > 0
     ? capClaimsPerPeer([...(record.importedExternalIds ?? []), ...newClaims], fromAgentId)
     : record.importedExternalIds

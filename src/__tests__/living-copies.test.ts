@@ -18,7 +18,7 @@ import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { dispatchTool } from "../mcp/dispatch"
 import { FileFriendStore } from "../store-file"
-import { MAX_IMPORTED_OUTCOMES_PER_PEER } from "../share"
+import { importProfileShare, MAX_IMPORTED_OUTCOMES_PER_PEER } from "../share"
 
 // Every sync here is some twenty git commands.
 vi.setConfig({ testTimeout: 60_000 })
@@ -428,6 +428,52 @@ describe("one friend's record on two copies", () => {
     await note(a, "drink", "tea")
     writeFileSync(a.file("pat.json"), raw + readFileSync(a.file("pat.json"), "utf8"))
     expect((await pat(a)).importedOutcomes).toEqual(expected)
+  })
+
+  it("keeps a fresh reimport when the other copy evicted its old version at capacity", async () => {
+    const externalIds = [{ provider: "github" as const, externalId: "pat", linkedAt: at(0) }]
+    const peer = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({
+      missionId: `trip-${i}`, timestamp: at(0), result: "partial" as const, importedAt: at(i), assertedBy: { agentId: "peer" },
+    }))
+    const key = "full"
+    await a.friends.put(key, { ...await pat(a), id: key, name: "Full", externalIds, importedOutcomes: { peer } })
+    expect(sync(a, b)).toEqual([])
+    const baseline = readFileSync(a.file("full.json"), "utf8")
+    const incoming = (copy: Copy, missionId: string) => importProfileShare(copy.friends, {
+      fromAgentId: "peer", trustOfSource: "friend",
+      envelope: { fromAgentId: "peer", subject: { externalIds, displayName: "Full" }, issuedAt: at(0), scope: "outcomes",
+        outcomes: [{ missionId, result: "success", timestamp: at(0) }] },
+    })
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(at(300)) })
+    try {
+      expect(await incoming(a, "added")).toMatchObject({ status: "imported", importedOutcomes: 1 })
+      vi.setSystemTime(new Date(at(301)))
+      expect(await incoming(b, "trip-0")).toMatchObject({ status: "imported", importedOutcomes: 1 })
+    } finally {
+      vi.useRealTimers()
+    }
+    const slot = async (copy: Copy) => (await copy.friends.get(key))!.importedOutcomes!.peer
+    const evicted = readFileSync(a.file("full.json"), "utf8")
+    writeFileSync(a.file("full.json"), baseline + evicted)
+    expect((await slot(a)).some((o) => o.missionId === "trip-0")).toBe(false)
+    writeFileSync(a.file("full.json"), evicted)
+    expect(sync(a, b)).toEqual([])
+    const raw = readFileSync(a.file("full.json"), "utf8")
+    writeFileSync(b.file("full.json"), raw.trim().split("\n").reverse().join("\n") + "\n")
+    for (const copy of [a, b]) {
+      const joined = await slot(copy)
+      expect(joined.filter((o) => o.missionId === "trip-0")).toMatchObject([{ result: "success", importedAt: at(301) }])
+      expect(joined.at(-2)?.missionId).toBe("added")
+      expect(joined).toHaveLength(MAX_IMPORTED_OUTCOMES_PER_PEER)
+      expect(joined[0].missionId).toBe("trip-2")
+    }
+    await a.friends.put(key, (await a.friends.get(key))!)
+    writeFileSync(a.file("full.json"), raw + readFileSync(a.file("full.json"), "utf8"))
+    expect(await slot(a.open())).toEqual(await slot(b))
+    const joined = (await a.friends.get(key))!
+    await a.friends.put(key, { ...joined, importedOutcomes: { peer: (await slot(a)).slice(0, -1) } })
+    writeFileSync(a.file("full.json"), readFileSync(a.file("full.json"), "utf8") + raw)
+    expect((await slot(a)).some((o) => o.missionId === "trip-0")).toBe(false)
   })
 
   it("caps a merged peer's imported outcomes without evicting another peer's entries", async () => {

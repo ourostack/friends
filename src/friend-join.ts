@@ -149,10 +149,18 @@ function entries(r: FriendRecord) {
   }
 }
 
-function values(r: FriendRecord) {
+function values(r: FriendRecord, writing?: { record: FriendRecord; fields: Map<string, unknown> }) {
   const fields = new Map<string, unknown>()
-  for (const [section, table] of Object.entries(entries(r))) {
+  const { importedOutcomes, ...rest } = entries(r)
+  for (const [section, table] of Object.entries(rest)) {
     for (const [key, value] of Object.entries(table)) fields.set(field(section, key), value)
+  }
+  // A full peer slot evicts old imports to make room. Keep their clocks unchanged: an unchanged
+  // copy cannot restore them, but a fresh reimport on another copy supersedes the old version.
+  for (const [key, item] of Object.entries(importedOutcomes)) {
+    const id = field("importedOutcomes", key)
+    if (writing?.record.importedOutcomes?.[item.by]?.length === MAX_IMPORTED_OUTCOMES_PER_PEER && !writing.fields.has(id)) continue
+    fields.set(id, item)
   }
   return fields
 }
@@ -175,8 +183,8 @@ export function changedFriend(previous: StoredFriend | null, next: FriendRecord,
     own.familiarity += (next.agentMeta?.familiarity ?? 0) - counts.familiarity
     own.writes++
     sync.copies[copy] = own
-    const before = values(previous)
     const after = values(next)
+    const before = values(previous, { record: next, fields: after })
     // A changed clock with no corresponding value is a tombstone. It contains neither the old note nor the handle.
     for (const key of new Set([...before.keys(), ...after.keys()])) {
       if (!isDeepStrictEqual(before.get(key), after.get(key))) (sync.versions[key] ??= {})[copy] = own.writes
