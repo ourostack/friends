@@ -497,6 +497,25 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     expect(asked[0].prompt).toContain(`you closed ${tell}, ruled out by ${hold}`)
   })
 
+  it("keeps evidence references for a shared limit without repeating its quote", async () => {
+    await reflect(friends, living, {
+      room: ROOM, now: T0, proposals: [
+        { op: "add", about: { person: "theo" }, kind: "limit", text: "no emojis please", evidence: ev("o4") },
+      ],
+    })
+    const [limit] = await living.getImpressions({ person: "theo" })
+    const followUps = ["Ask about the audition", "Share the date"].map((text) =>
+      newImpression({ about: { person: "theo" }, kind: "follow_up", text, basis: "stated", evidence: [], now: T0 }),
+    )
+    await living.updateImpressions({ person: "theo" }, (list) => [...list, ...followUps])
+
+    const result = await keepUp(friends, living, { now: T0 })
+    expect(result.followUps.map((item) => item.limitIds)).toEqual([[limit.id], [limit.id]])
+    expect(result.limits).toHaveLength(1)
+    expect(result.limits[0].why).toEqual([{ room: ROOM, observationId: "o4", at: at(3) }])
+    expect(result.text.split("no emojis please")).toHaveLength(2)
+  })
+
   it("keep_up shows the limits beside an older follow-up, and says which are a secret", async () => {
     friends.records.set("sam", person("sam", "Sam Reed"))
     friends.records.set("blank", person("blank", ""))
