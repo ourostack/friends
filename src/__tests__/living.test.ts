@@ -1080,13 +1080,14 @@ describe("impressions: ask, correct, forget", () => {
     expect((await living.getRoom(ROOM))!.observations).toEqual([])
   })
 
-  it("keeps an earlier holder's handle-keyed message even when it is impression evidence", async () => {
+  it.each(["everything", "one impression"])("keeps an earlier holder's handle-keyed evidence when forgetting %s", async (scope) => {
     const handle = "imessage-handle:+1shared"
     await say([{ type: "message", from: handle, text: "earlier holder", at: at(0) }])
     await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
-    expect(await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })).toMatchObject({ ok: true })
+    const added = await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })
+    if (!added.ok || !("after" in added)) throw new Error("impression was not added")
 
-    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee" })
+    const result = await forget(friends, living, { about: { person: "lee" }, askedBy: "lee", ...(scope === "one impression" ? { impression: added.after.id } : {}) })
     expect(result).toMatchObject({ ok: true, observations: 0, stays: expect.stringContaining(handle) })
     expect((await living.getRoom(ROOM))!.observations.map((o) => o.text)).toEqual(["earlier holder"])
   })
@@ -1096,6 +1097,19 @@ describe("impressions: ask, correct, forget", () => {
     expect(result).toMatchObject({ ok: true })
     expect(await forget(friends, living, { about: { person: "theo" } })).toMatchObject({
       ok: true, stays: expect.stringContaining(`some evidence was not in the local log for ${JSON.stringify(ROOM)}`),
+    })
+  })
+
+  it("reports when forgetting also removes evidence from an earlier known holder", async () => {
+    const handle = "imessage-handle:+1shared"
+    await friends.put("old", person("old", "Old", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(0) }] }))
+    await say([{ type: "message", from: handle, text: "earlier holder", at: at(0) }])
+    await friends.put("old", person("old", "Old", { externalIds: [] }))
+    await friends.put("lee", person("lee", "Lee", { externalIds: [{ provider: "imessage-handle", externalId: "+1shared", linkedAt: at(1) }] }))
+    expect(await correctImpression(friends, living, { about: { person: "lee" }, kind: "follow_up", text: "a guess", evidence: { room: ROOM, observationId: "o1" }, now: T0 })).toMatchObject({ ok: true })
+
+    expect(await forget(friends, living, { about: { person: "lee" } })).toMatchObject({
+      ok: true, observations: 1, stays: expect.stringContaining("also removed 1 observation from other people as impression evidence"),
     })
   })
 })

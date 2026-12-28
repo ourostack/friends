@@ -661,7 +661,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   const drop = new Map<string, Set<string>>()
   const setsLimit = ({ room, observationId }: Evidence) => held.some((limit) => limit.evidence.some((e) => e.room === room && e.observationId === observationId))
   const rooms = await living.listRooms()
-  const person = !input.impression && "person" in input.about ? input.about.person : undefined
+  const person = "person" in input.about ? input.about.person : undefined
   const handles = new Set(person ? (await friends.get(person))?.externalIds.map(({ provider, externalId }) => `${provider}:${externalId}`) : [])
   const uncertain = new Set<string>()
   // What someone else said that settled a follow-up is their own news, so it stays.
@@ -672,13 +672,14 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
   for (const evidence of doomed.flatMap((impression) => impression.evidence.filter((e) => !settledBy(impression, e)))) {
     if (setsLimit(evidence)) continue
     const observation = rooms.find(({ id }) => id === evidence.room)?.observations.find((o) => o.id === evidence.observationId)
-    if (person && (!observation || (observation.from !== person && observation.from !== AGENT))) {
+    if (person && (!observation || handles.has(observation.from))) {
       if (!observation) uncertain.add(evidence.room)
       continue
     }
     drop.set(evidence.room, (drop.get(evidence.room) ?? new Set()).add(evidence.observationId))
   }
   let observations = 0
+  let othersRemoved = 0
   const remaining: string[] = []
   const wholeRoom = !input.impression && "room" in input.about ? input.about.room : undefined
   for (const room of rooms) {
@@ -691,6 +692,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     const removed = room.observations.filter(gone)
     if (removed.length === 0) continue
     observations += removed.length
+    if (person) othersRemoved += removed.filter((o) => o.from !== person && o.from !== AGENT).length
     const removedIds = new Set(removed.map((o) => o.id))
     await scrubEvidence(living, room.id, removedIds)
     /* v8 ignore start -- defensive: the log is only null if the room file is removed between listRooms and this write @preserve */
@@ -717,7 +719,7 @@ export async function forget(friends: FriendStore, living: LivingStore, input: F
     status: "forgotten",
     impressions: doomed.length,
     observations,
-    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (remaining.length ? `; ${remaining.join("; ")}; ownership at the time is unknown. To remove them, call forget with room set to each room listed (this forgets the entire room's log and impressions, including other people's messages)` : "") + (uncertain.size ? `; some evidence was not in the local log for ${[...uncertain].map((room) => JSON.stringify(room)).join(", ")} and may remain on another copy; sync and inspect those rooms` : "") : "the room's members and their friend records",
+    stays: "person" in input.about ? "their friend record, notes and trust" + (input.impression ? "" : "; their time zone and rhythm are forgotten too") + (!input.impression && held.length > 0 ? `; and limits someone else set: ${held.length}; ${stays(held)}` : "") + (remaining.length ? `; ${remaining.join("; ")}; ownership at the time is unknown. To remove them, call forget with room set to each room listed (this forgets the entire room's log and impressions, including other people's messages)` : "") + (uncertain.size ? `; some evidence was not in the local log for ${[...uncertain].map((room) => JSON.stringify(room)).join(", ")} and may remain on another copy; sync and inspect those rooms` : "") + (othersRemoved ? `; also removed ${othersRemoved} ${othersRemoved === 1 ? "observation" : "observations"} from other people as impression evidence` : "") : "the room's members and their friend records",
   }
 }
 
