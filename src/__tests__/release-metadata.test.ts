@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.75"
 const expectedChanges = [
   "keep_up drops a follow-up three days after it was due, or moves it on when it repeats; one that was promised stays. closed: true lists what was settled, went past its day or ended in the last 30 days (#1103).",
-  "Reflection ends a limit that says \"until\" something once whoever set it says that has happened, now or in a message it already read (#1103).",
+  "Reflection ends a limit that says \"until\" something once whoever set it says that has happened, now or in one of their last 100 messages already read (#1103).",
 ]
 
 describe("release metadata", () => {

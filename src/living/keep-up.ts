@@ -71,7 +71,7 @@ export interface Closed {
   how: "followed_up" | "overtaken" | "ruled_out" | "lapsed" | "ended"
   /** Who set a limit. */
   saidBy?: string
-  /** It was a secret from the person it is about, and still is. */
+  /** Whoever it is about mustn't know there was one, even now it is over. */
   secret?: true
 }
 
@@ -186,7 +186,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   const missed = closed.filter((item) => item.how === "lapsed").length
   if (input.closed) {
     text.push(closed.length > 0 ? `Closed in the last ${LIVING_MATH.closedDays} days:` : `Nothing closed in the last ${LIVING_MATH.closedDays} days.`)
-    for (const c of closed) text.push(`  ${c.name}, ${c.closedAt.slice(0, 10)}, ${HOW[c.how]}: ${c.text}${c.saidBy ? `, set by ${await nameOf(c.saidBy)}` : ""}${c.secret ? `. Still never let ${c.name} know it` : ""} (${c.how === "ended" ? "limitId" : "impressionId"} ${c.id})`)
+    for (const c of closed) text.push(`  ${c.name}, ${c.closedAt.slice(0, 10)}, ${HOW[c.how]}: ${c.text}${c.saidBy ? `, set by ${await nameOf(c.saidBy)}` : ""}${c.secret ? `. It no longer holds, but never let ${c.name} know there was one` : ""} (${c.how === "ended" ? "limitId" : "impressionId"} ${c.id})`)
   } else if (missed > 0) text.push(`${missed} follow-up${missed === 1 ? "" : "s"} left this list in the last ${LIVING_MATH.closedDays} days because the day went by; keep_up with closed true shows ${missed === 1 ? "it" : "them"}.`)
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })

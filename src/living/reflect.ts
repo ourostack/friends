@@ -79,7 +79,9 @@ export type ReflectResult =
 const QUICK_OBSERVATIONS = 120
 const DEEP_OBSERVATIONS = 400
 const DEEP_IMPRESSIONS = 300
-const DEEP_FOLLOW_UP_HISTORY = 100
+/** Read again: the newest this many that could settle a follow-up, and as many that could end a limit, so somebody who
+ * writes a lot after setting a limit doesn't push out what settled a follow-up. */
+const DEEP_REREAD = 100
 
 /** Room for a pass's thinking and its answer; the harness lowers it to what its model can write. Measured 2026-12-23
  * (#980): a real quick brief needed about 1,400 tokens for the answer alone, and thinking counts too. Set by an agent
@@ -300,11 +302,14 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   if (depth === "deep") {
     const followUps = impressions.filter((item) => item.kind === "follow_up")
     const untils = impressions.filter(saysUntil)
-    const candidates = [...logs.values()].flatMap((log) => {
+    const read = [...logs.values()].flatMap((log) => {
       const unread = new Set(waitingIn(log).map((o) => o.id))
-      return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id) && (followUps.some((item) => item.evidence.some((e) => e.room === log.id) && o.at > lastSaid(item)) || untils.some((item) => o.from === setterOf(item) && o.at > lastSaid(item)))).map((o) => ({ log, o }))
-    }).sort((a, b) => b.o.at.localeCompare(a.o.at)).slice(0, DEEP_FOLLOW_UP_HISTORY)
-    for (const { log, o } of candidates.reverse()) history.push(`Room ${JSON.stringify(log.id)}: ${await describe(o, nameOf, stillOpen)}`)
+      return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id)).map((o) => ({ log, o }))
+    }).sort((a, b) => a.o.at.localeCompare(b.o.at))
+    const settles = read.filter(({ log, o }) => followUps.some((item) => item.evidence.some((e) => e.room === log.id) && o.at > lastSaid(item))).slice(-DEEP_REREAD)
+    const lifts = read.filter(({ o }) => untils.some((item) => o.from === setterOf(item) && o.at > lastSaid(item))).slice(-DEEP_REREAD)
+    const again = new Set([...settles, ...lifts])
+    for (const { log, o } of read.filter((item) => again.has(item))) history.push(`Room ${JSON.stringify(log.id)}: ${await describe(o, nameOf, stillOpen)}`)
   }
   const aboutWhom = async (about: Subject) => ("person" in about ? `person ${JSON.stringify(about.person)} (${await nameOf(about.person)})` : `room ${JSON.stringify(about.room)}`)
   const known: string[] = []
@@ -520,8 +525,9 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !shut(item) && (kind === "follow_up" || item.saidBy === extra.saidBy) && !(ofTheirs(item.kind) && apart(item, extra)))
         if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
-        // The same words from the same messages, already run out, are nothing new.
-        return list.some((item) => item.id === made.id && shut(item)) ? list : [...list, made]
+        // The same words from the same messages, already run out, are nothing new. Nor is a limit someone has since lifted.
+        const lifted = (item: Impression) => kind === "limit" && item.kind === kind && sameText(item.text, finalText) && item.over !== undefined && evidence.at(-1)!.at <= item.over
+        return list.some((item) => (item.id === made.id && shut(item)) || lifted(item)) ? list : [...list, made]
       })
       applied.added += 1
     } else if (p.op === "confirm" || p.op === "contradict") {

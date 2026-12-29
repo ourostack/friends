@@ -1257,7 +1257,7 @@ describe("keep_up", () => {
     expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: ROOM, text: "no links this week", closedAt: days(3).toISOString(), how: "ended", secret: true }])
     expect(Object.fromEntries(all.closed!.map((c) => [c.id, c.how]))).toMatchObject({ "i-dinner": "followed_up", "i-auditions": "overtaken", "i-nine": "ruled_out", "i-119": "lapsed", "i-photos": "followed_up" })
     expect(all.text).toContain(`  Theo, ${days(1).toISOString().slice(0, 10)}, its day went by: ask how update 0 (impressionId i-0)`)
-    expect(all.text).toContain("limit over: no links this week (limitId i-links)")
+    expect(all.text).toContain("limit over: no links this week. It no longer holds, but never let group:imessage;+;chat1 know there was one (limitId i-links)")
 
     // It is left out everywhere else too, dreaming keeps it to look up, and lets it go once it is long over.
     expect((await askImpressions(friends, living, { about, now }) as { summary: string }).summary).not.toContain("update 0")

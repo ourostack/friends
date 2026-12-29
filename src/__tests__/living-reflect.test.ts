@@ -616,6 +616,21 @@ describe("a follow-up that was overtaken (#1065)", () => {
     expect((await closed(audition.id)).overtakenBy).toBe("o5")
   })
 
+  it("is still settled from old words after someone who set a limit has written a lot elsewhere", async () => {
+    await followUp("Ask how the audition went")
+    await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text: "No visits until the hold is lifted", askedBy: "theo", now: T0 })
+    await tell({ type: "message", from: "juno", text: "the play is cancelled", at: at(9) })
+    const other = "group:imessage;+;chat9"
+    await observe(friends, living, { room: { id: other }, now: days(1), events: Array.from({ length: 105 }, (_, i) => ({ type: "message" as const, from: "theo", text: `chatter ${i}.`, at: at(20 + i) })) })
+    for (const room of [ROOM, other]) await reflect(friends, living, { room, now: days(1) }, lane([]).think)
+    const { think, asked } = lane([])
+    await reflect(friends, living, { depth: "deep", now: days(1) }, think)
+    const [, history] = asked[0].prompt.split("# Previously reflected observations")
+    expect(history).toContain("the play is cancelled")
+    expect(history).toContain("chatter 104.")
+    expect(history).not.toContain("chatter 0.")
+  })
+
   it("stays open when it came up again since, or what is cited says nothing", async () => {
     const audition = await followUp("Ask how the audition went")
     await tell({ type: "message", from: "juno", text: "cancelled", at: at(9) }, { type: "message", from: "theo", text: "it's back on", at: at(10) }, { type: "rest", from: "agent", at: at(11) })
@@ -959,12 +974,14 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     expect(history).not.toContain("I think the hold is lifted")
     const r = await keepUp(friends, living, { now: later, closed: true })
     expect(r.closed).toEqual([{ id: until, name: "Juno", text: "Don't tidy the shed until the hold is lifted", closedAt: at(21), how: "ended", saidBy: "theo", secret: true }])
-    expect(r.text).toContain(`limit over: Don't tidy the shed until the hold is lifted, set by Theo. Still never let Juno know it (limitId ${until})`)
+    expect(r.text).toContain(`limit over: Don't tidy the shed until the hold is lifted, set by Theo. It no longer holds, but never let Juno know there was one (limitId ${until})`)
     expect((await living.getImpressions({ person: "juno" })).find((i) => i.id === always)).not.toHaveProperty("over")
   })
 
   it("ends one with no name on it on the word of whoever it is about, even before it starts, and lets them set it again (#1103)", async () => {
     const text = "Don't message me until the exam is over"
+    await say([{ type: "message", from: "juno", text, at: at(15) }])
+    const [first] = (await living.getRoom(ROOM))!.observations.slice(-1).map((o) => o.id)
     const own = await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text, from: days(5).toISOString(), secret: false, now: T0 })
     const id = own.ok && "after" in own ? own.after.id : ""
     await say([{ type: "message", from: "juno", text: "The exam is over", at: at(20) }, { type: "message", from: "juno", text, at: at(30) }])
@@ -972,6 +989,9 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     await reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions: [id], evidence: ev(over) }] })
     expect((await keepUp(friends, living, { now: later, closed: true })).closed).toEqual([{ id, name: "Juno", text, closedAt: at(20), how: "ended" }])
     const restate = { op: "add", about: { person: "juno" }, kind: "limit", text, secret: false, evidence: ev(again) }
+    // The words it was first set in are older than its end, so reading them again doesn't bring it back.
+    await reflect(friends, living, { room: ROOM, now: later, proposals: [{ ...restate, evidence: ev(first) }] })
+    expect((await living.getImpressions({ person: "juno" })).filter((i) => i.text === text)).toHaveLength(1)
     expect(await reflect(friends, living, { room: ROOM, now: later, proposals: [restate] })).toMatchObject({ applied: { added: 1 }, rejected: [] })
     const saved = (await living.getImpressions({ person: "juno" })).filter((i) => i.text === text)
     expect(saved).toHaveLength(2)
