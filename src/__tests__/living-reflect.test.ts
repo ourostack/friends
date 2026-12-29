@@ -1008,7 +1008,7 @@ describe("what rested on something temporary ends with it (#1059)", () => {
       applied: { added: 1, dropped: 0 },
       rejected: [{ index: 1, reason: "a past-due follow_up stays visible in history until it is forgotten" }],
     })
-    expect((await living.getImpressions({ person: "juno" })).filter((item) => item.id === followUp.id)).toHaveLength(1)
+    expect((await living.getImpressions({ person: "juno" })).find((item) => item.id === followUp.id)).toEqual(followUp)
 
     const completedProposal = { ...proposal, text: "Ask about the completed plan", dueAt: undefined }
     await reflect(friends, living, { room: ROOM, now: T0, proposals: [completedProposal] })
