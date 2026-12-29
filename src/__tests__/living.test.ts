@@ -1268,6 +1268,15 @@ describe("keep_up", () => {
     expect(later.text).toContain("Nothing closed in the last 30 days.")
   })
 
+  it("keeps a repeating follow-up that was just missed three days, then shows its next time (#1103)", async () => {
+    const about = { person: "theo" }
+    await living.updateImpressions(about, () => [newImpression({ about, kind: "follow_up", text: "ask how the review went", basis: "stated", evidence: [], now: T0, extra: { dueAt: "2026-12-21T00:00:00.000Z", everyDays: 7 } })])
+    const due = async (n: number) => (await keepUp(friends, living, { now: days(n) })).followUps.map((f) => f.dueAt)
+    expect(await due(4)).toEqual(["2026-12-21T00:00:00.000Z"])
+    expect(await due(5)).toEqual([])
+    expect(await due(7)).toEqual(["2026-12-28T00:00:00.000Z"])
+  })
+
   it("says it in the singular when one left", async () => {
     await living.updateImpressions({ person: "theo" }, () => [newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask about the trip", basis: "inferred", evidence: [], dueAt: T0.toISOString(), now: T0 })])
     expect((await keepUp(friends, living, { now: days(5) })).text).toContain("1 follow-up left this list in the last 30 days because the day went by; keep_up with closed true shows it.")

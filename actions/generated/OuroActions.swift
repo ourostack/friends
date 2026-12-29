@@ -3187,7 +3187,7 @@ public struct KeepUpIntent: AppIntent {
     public static let title: LocalizedStringResource = "Keep up"
     public static let description = IntentDescription("See who you have drifted from and what you said you would follow up on.")
 
-    @Parameter(title: "Closed", description: "also list the follow-ups and limits that closed in the last 30 days, and how")
+    @Parameter(title: "Closed", description: "also list the follow-ups that were settled or went past their day, and the limits that ended, in the last 30 days")
     public var closed: Bool?
 
     public init() {}

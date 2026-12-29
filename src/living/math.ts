@@ -76,6 +76,11 @@ export function limitHolds(impression: Partial<Pick<Impression, "kind" | "validF
   return impression.kind === "limit" && (inSpan(impression, now) || upcoming(impression, now))
 }
 
+/** Whether a limit had its time and is over. */
+export function limitOver(impression: Pick<Impression, "kind" | "validFrom" | "validUntil">, now: Date): boolean {
+  return impression.kind === "limit" && !limitHolds(impression, now)
+}
+
 /** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
  * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip, and what is due
  * later from when it is due. */
@@ -108,7 +113,8 @@ export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt)
  * one that repeats comes round again. */
 export function lapsed(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy" | "doneAt">, now: Date): boolean {
   if (item.kind !== "follow_up" || item.doneAt || !item.dueAt || item.everyDays || item.saidBy === AGENT) return false
-  return now.getTime() - Date.parse(item.dueAt) >= LIVING_MATH.overdueDays * DAY_MS
+  // One due on a day is due until that day is over.
+  return now.getTime() - Date.parse(item.dueAt) >= (LIVING_MATH.overdueDays + (dueAllDay(item.dueAt) ? 1 : 0)) * DAY_MS
 }
 
 /** When a follow-up or a limit stopped counting, if that was lately enough to still look up. */
@@ -135,6 +141,12 @@ export function comingTime(item: Repeating, now: Date, zone = "UTC"): string {
   let times = Math.max(0, Math.floor((now.getTime() - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) - 1)
   while (dueDay(timesOn(item, times), zone) < dayIn(now, zone)) times++
   return timesOn(item, times)
+}
+
+/** The time to show for a follow-up that repeats: one just missed stays a few days, as a one-off does, then the next. */
+export function repeatTime(item: Repeating, now: Date, zone = "UTC"): string {
+  const grace = Math.min(LIVING_MATH.overdueDays, item.everyDays - 1)
+  return comingTime(item, new Date(now.getTime() - grace * DAY_MS), zone)
 }
 
 export function bandOf(strength: number): StrengthBand {
