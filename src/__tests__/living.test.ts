@@ -984,6 +984,33 @@ describe("impressions: ask, correct, forget", () => {
     expect(await living.getImpressions(about)).toHaveLength(2)
   })
 
+  it("counts a dated impression the caller cannot see without revealing it", async () => {
+    const about = { person: "pat" }
+    const visible = newImpression({
+      about,
+      kind: "follow_up",
+      text: "Ask Pat about the trip",
+      basis: "inferred",
+      evidence: [],
+      now: T0,
+      extra: { dueAt: days(1).toISOString(), saidBy: "theo" },
+    })
+    const hidden = newImpression({
+      about,
+      kind: "follow_up",
+      text: "Ask Pat about the surprise",
+      basis: "inferred",
+      evidence: [],
+      now: T0,
+      extra: { dueAt: days(1).toISOString(), saidBy: "juno" },
+    })
+    await living.updateImpressions(about, () => [visible, hidden])
+
+    const result = await askImpressions(friends, living, { about, askedBy: "theo", now: T0 })
+    expect(result).toMatchObject({ ok: true, summary: expect.stringContaining("Left out: 1") })
+    expect(JSON.stringify(result)).not.toContain("surprise")
+  })
+
   it("keeps distinct spans separate even when the words sound the same", async () => {
     const about = { person: "theo" }
     const original = newImpression({ about, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0 })
@@ -1227,15 +1254,17 @@ describe("keep_up", () => {
     const pastDue = make("ask how the old update went", { dueAt: "2026-12-20T00:00:00.000Z" })
     const promised = make("send the promised notes", { dueAt: "2026-12-20T00:00:00.000Z", saidBy: AGENT })
     const repeating = make("check in every day", { dueAt: "2026-12-20T00:00:00.000Z", everyDays: 1 })
+    const timedRepeating = make("check in at nine every day", { dueAt: "2026-12-20T08:00:00.000Z", everyDays: 1 })
     const future = make("ask about the new update", { dueAt: "2026-12-24T00:00:00.000Z" })
     const undated = make("say hello")
-    await living.updateImpressions(about, () => [pastDue, promised, repeating, future, undated])
+    await living.updateImpressions(about, () => [pastDue, promised, repeating, timedRepeating, future, undated])
 
     const now = days(2)
     const first = await keepUp(friends, living, { now })
-    expect(first.followUps.map(({ id }) => id).sort()).toEqual([promised.id, repeating.id, future.id, undated.id].sort())
+    expect(first.followUps.map(({ id }) => id).sort()).toEqual([promised.id, repeating.id, timedRepeating.id, future.id, undated.id].sort())
     expect(first.followUps.find(({ id }) => id === promised.id)?.promised).toBe(true)
     expect(first.followUps.find(({ id }) => id === repeating.id)?.dueAt).toBe("2026-12-22T00:00:00.000Z")
+    expect(first.followUps.find(({ id }) => id === timedRepeating.id)?.dueAt).toBe("2026-12-23T08:00:00.000Z")
     expect(first.history.followUps).toMatchObject([{ id: pastDue.id, reason: "past_due", dueAt: pastDue.dueAt }])
     expect(first.text).not.toContain(pastDue.text)
 
@@ -1272,6 +1301,93 @@ describe("keep_up", () => {
     const afterMidnight = await keepUp(friends, living, { now: new Date("2026-12-22T08:00:00.000Z") })
     expect(afterMidnight.followUps.map(({ id }) => id)).not.toContain(followUp.id)
     expect(afterMidnight.history.followUps).toMatchObject([{ id: followUp.id, reason: "past_due", closedAt: "2026-12-22T08:00:00.000Z" }])
+  })
+
+  it("reduces a large made-up backlog to its open work and retains closure history", async () => {
+    await say([{ type: "message", from: "theo", text: "hello", at: T0.toISOString() }])
+    const about = { person: "theo" }
+    const stale = Array.from({ length: 120 }, (_, index) => ({
+      ...newImpression({
+        about,
+        kind: "follow_up",
+        text: `ask about old update ${index}`,
+        basis: "inferred",
+        evidence: [],
+        now: T0,
+        dueAt: "2026-12-20T00:00:00.000Z",
+      }),
+      id: `i-stale-${index}`,
+    }))
+    const open = {
+      ...newImpression({ about, kind: "follow_up", text: "Ask Theo about the new update", basis: "inferred", evidence: [], now: T0, dueAt: "2026-12-23T00:00:00.000Z" }),
+      id: "i-open",
+    }
+    const overtaken = {
+      ...newImpression({ about, kind: "follow_up", text: "Ask about the answered update", basis: "inferred", evidence: [], now: T0 }),
+      id: "i-overtaken",
+      doneAt: at(1),
+      overtakenBy: "o-answered",
+    }
+    const ruledOut = {
+      ...newImpression({ about, kind: "follow_up", text: "Call during the quiet hours", basis: "inferred", evidence: [], now: T0 }),
+      id: "i-ruled-out",
+      doneAt: at(1),
+      ruledOutBy: "i-current-limit",
+    }
+    const currentLimit = {
+      ...newImpression({ about, kind: "limit", text: "No calls after six", basis: "stated", evidence: [], now: T0, extra: { secret: false } }),
+      id: "i-current-limit",
+    }
+    const endedRoomLimit = {
+      ...newImpression({ about: { room: ROOM }, kind: "limit", text: "No links until the hold is lifted", basis: "stated", evidence: [], now: T0, extra: { secret: false, validUntil: at(1), over: at(1) } }),
+      id: "i-ended-room-limit",
+    }
+    const unknownRoomLimit = {
+      ...newImpression({ about: { room: "group:gone" }, kind: "limit", text: "No noise during the pause", basis: "stated", evidence: [], now: T0, extra: { secret: false, validUntil: at(1) } }),
+      id: "i-unknown-room-limit",
+    }
+    const closedRoomFollowUp = {
+      ...newImpression({ about: { room: ROOM }, kind: "follow_up", text: "Share the old photos", basis: "inferred", evidence: [], now: T0 }),
+      id: "i-room-done",
+      doneAt: at(1),
+    }
+    const closedUnknownPersonFollowUp = {
+      ...newImpression({ about: { person: "ghost" }, kind: "follow_up", text: "Check on the old plan", basis: "inferred", evidence: [], now: T0 }),
+      id: "i-ghost-done",
+      doneAt: at(1),
+    }
+    const closedUnknownRoomFollowUp = {
+      ...newImpression({ about: { room: "group:missing" }, kind: "follow_up", text: "Send the old notes", basis: "inferred", evidence: [], now: T0 }),
+      id: "i-missing-room-done",
+      doneAt: at(1),
+    }
+    await living.updateImpressions(about, () => [...stale, open, overtaken, ruledOut, currentLimit])
+    await living.updateImpressions({ room: ROOM }, () => [endedRoomLimit, closedRoomFollowUp])
+    await living.updateImpressions({ room: "group:gone" }, () => [unknownRoomLimit])
+    await living.updateImpressions({ person: "ghost" }, () => [closedUnknownPersonFollowUp])
+    await living.updateImpressions({ room: "group:missing" }, () => [closedUnknownRoomFollowUp])
+
+    const result = await keepUp(friends, living, { now: days(2) })
+    expect(result.followUps.map(({ id }) => id)).toEqual(["i-open"])
+    expect(result.limits.map(({ id }) => id)).toEqual(["i-current-limit"])
+    expect(result.text.split("\n")).toHaveLength(3)
+    expect(result.text).not.toContain("old update")
+    expect(result.history.followUps).toHaveLength(125)
+    expect(result.history.followUps.map(({ id }) => id)).toEqual(expect.arrayContaining([
+      "i-stale-0",
+      "i-stale-119",
+      "i-overtaken",
+      "i-ruled-out",
+      "i-room-done",
+      "i-ghost-done",
+      "i-missing-room-done",
+    ]))
+    expect(result.history.followUps.find(({ id }) => id === "i-ghost-done")?.name).toBe("ghost")
+    expect(result.history.followUps.find(({ id }) => id === "i-missing-room-done")?.name).toBe("group:missing")
+    expect(result.history.limits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "i-ended-room-limit", name: "Weekend hikes", closedAt: at(1) }),
+      expect.objectContaining({ id: "i-unknown-room-limit", name: "the room", closedAt: at(1) }),
+    ]))
   })
 
   it("says so when nobody has drifted", async () => {

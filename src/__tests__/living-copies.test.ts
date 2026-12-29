@@ -10,7 +10,7 @@ import { FileLivingStore, correctImpression, forget, perceive, reflect, restate 
 import type { Impression, ObserveEvent } from "../index"
 import { askImpressions, newImpression } from "../living/impressions"
 import { observe } from "./_told"
-import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
+import { changedImpressions, hadOtherWording, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash, versionOf } from "../living/join"
 import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { dispatchTool } from "../mcp/dispatch"
@@ -688,6 +688,17 @@ describe("what one copy forgets or lets go while the other goes on", () => {
   it("lets go once of what both copies' dreams let go", () => {
     const line = (letGo: string, past: string[]) => ({ id: "i-1", letGo, versions: ["v3"], past })
     expect(joinImpressions([line(at(1), ["v1"]), line(at(2), ["v2"])]).gone).toEqual([line(at(2), ["v1", "v2"])])
+  })
+
+  it("recognizes when a forgotten line names another wording", () => {
+    const item = thought("one wording", { id: "i-wording" })
+    const current = versionOf(item)
+    expect(hadOtherWording(item, [{ id: item.id, forgotten: at(1), versions: [], of: item.id }])).toBe(true)
+    expect(hadOtherWording(item, [{ id: item.id, forgotten: at(1), versions: [current] }])).toBe(false)
+    expect(hadOtherWording(item, [{ id: item.id, letGo: at(1), versions: ["older"] }])).toBe(true)
+    expect(hadOtherWording({ ...item, past: ["older"] }, [{ id: item.id, letGo: at(1), versions: ["older"] }])).toBe(false)
+    expect(hadOtherWording(item, [{ id: item.id, letGo: at(1), versions: ["older", "earlier"] }])).toBe(true)
+    expect(hadOtherWording(item, [{ id: "another", letGo: at(1), versions: ["older"] }])).toBe(false)
   })
 
   it("keeps a completed follow-up visible in history", async () => {

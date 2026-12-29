@@ -514,7 +514,6 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const said = wholeSentence(text, evidence)
         if (!said) { reject("a limit must be a whole sentence someone said, in their exact words, quoted from the evidence"); continue }
         finalText = said
-        if (teller) extra.saidBy = teller
         const secret = secretOf(p.secret)
         if (secret !== undefined) extra.secret = secret
       }
@@ -526,7 +525,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
         // The same words from the same messages, already run out, are nothing new.
-        return list.some((item) => item.id === made.id && (ended(item, now) || pastDue.has(item.id))) ? list : [...list, made]
+        return list.some((item) => item.id === made.id && (item.doneAt || ended(item, now) || pastDue.has(item.id))) ? list : [...list, made]
       })
       applied.added += 1
     } else if (p.op === "confirm" || p.op === "contradict") {
