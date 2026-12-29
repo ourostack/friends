@@ -525,8 +525,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !shut(item) && (kind === "follow_up" || item.saidBy === extra.saidBy) && !(ofTheirs(item.kind) && apart(item, extra)))
         if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
-        // The same words from the same messages, already run out, are nothing new. Nor is a limit someone has since lifted.
-        const lifted = (item: Impression) => kind === "limit" && item.kind === kind && sameText(item.text, finalText) && item.over !== undefined && evidence.at(-1)!.at <= item.over
+        // The same words from the same messages, already run out, are nothing new. Nor is a limit whoever said it has since lifted.
+        const lifted = (item: Impression) => kind === "limit" && item.kind === kind && sameText(item.text, finalText) && item.over !== undefined && teller === setterOf(item) && evidence.at(-1)!.at <= item.over
         return list.some((item) => (item.id === made.id && shut(item)) || lifted(item)) ? list : [...list, made]
       })
       applied.added += 1

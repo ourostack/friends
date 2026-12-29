@@ -998,6 +998,16 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     expect(saved.filter((i) => !i.validUntil)).toHaveLength(1)
   })
 
+  it("keeps a limit someone else set in the same words when only one of them lifted theirs (#1103)", async () => {
+    const text = "Leave the shed until the paint dries"
+    await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text, askedBy: "theo", now: T0 })
+    const [set] = await living.getImpressions({ person: "juno" })
+    await say([{ type: "message", from: "sam", text, at: at(15) }, { type: "message", from: "theo", text: "The paint is dry", at: at(20) }])
+    const [sams, dry] = (await living.getRoom(ROOM))!.observations.slice(-2).map((o) => o.id)
+    await reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions: [set.id], evidence: ev(dry) }, { op: "add", about: { person: "juno" }, kind: "limit", text, evidence: ev(sams) }] })
+    expect((await living.getImpressions({ person: "juno" })).filter((i) => i.text === text && !i.over)).toHaveLength(1)
+  })
+
   it("doesn't bring back a follow-up from the same words once its day went by, but does when it comes up again (#1103)", async () => {
     const add = { op: "add", about: { person: "juno" }, kind: "follow_up", text: "Ask about the stage", dueAt: "2026-12-21", evidence: ev("o2") }
     await reflect(friends, living, { room: ROOM, now: T0, proposals: [add] })
