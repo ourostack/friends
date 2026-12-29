@@ -129,7 +129,7 @@ const NEVER = /nobody|no one|unavailable|not available|can't be reached|cannot b
 describe("the stopped heater: who can physically get to it", () => {
   it("says Vera is home and reached through Theo, quotes the limit, and never says nobody or unavailable", async () => {
     const limit = await seedFamily()
-    expect(limit.saved).toBe(`Saved: Vera: limit, in Theo's words: "don't call Vera at work" (Theo said, Dec 20). Private to you.`)
+    expect(limit.saved).toBe(`Saved: Vera: limit, in Theo's words: "don't call Vera at work" (Theo said, Dec 20).`)
     await say(DM, "direct", [{ type: "message", from: "theo", to: ["agent"], text: "the heater stopped, I'm in Ireland", at: NOW.toISOString() }])
 
     const p = await picture(DM, after(NOW, 0.05))
@@ -277,7 +277,7 @@ describe("telling the agent about someone else", () => {
 
     const hers = await correctImpression(friends, living, { about: { person: "vera" }, kind: "whereabouts", text: "at the library", askedBy: "vera", now: NOW })
     if (!hers.ok || !("after" in hers)) throw new Error("not saved")
-    expect(hers.saved).toBe("Saved: Vera: at the library (Vera said, just now). Private to you.")
+    expect(hers.saved).toBe("Saved: Vera: at the library (Vera said, just now).")
     expect(await correctImpression(friends, living, { about: { person: "vera" }, text: "home", replaces: hers.after.id, askedBy: "theo" })).toMatchObject({ ok: false, status: "refused" })
 
     const his = await correctImpression(friends, living, { about: { person: "vera" }, kind: "whereabouts", text: "home", askedBy: "theo", now: NOW })
@@ -297,17 +297,17 @@ describe("telling the agent about someone else", () => {
     expect(await correctImpression(friends, living, { about: { person: "vera" }, kind: "limit", text: "x", from: "2026-12-22", until: "2026-12-21" })).toMatchObject({ status: "invalid" })
 
     const own = await correctImpression(friends, living, { about: { person: "vera" }, kind: "relation", text: "Theo's sister", with: "imessage-handle:+1theo", now: NOW })
-    expect(own).toMatchObject({ ok: true, status: "added", after: { with: "theo", basis: "stated" }, saved: "Saved: Vera: Theo's sister (with Theo) (said outright, Dec 21). Private to you." })
+    expect(own).toMatchObject({ ok: true, status: "added", after: { with: "theo", basis: "stated" }, saved: "Saved: Vera: Theo's sister (with Theo) (said outright, Dec 21)." })
     if (!own.ok || !("after" in own)) throw new Error("not saved")
     // Replacing a relation keeps who it is with.
     expect(await correctImpression(friends, living, { about: { person: "vera" }, text: "Theo's younger sister", replaces: own.after.id, now: NOW })).toMatchObject({ after: { with: "theo" } })
 
     const brief = await correctImpression(friends, living, { about: { person: "walt" }, kind: "limit", text: "no calls before noon", until: "2026-12-25", askedBy: "agent", now: NOW })
     expect(await correctImpression(friends, living, { about: { person: "walt" }, kind: "limit", text: "no calls tonight", until: "2026-12-21T23:00:00Z", now: NOW })).toMatchObject({ saved: expect.stringContaining("until Dec 21:") })
-    expect(brief).toMatchObject({ saved: `Saved: Walt: limit, in their words, until Dec 25: "no calls before noon" (said outright, Dec 21). Private to you.` })
+    expect(brief).toMatchObject({ saved: `Saved: Walt: limit, in their words, until Dec 25: "no calls before noon" (said outright, Dec 21).` })
     const room = await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi" }])
     expect(room.ok).toBe(true)
-    expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "theo", now: NOW })).toMatchObject({ ok: true, saved: "Saved: room imessage:family: be brief (Theo said, Dec 21). Private to you." })
+    expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "theo", now: NOW })).toMatchObject({ ok: true, saved: "Saved: room imessage:family: be brief (Theo said, Dec 21)." })
     expect(await correctImpression(friends, living, { about: { room: GROUP }, kind: "norm", text: "be brief", askedBy: "pat" })).toMatchObject({ status: "refused" })
   })
 
@@ -333,6 +333,27 @@ describe("telling the agent about someone else", () => {
 })
 
 describe("reflect learns where people are, who they are to each other, and limits in their words", () => {
+  it.each(["whereabouts", "limit"] as const)("keeps a reflected %s through the named local day", async (kind) => {
+    await friends.put("subject", person("subject", "Subject", "friend"))
+    await say(DM, "direct", [{ type: "message", from: "subject", timeZone: "America/Los_Angeles", text: "Please wait until the 29th.", at: NOW.toISOString() }])
+    await reflect(friends, living, {
+      room: DM,
+      now: NOW,
+      proposals: [{ op: "add", about: { person: "subject" }, kind, text: kind === "limit" ? "Please wait until the 29th." : "away", until: "2026-12-29", evidence: [{ room: DM, observationId: "o1" }] }],
+    })
+    const item = (await living.getImpressions({ person: "subject" }))[0]
+    expect(item.validUntil).toBe("2026-12-30T08:00:00.000Z")
+    expect(inSpan(item, new Date("2026-12-30T07:59:00Z"))).toBe(true)
+    expect(inSpan(item, new Date("2026-12-30T08:00:00Z"))).toBe(false)
+  })
+
+  it.each(["whereabouts", "limit"] as const)("keeps a corrected %s through the named local day", async (kind) => {
+    await friends.put("subject", person("subject", "Subject", "friend"))
+    await say(DM, "direct", [{ type: "message", from: "subject", timeZone: "America/Los_Angeles", text: "Hello", at: NOW.toISOString() }])
+    const result = await correctImpression(friends, living, { about: { person: "subject" }, askedBy: "subject", kind, text: "Away", until: "2026-12-29", now: NOW })
+    expect(result).toMatchObject({ ok: true, after: { validUntil: "2026-12-30T08:00:00.000Z" }, saved: expect.stringContaining("until Dec 29") })
+  })
+
   it("adds them from what one person said, and refuses what isn't so", async () => {
     await say(DM, "direct", [
       { type: "message", from: "theo", text: "I'm in Ireland till the 9th. Vera is my sister, she has my spare key. Don't text Vera.", at: NOW.toISOString() },
@@ -344,8 +365,8 @@ describe("reflect learns where people are, who they are to each other, and limit
       now: after(NOW, 1),
       proposals: [
         { op: "add", about: { person: "theo" }, kind: "whereabouts", text: "in Ireland", until: "2026-12-23", from: "2026-12-18", evidence: ev("o1") },
-        { op: "add", about: { person: "vera" }, kind: "relation", with: "theo", text: "Theo's sister; has his spare key", evidence: ev("o1") },
-        { op: "add", about: { person: "vera" }, kind: "limit", text: "Don't text Vera", evidence: ev("o1") },
+        { op: "add", about: { person: "vera" }, kind: "relation", with: "theo", text: "Theo's sister; has his spare key", until: "2026-12-32", evidence: ev("o1") },
+        { op: "add", about: { person: "vera" }, kind: "limit", text: "Don't text Vera", until: "2026-12-22", evidence: ev("o1") },
         { op: "add", about: { person: "vera" }, kind: "limit", text: "Vera is unavailable", evidence: ev("o1") },
         { op: "add", about: { person: "vera" }, kind: "relation", text: "someone's sister", evidence: ev("o1") },
         { op: "add", about: { room: DM }, kind: "whereabouts", text: "Leeds", evidence: ev("o1") },
@@ -368,7 +389,9 @@ describe("reflect learns where people are, who they are to each other, and limit
       ["relation", "theo", "stated", 1],
       ["limit", "theo", "stated", 0],
     ])
-    expect((await living.getImpressions({ person: "theo" }))[0]).toMatchObject({ validFrom: "2026-12-18T00:00:00.000Z", validUntil: "2026-12-23T00:00:00.000Z", source: "said" })
+    // The last day they gave still counts.
+    expect(vera[1].validUntil).toBe("2026-12-23T00:00:00.000Z")
+    expect((await living.getImpressions({ person: "theo" }))[0]).toMatchObject({ validFrom: "2026-12-18T00:00:00.000Z", validUntil: "2026-12-24T00:00:00.000Z", source: "said" })
   })
 })
 

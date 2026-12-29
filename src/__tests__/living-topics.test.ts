@@ -221,7 +221,7 @@ describe("what someone said about one topic", () => {
     const room = { room: TEAM }
     const [threads] = (await living.getRoom(TEAM))!.observations
     await think(TEAM, [{ op: "add", about: room, kind: "norm", text: "no threads", topic: "threads", evidence: [{ room: TEAM, observationId: threads.id }], until: "2026-12-20" }], evening)
-    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("a guess, until Dec 21, 08:00 UTC: no threads")
+    expect((await ask({ about: room, topic: "threads" }, evening)).summary).toBe("a guess, until Dec 20: no threads")
 
     expect(endOfDay("2026-03-28", "Europe/Paris")).toBe("2026-03-28T23:00:00.000Z")
     expect(endOfDay("2026-03-29", "Europe/Paris")).toBe("2026-03-29T22:00:00.000Z")

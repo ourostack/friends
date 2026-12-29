@@ -10,7 +10,7 @@ import { toldAt } from "./unread"
 const FEEDBACK: readonly [FeedbackSignal, RegExp][] = [
   ["thanks", /\b(ty|tysm|thx|thanks|thank you|appreciate it)\b/i],
   ["calm_down", /\b(chill|calm down|relax|too much|slow down|easy there)\b/i],
-  ["style_request", /\b(no|less|fewer|stop with the|without) emojis?\b|\b(shorter|too long|more concise|stop (doing|saying|using)|don'?t (do|say|use))\b/i],
+  ["style_request", /(^|[,.!?;:] *)(short|brief) (answers|messages|replies),? please\b|\b(no|less|fewer|stop with the|without) emojis?\b|\b(shorter|too long|more concise|stop (doing|saying|using)|don'?t (do|say|use))\b/i],
   ["correction", /^(no[,.!]|nope\b|actually\b|not quite\b|that'?s (wrong|not right|not true)|wrong\b)/i],
 ]
 
@@ -35,35 +35,54 @@ export function isToAgent(observation: Observation, log: readonly Observation[],
   return false
 }
 
-function answers(later: Observation, earlier: Observation, log: readonly Observation[]): boolean {
-  return target(later, log) === earlier
-}
-
 export interface AgentLanding {
-  /** Of the agent's recent messages, how many got a reply or a reaction. */
+  /** Of the agent's recent messages, how many got a reaction, a reply, or words to the agent. */
   answered: number
-  /** How many were passed over: others kept talking (three messages or more) and nobody answered or reacted. */
+  /** How many were passed over: others kept talking (three messages or more) and nobody did any of that. */
   ignored: number
-  /** Median seconds from an agent message to the first reply, when there was one. */
+  /** Median seconds from the last of the agent's messages in a row to the first reply, when there was one. */
   medianReplySeconds?: number
   reactions: string[]
 }
 
-/** How the agent's last `window` messages landed. */
-export function agentLanding(log: readonly Observation[], window = 10): AgentLanding {
-  const mine = log.filter((o) => o.type === "message" && o.from === AGENT).slice(-window)
+/**
+ * What came back for one of the agent's messages. People send several in a row and rarely use a reply feature, so a reply
+ * or reaction to any message of that run counts, and so do words to the agent ("thanks, Fern", or anything in a 1:1)
+ * before it writes again.
+ */
+function responsesTo(message: Observation, log: readonly Observation[], selfName: string | undefined, kind: RoomKind): Observation[] {
+  const messages = log.filter((o) => o.type === "message")
+  let first = messages.indexOf(message)
+  let end = first + 1
+  while (messages[first - 1]?.from === AGENT) first -= 1
+  while (messages[end]?.from === AGENT) end += 1
+  const run = messages.slice(first, end)
+  const next = messages.findIndex((o, i) => i > end && o.from === AGENT)
+  const heard = messages.slice(end, next === -1 ? undefined : next)
+  return log.filter((o) => {
+    if (o.from === AGENT) return false
+    const to = target(o, log)
+    return to ? run.includes(to) : heard.includes(o) && addressing(o, log, selfName, kind) === "you"
+  })
+}
+
+/** How the agent's last ten messages landed. */
+export function agentLanding(log: readonly Observation[], selfName?: string, kind: RoomKind = "group"): AgentLanding {
+  const mine = log.filter((o) => o.type === "message" && o.from === AGENT).slice(-10)
   let answered = 0
   let ignored = 0
   const latencies: number[] = []
   const reactions: string[] = []
   for (const message of mine) {
     const after = log.slice(log.indexOf(message) + 1)
-    const responses = after.filter((o) => o.from !== AGENT && answers(o, message, log))
+    const responses = responsesTo(message, log, selfName, kind)
     const reply = responses.find((o) => o.type === "message")
-    reactions.push(...responses.filter((o) => o.type === "reaction").map((o) => o.reaction!))
+    reactions.push(...responses.filter((o) => o.type === "reaction" && target(o, log) === message).map((o) => o.reaction!))
     if (responses.length > 0) answered += 1
     else if (after.filter((o) => o.type === "message" && o.from !== AGENT).length >= 3) ignored += 1
-    if (reply) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
+    // One wait for all it said in a row, so a long gap after three messages isn't three long gaps.
+    const following = after.find((o) => o.type === "message")
+    if (reply && following?.from !== AGENT) latencies.push((Date.parse(reply.at) - Date.parse(message.at)) / 1000)
   }
   latencies.sort((a, b) => a - b)
   return {
@@ -148,11 +167,13 @@ export interface Turn {
   speak?: Verdict
 }
 
-/** Two people trading the last three messages within ten minutes, without the agent. */
-function midExchange(messages: readonly Observation[]): [string, string] | undefined {
+const EXCHANGE = 10 * 60 * 1000
+
+/** Two people trading the last three messages within ten minutes, without the agent, and not yet ten minutes ago. */
+function midExchange(messages: readonly Observation[], now: Date): [string, string] | undefined {
   const [a, b, c] = messages.slice(-3)
   if (!c || [a, b, c].some((o) => o.from === AGENT)) return undefined
-  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > 10 * 60 * 1000) return undefined
+  if (a.from !== c.from || a.from === b.from || Date.parse(c.at) - Date.parse(a.at) > EXCHANGE || now.getTime() - Date.parse(c.at) > EXCHANGE) return undefined
   return [b.from, c.from]
 }
 
@@ -180,7 +201,7 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
   const addressed = last.from === AGENT ? undefined : addressing(last, log, selfName, kind)
   const replied = target(last, log)
   const to = last.to ?? (replied ? [replied.from] : [])
-  const pair = midExchange(messages)
+  const pair = midExchange(messages, now)
   const share = tempo(log, now).share
   const speak: Verdict =
     owed.length > 0
@@ -195,7 +216,7 @@ export function turn(log: readonly Observation[], selfName?: string, kind: RoomK
             ? { verdict: "hold_back", why: "mid_exchange", between: pair }
             : share === "more"
               ? { verdict: "hold_back", why: "saying_more_than_usual" }
-              : agentLanding(log).ignored >= 2
+              : agentLanding(log, selfName, kind).ignored >= 2
                 ? { verdict: "hold_back", why: "going_unanswered" }
                 : { verdict: "may" }
   return {

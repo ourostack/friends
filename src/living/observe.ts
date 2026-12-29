@@ -9,11 +9,12 @@ import { feedbackSignals, isToAgent, target } from "./room-read"
 import type { FeedbackSignal, Impression, Observation, ObservationType, PartyRef, PersonRhythm, RoomKind, RoomLog } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
 import { dreamDue } from "./rhythm"
-import { isTimeZone } from "./clock"
+import { dayIn, isTimeZone } from "./clock"
 import { noteActivity, restate } from "./person-rhythm"
 import { isSafeRecordId } from "../util/safe-id"
 import { evidenceOf, newImpression, withEvidence } from "./impressions"
-import { lastSaid, limitHolds } from "./math"
+import { lastSaid, limitHolds, nextTime } from "./math"
+import { dueZone } from "./room-clock"
 import { observationId } from "./observation-id"
 import { newestObservations } from "./join"
 import { toldAfter, waitingIn } from "./unread"
@@ -205,7 +206,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
     )
   }
 
-  const closedFollowUps = await closeFollowUps(living, room, recorded, now)
+  const closedFollowUps = await closeFollowUps(friends, living, room, recorded, now)
   const whereabouts = await noteLocationShares(friends, living, roomId, kept)
   const unreflected = waitingIn(room).length
 
@@ -231,7 +232,7 @@ export async function observe(friends: FriendStore, living: LivingStore, input: 
 
 const CLOSES: ReadonlySet<string> = new Set<ObservationType>(["followed_up", "ruled_out", "overtaken"])
 
-async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Observation[], now: Date): Promise<string[]> {
+async function closeFollowUps(friends: FriendStore, living: LivingStore, room: RoomLog, recorded: Observation[], now: Date): Promise<string[]> {
   const closing = new Map(recorded.filter((o) => CLOSES.has(o.type)).map((o) => [o.impressionId!, o]))
   if (closing.size === 0) return []
   const closed: string[] = []
@@ -245,7 +246,14 @@ async function closeFollowUps(living: LivingStore, room: RoomLog, recorded: Obse
     const reply = target(by, room.observations)
     const settled = reply?.text && reply.at > lastSaid(impression) ? reply : by
     if (by.type === "overtaken" && !settled.text) continue
+    const zone = await dueZone(friends, living, impression.about)
+    // Told twice of the same time done, as by a harness that tried again.
+    const today = (o: Observation) => dayIn(new Date(o.at), zone ?? "UTC")
+    const again = room.observations.some((o) => o.type === "followed_up" && o.impressionId === impression.id && today(o) === today(by) && !recorded.some((one) => one.id === o.id))
+    if (by.type === "followed_up" && impression.everyDays && again) continue
     const change = (item: Impression): Impression => {
+      // Doing one that repeats settles this time only.
+      if (by.type === "followed_up" && item.dueAt && item.everyDays) return { ...item, ...nextTime({ dueAt: item.dueAt, everyDays: item.everyDays }, new Date(by.at), zone) }
       const done = { ...item, doneAt: now.toISOString() }
       if (by.type === "ruled_out") return { ...done, ruledOutBy: by.limitId }
       return by.type === "overtaken" ? withEvidence({ ...done, overtakenBy: settled.id }, [evidenceOf(room.id, settled)]) : done

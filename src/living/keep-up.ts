@@ -4,9 +4,10 @@
 // for someone stand beside both: a follow-up says to do something, and may be older than the limit that rules it out.
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
-import { describeImpression, liveImpressions, nameLookup, view } from "./impressions"
+import { describeImpression, liveImpressions, nameLookup, promised, thenEvery, view, zoneOf } from "./impressions"
+import { dueZone } from "./room-clock"
 import type { ImpressionView } from "./impressions"
-import { bandOf, limitHolds, strengthAt } from "./math"
+import { bandOf, dueDay, limitHolds, strengthAt } from "./math"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Impression, Subject } from "./types"
@@ -24,7 +25,7 @@ const MIN_DRIFT_DAYS = 7
 const FOLLOW_UP_HORIZON_DAYS = 2
 
 /** A limit to keep to, and who or what it is about. */
-export type HeldLimit = ImpressionView & Pick<Impression, "about">
+export type HeldLimit = Omit<ImpressionView, "text" | "why"> & Pick<Impression, "about"> & { why: Omit<ImpressionView["why"][number], "quote">[] }
 
 export interface Drifting {
   friendId: string
@@ -34,7 +35,7 @@ export interface Drifting {
   silentDays: number
   matters: ImpressionView[]
   /** The limits set about them, now or to come. */
-  limits: HeldLimit[]
+  limitIds: string[]
 }
 
 export interface FollowUp {
@@ -44,14 +45,18 @@ export interface FollowUp {
   name: string
   text: string
   dueAt?: string
+  everyDays?: number
+  /** You said you would. */
+  promised?: true
   /** The limits to keep to: about this person or room, anyone it names, and anyone in the room. */
-  limits: HeldLimit[]
+  limitIds: string[]
 }
 
 export interface KeepUp {
   ok: true
   drifting: Drifting[]
   followUps: FollowUp[]
+  limits: HeldLimit[]
   text: string
 }
 
@@ -68,13 +73,21 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   const held = all.filter((impression) => limitHolds(impression, now))
   const everyone = (await friends.listAll?.()) ?? []
   const nameOf = await nameLookup(friends)
+  const limits = new Map<string, HeldLimit>()
   /** The limits about a person or room, anyone the text names, and anyone seen in that room or linked to it. */
-  const limitsFor = (about: Subject, text = ""): HeldLimit[] => {
+  const limitsFor = (about: Subject, text = ""): string[] => {
     const room = "room" in about ? about.room : undefined
     const seen = "room" in about ? rooms.filter((log) => log.id === room).flatMap((log) => log.observations.flatMap((o) => [o.from, ...(o.to ?? [])])) : [about.person]
     const others = everyone.filter((friend) => namesFriend(text, friend) || friend.externalIds.some((ext) => ext.externalId === room))
     const people = new Set([...seen, ...others.map((friend) => friend.id)])
-    return held.filter((limit) => ("person" in limit.about ? people.has(limit.about.person) : subjectKey(limit.about) === subjectKey(about))).map((limit) => ({ ...view(limit, now), about: limit.about }))
+    return held.filter((limit) => ("person" in limit.about ? people.has(limit.about.person) : subjectKey(limit.about) === subjectKey(about))).map((limit) => {
+      if (!limits.has(limit.id)) {
+        const shown = view(limit, now)
+        const { text: _text, why, ...details } = shown
+        limits.set(limit.id, { ...details, about: limit.about, why: why.map(({ room, observationId, at }) => ({ room, observationId, at })) })
+      }
+      return limit.id
+    })
   }
 
   // The days each person was heard from, across every room.
@@ -98,12 +111,13 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     const silentDays = Math.floor((now.getTime() - Date.parse(last.get(party)!)) / DAY_MS)
     if (silentDays < Math.max(DRIFT_FACTOR * usualGapDays, MIN_DRIFT_DAYS)) continue
     const matters = (await liveImpressions(friends, living, { person: party }, now)).filter((v) => v.kind === "matters").slice(0, 3)
-    drifting.push({ friendId: party, name: friend.name, lastContactAt: last.get(party)!, usualGapDays, silentDays, matters, limits: limitsFor({ person: party }) })
+    drifting.push({ friendId: party, name: friend.name, lastContactAt: last.get(party)!, usualGapDays, silentDays, matters, limitIds: limitsFor({ person: party }) })
   }
   drifting.sort((a, b) => b.silentDays / b.usualGapDays - a.silentDays / a.usualGapDays)
 
   const horizon = now.getTime() + FOLLOW_UP_HORIZON_DAYS * DAY_MS
   const followUps: FollowUp[] = []
+  const dueDays = new Map<string, string>()
   for (const impression of all) {
     if (impression.kind !== "follow_up" || impression.doneAt) continue
     if (impression.dueAt && Date.parse(impression.dueAt) > horizon) continue
@@ -111,27 +125,24 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     const friendId = "person" in impression.about ? impression.about.person : undefined
     const room = "room" in impression.about ? impression.about.room : undefined
     const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-    followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(impression.dueAt ? { dueAt: impression.dueAt } : {}), limits: limitsFor(impression.about, impression.text) })
+    if (impression.dueAt) dueDays.set(impression.id, dueDay(impression.dueAt, await dueZone(friends, living, impression.about, impression.saidBy)))
+    followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(impression.dueAt ? { dueAt: impression.dueAt } : {}), ...(impression.everyDays ? { everyDays: impression.everyDays } : {}), ...(promised(impression) ? { promised: true as const } : {}), limitIds: limitsFor(impression.about, impression.text) })
   }
   // Dated follow-ups first, soonest first; undated after them.
   followUps.sort((a, b) => (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff"))
 
-  /** The limits as their own lines, under what they hold for: whose, their words, and whether they are a secret. */
-  const limitLines = async (limits: readonly HeldLimit[]): Promise<string[]> =>
-    Promise.all(
-      limits.map(async (limit) => {
-        const who = "person" in limit.about ? await nameOf(limit.about.person) : "the room"
-        return `  Keep to this about ${who}: ${await describeImpression(limit, nameOf, now)}.${limit.secret === false || ("person" in limit.about && limit.saidBy === limit.about.person) ? "" : ` Never let ${who} know it, or that there is one.`} (limitId ${limit.id})`
-      }),
-    )
-
   const text: string[] = []
   for (const d of drifting) {
-    text.push(`${d.name}: quiet for ${d.silentDays} days (usually every ${d.usualGapDays}).${d.matters.length > 0 ? ` What matters to them: ${d.matters.map((m) => m.text).join("; ")}.` : ""}`, ...(await limitLines(d.limits)))
+    text.push(`${d.name}: quiet for ${d.silentDays} days (usually every ${d.usualGapDays}).${d.matters.length > 0 ? ` What matters to them: ${d.matters.map((m) => m.text).join("; ")}.` : ""}${d.limitIds.length ? ` Keep to limits ${d.limitIds.join(", ")}.` : ""}`)
   }
-  for (const f of followUps) text.push(`Follow up with ${f.name}${f.dueAt ? ` by ${f.dueAt.slice(0, 10)}` : ""}: ${f.text} (observe followed_up with impressionId ${f.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way${f.limits.length > 0 ? ", or ruled_out with it and the limitId when a limit below doesn't allow it" : ""})`, ...(await limitLines(f.limits)))
+  for (const f of followUps) text.push(`${f.promised ? "You promised" : "Follow up with"} ${f.name}${f.dueAt ? ` by ${dueDays.get(f.id)}` : ""}${thenEvery(f.everyDays)}: ${f.text} (impressionId ${f.id}${f.limitIds.length > 0 ? `; keep to limits ${f.limitIds.join(", ")}` : ""})`)
+  if (followUps.length > 0) text.push("When done, observe followed_up with the impressionId; or overtaken with it and replyTo or text saying why when settled some other way; or ruled_out with it and the limitId when a limit doesn't allow it.")
+  for (const limit of held.filter((item) => limits.has(item.id))) {
+    const who = "person" in limit.about ? await nameOf(limit.about.person) : "the room"
+    text.push(`  Keep to this about ${who}: ${await describeImpression(view(limit, now), nameOf, now, await zoneOf(living, limit.about, limit.saidBy))}.${limit.secret === false || ("person" in limit.about && limit.saidBy === limit.about.person) ? "" : ` Never let ${who} know it, or that there is one.`} (limitId ${limit.id})`)
+  }
   if (text.length === 0) text.push("Nobody has drifted and no follow-ups are due.")
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })
-  return { ok: true, drifting, followUps, text: text.join("\n") }
+  return { ok: true, drifting, followUps, limits: [...limits.values()], text: text.join("\n") }
 }

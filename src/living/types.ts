@@ -112,8 +112,12 @@ export interface Impression {
   lastContradictedAt?: string
   /** When it was last said, which can be well before a reflection confirmed it, and which nothing said against it moves. */
   saidAt?: string
-  /** A follow-up's due time. */
+  /** When a follow-up is due, or, with `everyDays`, a day it happens. A whole day is its midnight in UTC. */
   dueAt?: string
+  /** It comes round again every so many days from `dueAt`: a promised reminder, a class every other Thursday. */
+  everyDays?: number
+  /** The date before `dueAt` of a follow-up that comes round again, kept once that date's was done. */
+  lastDueAt?: string
   /** When a follow-up was closed: it was done, or `ruledOutBy` or `overtakenBy` says why it wasn't. */
   doneAt?: string
   /** The limit (an impression id) a follow-up would have broken, so it was closed without being done. Kept while that
@@ -121,7 +125,8 @@ export interface Impression {
   ruledOutBy?: string
   /** For a follow-up closed because what it was about was settled some other way: the observation that says so. */
   overtakenBy?: string
-  /** Who told the agent: a friend id, or the person themselves for something a sense passed on. */
+  /** Who told the agent: a friend id, or the person themselves for something a sense passed on. On a follow-up, the
+   * agent itself, when it said it would. */
   saidBy?: PartyRef
   /** A limit: false when it is only how to treat the person ("don't text her"). True, or not known yet, it keeps
    * something from them ("don't tell her"). */

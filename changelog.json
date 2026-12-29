@@ -1,12 +1,48 @@
 {
   "versions": [
     {
-      "version": "0.1.0-alpha.70",
+      "version": "0.1.0-alpha.75",
       "changes": [
         "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
-        "Shared writing is off by default. Hosts must upgrade every reader and coordinate all writers and rollback before enabling it. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
+        "Shared writing is off by default. It requires Ouro v2.0.44 or later. Keep v1 and incompatible writers off the bundle, and coordinate the upgrade and rollback on every copy. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
         "Even in ordinary stores, a lookup can now throw UnresolvedIdentityError if a conflicted record might match or an external identity belongs to more than one friend. Resolve the conflict before retrying.",
         "Friend records keep the history of retired peer addresses across edits and merges. A retired address is not a sender identity. If two copies disagree about its successor, the record needs repair."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.74",
+      "changes": [
+        "Reflection revisits up to 100 previously read messages to find evidence that an open follow-up was settled (#1103).",
+        "keep_up shows each limit and its closure instructions once, with follow-ups referring to shared limits by ID (#1103)."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.73",
+      "changes": [
+        "What the agent said it would do is kept as its own promise, with when it's due and how often it repeats: perceive shows it on a line of its own as \"You promised\", keep_up says so too, it doesn't fade before it's due, and doing one that repeats moves it to its next date (#1098).",
+        "Something that comes round again, such as a class every other Thursday, shows its next date, and a follow-up or an event moved to an earlier day keeps the new day, and a day already done doesn't come back; days are counted in the time zone of the people in the room when the room states none (#1098).",
+        "Follow-ups made by reflection are plans, not words attributed to the person, including the ones saved by earlier versions; forgetting explains that other people's messages can remain, and room counts say when membership is unknown (#1098).",
+        "Saved impressions no longer claim to be private to the agent, concerns read separately, and day-only limits and places end at midnight in the person's time zone (#1098).",
+        "A limit whose words don't say what it's about names its topic, impressions give the day something was last said instead of the day a reflection confirmed it, and several messages sent in a row count as one wait in the usual reply time (#1098). Needs Ouro 2.0.30 or later."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.72",
+      "changes": [
+        "perceive no longer says two people are mid-exchange, and to hold back, once they've been quiet for ten minutes (#937). Before, it went on saying so until somebody else wrote, even a day later."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.71",
+      "changes": [
+        "A limit, or where someone is, that reflect saves with a day as its end now holds through that day (#937). Before, it ended as that day began, so \"please don't ask before the 30th\" stopped holding a day early. correct already kept the whole day."
+      ]
+    },
+    {
+      "version": "0.1.0-alpha.70",
+      "changes": [
+        "An answer now counts as an answer when it names the agent or comes in a 1:1, without needing a reply marker (#937). Before, perceive called those messages unanswered and, after two, told the agent to speak less.",
+        "What perceive still can't match to an answer it now calls \"no direct reply\" instead of \"unanswered\", and \"short answers please\" is noticed as a request about style."
       ]
     },
     {

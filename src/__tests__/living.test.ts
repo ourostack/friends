@@ -326,6 +326,8 @@ describe("feedback words", () => {
     expect(feedbackSignals("ty!!")).toEqual(["thanks"])
     expect(feedbackSignals("chill")).toEqual(["calm_down"])
     expect(feedbackSignals("no emojis please")).toEqual(["style_request"])
+    expect(feedbackSignals("you're writing too much, short answers please")).toEqual(["calm_down", "style_request"])
+    expect(feedbackSignals("can you draft Theo a short message please?")).toEqual([])
     expect(feedbackSignals("actually it was Tuesday")).toEqual(["correction"])
     expect(feedbackSignals("see you at noon")).toEqual([])
   })
@@ -512,9 +514,11 @@ describe("room reading", () => {
     const log = (events: Partial<Observation>[]): Observation[] =>
       events.map((e, i) => ({ type: "message", id: `o${i + 1}`, at: at(i), ...e }) as Observation)
     const exchange = log([{ from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "theo", text: "c" }])
-    expect(turn(exchange).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["juno", "theo"] })
+    expect(turn(exchange, undefined, "group", new Date(at(12))).speak).toEqual({ verdict: "hold_back", why: "mid_exchange", between: ["juno", "theo"] })
+    // Once they've gone quiet, it's over.
+    expect(turn(exchange, undefined, "group", new Date(at(13))).speak).toEqual({ verdict: "may" })
     const slow = log([{ from: "theo", text: "a" }, { from: "juno", text: "b", at: at(30) }, { from: "theo", text: "c", at: at(31) }])
-    expect(turn(slow).speak).toEqual({ verdict: "may" })
+    expect(turn(slow, undefined, "group", new Date(at(32))).speak).toEqual({ verdict: "may" })
 
     // Usually the agent says about 1 in 10 here; lately it has said 8 of the last 20.
     const usual = Array.from({ length: 40 }, (_, i) => ({ from: i % 10 === 0 ? "agent" : i % 2 ? "theo" : "juno", text: "x" }))
@@ -532,6 +536,34 @@ describe("room reading", () => {
       { from: "agent", text: "2" }, { from: "theo", text: "d" }, { from: "juno", text: "e" }, { from: "pat", text: "f" },
     ])
     expect(turn(unanswered).speak).toEqual({ verdict: "hold_back", why: "going_unanswered" })
+  })
+
+  it("counts an answer that names the agent without the reply feature, for what it said last", () => {
+    const log = (events: Partial<Observation>[]): Observation[] =>
+      events.map((e, i) => ({ type: "message", id: `o${i + 1}`, messageId: `m${i + 1}`, at: at(i), ...e }) as Observation)
+    const chat: Partial<Observation>[] = [
+      { from: "agent", text: "Sunset is 8:21." }, { from: "agent", text: "So dinner at 7:30." },
+      { from: "juno", text: "ooh yes" }, { from: "theo", text: "lol" }, { from: "pat", text: "thanks Fern!" },
+      { from: "agent", text: "Here's a packing list." }, { from: "theo", text: "Fern, shorter please" },
+      { from: "agent", text: "Got it" }, { from: "juno", text: "boat's booked" }, { from: "theo", text: "nice" }, { from: "pat", text: "is there ice?" },
+    ]
+    expect(agentLanding(log(chat), "Fern")).toMatchObject({ answered: 3, ignored: 1 })
+    expect(turn(log(chat), "Fern").speak).toEqual({ verdict: "may" })
+
+    // Words to the agent answer what it said last, and a reply to someone else's message answers neither.
+    const older: Partial<Observation>[] = [
+      { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
+      { from: "agent", text: "2" }, { from: "theo", text: "d", replyTo: "m2" }, { from: "juno", text: "Fern would know", replyTo: "m4" }, { from: "pat", text: "e" },
+    ]
+    expect(agentLanding(log(older), "Fern")).toMatchObject({ answered: 0, ignored: 2 })
+    expect(agentLanding(log([...older, { from: "juno", text: "thanks Fern" }]), "Fern")).toMatchObject({ answered: 1, ignored: 1 })
+
+    // One reply or reaction answers all the agent said in a row; a reply to a message the log can't match still counts.
+    const rest: Partial<Observation>[] = [{ from: "juno", text: "a" }, { from: "pat", text: "b" }, { from: "juno", text: "c" }]
+    const run: Partial<Observation>[] = [{ from: "agent", text: "1" }, { from: "agent", text: "2" }]
+    expect(agentLanding(log([...run, { from: "theo", text: "perfect", replyTo: "m2" }, ...rest]))).toMatchObject({ answered: 2, ignored: 0 })
+    expect(agentLanding(log([...run, { type: "reaction", from: "theo", reaction: "👍", replyTo: "m2" }, ...rest]))).toEqual({ answered: 2, ignored: 0, reactions: ["👍"] })
+    expect(agentLanding(log([...run, ...rest.map((o) => ({ ...o, replyTo: "elsewhere" }))]), "Fern", "direct")).toMatchObject({ answered: 2, ignored: 0 })
   })
 
   it("reads how the agent's messages landed and the room's tempo", async () => {
@@ -584,7 +616,7 @@ describe("perceive", () => {
     expect(p.text).toContain("Theo (family), 8:03am Sun: strong, said outright: short replies; faint: may be tired this week")
     expect(p.text).toContain("8:03am Sun there")
     expect(p.text).toContain("Juno (acquaintance)")
-    expect(p.text).toContain("(group, 3 people)")
+    expect(p.text).toContain("(group, 3 people known from messages or links, membership is unknown)")
     expect(p.text).toContain("Pace: 3 messages in the last hour")
   })
 
@@ -592,11 +624,11 @@ describe("perceive", () => {
     await say([{ type: "message", from: "theo", text: "hi", at: at(0) }], T0, "imessage:solo")
     const p = await perceive(friends, living, { room: "imessage:solo", now: new Date(at(1)) })
     if (!p.ok) throw new Error("not ok")
-    expect(p.text).toContain("(group, 1 person)")
+    expect(p.text).toContain("(group, 1 person known from messages or links, membership is unknown)")
     expect(p.text).toContain("Pace: 1 message in the last hour")
   })
 
-  it("says when nothing is waiting, how messages went unanswered, and works for a 1:1", async () => {
+  it("says what is owed in a 1:1, where plain answers count as answers", async () => {
     await say(
       [
         { type: "message", from: "agent", text: "thoughts?", at: at(0) },
@@ -611,7 +643,8 @@ describe("perceive", () => {
     const p = await perceive(friends, living, { room: "dm:pat", now: new Date(at(4)) })
     if (!p.ok) throw new Error("not ok")
     expect(p.text).toContain("Room: dm:pat (1:1)")
-    expect(p.text).toContain("1 of your recent messages went unanswered")
+    expect(p.landing).toMatchObject({ answered: 1, ignored: 0, medianReplySeconds: 60 })
+    expect(p.text).not.toContain("no direct reply")
     expect(p.text).toContain('Now: owed by you: Pat wrote to you 3m ago ("a"); Pat wrote to you 2m ago ("b"). Answer, or rest with a reason.')
     expect(p.members.find((m) => m.party === "pat")).toMatchObject({ trust: "stranger", kind: "human" })
     expect(p.room.clock).toBeUndefined()
@@ -788,7 +821,8 @@ describe("perceive: the rest of the picture", () => {
       { from: "agent", text: "1" }, { from: "theo", text: "a" }, { from: "juno", text: "b" }, { from: "pat", text: "c" },
       { from: "agent", text: "2" }, { from: "theo", text: "d" }, { from: "juno", text: "e" }, { from: "theo", text: "f", at: at(30) },
     ])
-    expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have gone unanswered. Speak less until someone brings you in.")
+    expect(ignored.text).toContain("2 of your recent messages got no direct reply.")
+    expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have had no direct reply. Speak less until someone brings you in.")
 
     expect((await picture("r:now", [{ from: "theo", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Theo asked you just now ("Slugger?").')
     expect((await picture("r:hours", [{ from: "theo", text: "Slugger, ping" }], 150)).text).toContain("Theo wrote to you 2h30m ago")
@@ -830,6 +864,13 @@ describe("perceive: another agent", () => {
     return p.text
   }
 
+  it("separates a concern from its own words", async () => {
+    await meet(1)
+    const about = { person: "ouroboros" }
+    await living.updateImpressions(about, () => [newImpression({ about, kind: "matters", text: "Proud of a project", basis: "inferred", evidence: [], now: T0 })])
+    expect(await meet(1)).toContain("cares about: Proud of a project")
+  })
+
   it("leads with what it works on and cares about, ahead of stronger impressions", async () => {
     await meet(1)
     const about = { person: "ouroboros" }
@@ -839,7 +880,7 @@ describe("perceive: another agent", () => {
     await add("works_on", "the v2 engine", "inferred")
     await add("matters", "that agents keep their word", "inferred")
     const line = (await meet(1)).split("\n").find((l) => l.startsWith("Ouroboros ("))!
-    expect(line).toMatch(/^Ouroboros \(\w+\): \w+: works on the v2 engine; \w+: cares about that agents keep their word; \w+, said outright: precise; /)
+    expect(line).toMatch(/^Ouroboros \(\w+\): \w+: works on the v2 engine; \w+: cares about: that agents keep their word; \w+, said outright: precise; /)
     expect(line).not.toContain("patient")
   })
 
@@ -1058,6 +1099,27 @@ describe("impressions: ask, correct, forget", () => {
     expect(await forget(friends, living, { about: { room: "group:none" } })).toMatchObject({ impressions: 0, observations: 0 })
   })
 
+  it("reports retained mentions and does not claim an observed count is the complete group", async () => {
+    await friends.put("subject", person("subject", "Subject"))
+    await say([
+      { type: "message", from: "subject", text: "hello" },
+      { type: "message", from: "pat", text: "Subject has news" },
+      { type: "message", from: "juno", text: "hello" },
+    ])
+    const result = await forget(friends, living, { about: { person: "subject" }, askedBy: "subject" })
+    expect(result).toMatchObject({ ok: true, stays: expect.stringContaining("other people's messages, including any that name them, may remain") })
+    const picture = await perceive(friends, living, { room: ROOM, now: T0 })
+    expect(picture).toMatchObject({ ok: true, text: expect.stringContaining("membership is unknown") })
+    expect((await living.getRoom(ROOM))!.observations.some((o) => o.text === "Subject has news")).toBe(true)
+  })
+
+  it("does not claim a saved impression is private from the person it concerns", async () => {
+    await friends.put("subject", person("subject", "Subject"))
+    const saved = await correctImpression(friends, living, { about: { person: "subject" }, text: "An observation", now: T0 })
+    expect(saved).toMatchObject({ ok: true, saved: expect.not.stringContaining("Private to you") })
+    expect(await askImpressions(friends, living, { about: { person: "subject" }, askedBy: "subject", now: T0 })).toMatchObject({ ok: true, impressions: [expect.objectContaining({ text: "An observation" })] })
+  })
+
   it("reports messages under a reused handle without removing either holder's words", async () => {
     const handle = "imessage-handle:+1shared"
     await say([
@@ -1125,12 +1187,13 @@ describe("keep_up", () => {
     await say([1, 2, 3].map((d) => ({ type: "message" as const, from: "imessage-handle:+1x", text: "b", at: days(d).toISOString() })))
     await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "his recital", now: T0 })
     const due = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask how the recital went", basis: "inferred", evidence: [], dueAt: days(20).toISOString(), now: days(20) })
+    const limit = newImpression({ about: { person: "theo" }, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0 })
     const later = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "far off", basis: "inferred", evidence: [], dueAt: days(90).toISOString(), now: days(20) })
     const faded = { ...newImpression({ about: { person: "theo" }, kind: "follow_up" as const, text: "old", basis: "inferred" as const, evidence: [], now: T0 }), strength: 0.01 }
     const roomFollowUp = newImpression({ about: { room: ROOM }, kind: "follow_up", text: "share the photos", basis: "stated", evidence: [], now: days(20) })
     const unnamed = newImpression({ about: { room: "group:gone" }, kind: "follow_up", text: "x", basis: "stated", evidence: [], now: days(20) })
     const gonePerson = newImpression({ about: { person: "ghost" }, kind: "follow_up", text: "y", basis: "stated", evidence: [], now: days(20) })
-    await living.updateImpressions({ person: "theo" }, (list) => [...list, due, later, faded])
+    await living.updateImpressions({ person: "theo" }, (list) => [...list, due, later, faded, limit])
     await living.updateImpressions({ room: ROOM }, () => [roomFollowUp])
     await living.updateImpressions({ room: "group:gone" }, () => [unnamed])
     await living.updateImpressions({ person: "ghost" }, () => [gonePerson])
@@ -1138,10 +1201,14 @@ describe("keep_up", () => {
     const r = await keepUp(friends, living, { now: days(21) })
     expect(r.drifting.map((d) => [d.name, d.usualGapDays, d.silentDays])).toEqual([["Theo", 1, 16]])
     expect(r.drifting[0].matters[0].text).toBe("his recital")
+    expect(r.drifting[0].limitIds).toEqual([limit.id])
+    expect(r.followUps.find((f) => f.id === due.id)?.limitIds).toEqual([limit.id])
     expect(r.followUps.map((f) => f.name).slice(0, 1)).toEqual(["Theo"])
     expect(r.followUps.map((f) => f.name).sort()).toEqual(["Theo", "Weekend hikes", "ghost", "group:gone"])
     expect(r.text).toContain("Theo: quiet for 16 days (usually every 1). What matters to them: his recital.")
-    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (observe followed_up with impressionId ${due.id} when done, or overtaken with it and replyTo or text saying why when that was settled some other way)`)
+    expect(r.text).toContain(`Keep to limits ${limit.id}.`)
+    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (impressionId ${due.id}; keep to limits ${limit.id})`)
+    expect(r.text).toContain("When done, observe followed_up with the impressionId")
 
     const closed = await say([{ type: "followed_up", from: "agent", impressionId: due.id }, { type: "followed_up", from: "agent", impressionId: "i-none" }], days(21))
     expect(closed.closedFollowUps).toEqual([due.id])

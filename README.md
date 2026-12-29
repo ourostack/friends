@@ -121,7 +121,9 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   let go. The agent controls the rhythm (`reflect {every: "6h"}`, `"off"`, or run it now);
   `observe` and `perceive` report `dreamDue`. The model only proposes. friends checks each proposal
   against the record: a known subject, real evidence, and "said outright" only when the person said
-  it themselves. friends never owns a provider. Pass `think` to `createFriendsMcpServer`'s `living`,
+  it themselves. What the agent itself said it would do ("I'll remind you all every other Wednesday") is
+  kept as its promise, with when it is due and how often it repeats; `perceive` gives it a line of
+  its own, and doing it once moves a repeating one to its next date. friends never owns a provider. Pass `think` to `createFriendsMcpServer`'s `living`,
   or let the client answer `sampling/createMessage` (quick asks for a cheap model, deep for a
   capable one). With neither, `reflect` returns the brief so the agent can think it through and
   send its proposals back.
@@ -131,12 +133,14 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   whoever said it says so. The next deep pass still sees what a quick pass ended, to end anything
   that one missed, and then lets it go.
 - **Keeping friends.** `keep_up` lists people who have gone quiet for much longer than usual for
-  them, follow-ups that are due, and what matters to each. The limits people set stand beside both,
-  since a follow-up can be older than the limit that rules it out. `reflect` writes follow-ups that
+  them, follow-ups that are due, and what matters to each. Each entry's `limitIds` points to shared
+  `limits`; their words are shown once in `text` with the matching id, since a follow-up can be older
+  than the limit that rules it out. `reflect` writes follow-ups that
   keep to those limits. One a limit doesn't allow is closed with `ruled_out` rather than
   `followed_up`, and isn't written again while the limit holds. One whose subject was called off or
   settled some other way is closed as `overtaken`, by the agent or by reflection, with the message
-  that settled it.
+  that settled it. Deep reflection also revisits up to 100 previously read messages from the rooms
+  those open follow-ups came from, to find settlements an earlier pass missed.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
   learns changes trust. People can ask what the agent thinks of them (`impressions` with
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions
@@ -161,7 +165,13 @@ read it. Someone's time zone stays in `_rhythms/<friendId>.json`, where a harnes
 
 **The shared writer is off by default.** `FileFriendStore(dir)`, `openFileBundle` and the standalone MCP server keep writing ordinary JSON. Neither store installs a Git union rule for friend records. This version can read shared records but refuses to overwrite or delete one in ordinary mode.
 
-**Release and rollback:** Ouro's sender lookup, roster, search and grant commands must first ship support for reading a merged file before Friends runs. Sync all copies and stop every older writer, including the Rust file store. Only then can the host opt in with `new FileFriendStore(dir, { sharedRecords: 1, maxSyncBytes })` and provide a clone-local `friends/[A-Za-z0-9]*.json text eol=lf merge=union` rule. Never distribute that rule to older writers: merging their indented JSON can silently duplicate keys. An older binary cannot enforce this guard. A downgrade requires stopping sync and all writers, resolving every record, retiring the rule on every clone and migrating to a common single-object baseline. There is no in-place downgrade.
+**Keep shared writing off until the host can reject ambiguous senders on every lookup.** [Ouro v2.0.44](https://github.com/ourostack/ouroboros/releases/tag/v2-2.0.44) is the first v2 release that reads the merged file, but its [sender lookup](https://github.com/ourostack/ouroboros/blob/v2-2.0.44/engine/crates/ouro-sense-host/src/friends.rs#L256-L269) takes the first matching record. A later sync can give two friends the same handle even if the initial check passed. V1, including its grant commands, and the Rust file store cannot use this format.
+
+1. The host owner inventories every copy, including offline copies, background sync and recovery tools. Stop writes, sync to one common revision, pause sync, and retain a private backup of that revision and the claim journals. Keep any unverified copy disconnected. If a sender can match different records under the transport's aliases or tenant rules, stop and resolve that ambiguity before granting access.
+2. Upgrade all readers first. On a separate synthetic bundle, run the reader check below before Friends touches the file. `ouro-v2 memory search tea --kind friends --bundle <sample> --json` against a fresh search database must find one Pat with both notes and stranger trust. Check the roster, sender lookup and grant commands separately. After syncing two different friends with the same handle, neither may gain access in either file order. Keep v1 and any writer that discards `_sync` off the bundle, including during automatic fallback.
+3. Only after every copy passes, the host can opt in with `new FileFriendStore(dir, { sharedRecords: 1, maxSyncBytes })` and provide `friends/[A-Za-z0-9]*.json text eol=lf merge=union` in each clone's `.git/info/attributes`. Verify `git check-attr merge -- friends/pat.json` on each clone. Never commit that rule for older writers. Resume sync and writes together only after a two-copy rehearsal preserves notes, removals and revocation.
+
+**Rollback:** pause sync and all writers together. Retain the current files, Git tips and journals. Remove only the host's friend rule from every clone and verify it no longer applies. Keep a compatible reader in read-only use until all copies can resume on the same supported release. There is no in-place downgrade. Do not restore a stale backup over later removals or revocations. Returning to a legacy writer requires a separate verified migration to one reconciled baseline and retiring or reseeding every stale copy.
 
 Each shared write replaces `friends/<friendId>.json` with one complete object on one line. Git can leave several lines. The store resolves them on read and writes one line on the next change. It joins preferences by key and retains both copies' notes, links and outcomes. Saving the same note twice does not make a second note or grant permission to share it. Different facts saved under one key get separate keys. A removal beats a concurrent edit. A fresh note or link after the removal can restore it. Conflicting trust decisions take the lower level, and revocation wins. A disputed identity pin needs resolution.
 
@@ -175,7 +185,7 @@ An old claim cannot restore an unlinked identity. An explicit link must name the
 
 **History cost:** each store instance that updates a shared record adds one writer counter and entries for the keys it changes. Reuse the store across turns. Each distinct `usage.usageId` adds a digest and count. Use the same id for retries or when two copies can receive the same usage report. Without an id, calls count separately. `maxSyncBytes` is the host's per-record budget for the UTF-8 JSON of `_sync`. Merged input can exceed that budget and remains readable. Writes over budget must strictly reduce access or unlink an identity, with no unrelated edits. This lets a revocation take effect immediately and keeps its removal history. Raise the budget before retrying other changes; pruning counters, removals or ids can resurrect data or count a turn twice.
 
-**Reader check:** use [these two lines](fixtures/golden/merged-friend.jsonl) as `friends/pat.json`, in either order and repeated. Before any rewrite, Pat must be a stranger with revoked admission and no initiative, no linked identities, only the notes `drink: tea` and `game: chess`, 18 tokens (10 shared, plus 3 and 5) and generation 2. Reject duplicate JSON keys, different incarnations and different records at the same clock. Never take the first or last line. The [join code](src/friend-join.ts) defines the field clocks, removal markers and counters in `_sync`; keep that metadata out of the public record.
+**Reader check:** use [these two lines](fixtures/golden/merged-friend.jsonl) as `friends/pat.json`, in either order and repeated. Before any rewrite, Pat must be a stranger with revoked admission, no linked identities and only the notes `drink: tea` and `game: chess`. Friends also reports no initiative, 18 tokens (10 shared, plus 3 and 5) and generation 2. Reject duplicate JSON keys, different incarnations and different records at the same clock. Never take the first or last line. The [join code](src/friend-join.ts) defines the field clocks, removal markers and counters in `_sync`; keep that metadata out of the public record.
 
 ### 2. Connectivity — the git-backed mailbox fallback
 
@@ -444,7 +454,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. The agent's own message or rest can carry `read`, the messages it read since its last one: it settles those alone, and any other with a `messageId` stays owed until a later list names it or one comes without `read`. Learns each sender's time zone. |
-| `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
+| `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, what the agent promised and hasn't done, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
 | `impressions` | What the agent thinks of a person, a room or both, and why (the observations behind each). `topic` returns only what is about one thing, each saying whether it holds always, for now, as a guess, later or in the past. A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
 | `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `topic` says what it is about, such as email. `time_zone` sets their time zone. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |

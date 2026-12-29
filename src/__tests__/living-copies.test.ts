@@ -54,6 +54,7 @@ class Copy {
   }
   openShared() {
     // The synthetic host has upgraded every reader. This rule is local to this one clone.
+    mkdirSync(join(this.dir, ".git", "info"), { recursive: true })
     writeFileSync(join(this.dir, ".git", "info", "attributes"), "friends/[A-Za-z0-9]*.json text eol=lf merge=union\n")
     this.friends = new FileFriendStore(this.friendsDir, { sharedRecords: 1, maxSyncBytes: 16_384 })
   }
