@@ -1002,9 +1002,10 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     const text = "Leave the shed until the paint dries"
     await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text, askedBy: "theo", now: T0 })
     const [set] = await living.getImpressions({ person: "juno" })
-    await say([{ type: "message", from: "sam", text, at: at(15) }, { type: "message", from: "theo", text: "The paint is dry", at: at(20) }])
-    const [sams, dry] = (await living.getRoom(ROOM))!.observations.slice(-2).map((o) => o.id)
-    await reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions: [set.id], evidence: ev(dry) }, { op: "add", about: { person: "juno" }, kind: "limit", text, evidence: ev(sams) }] })
+    await say([{ type: "message", from: "juno", text, at: at(15) }, { type: "message", from: "theo", text: "The paint is dry", at: at(20) }])
+    const [hers, dry] = (await living.getRoom(ROOM))!.observations.slice(-2).map((o) => o.id)
+    const r = await reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions: [set.id], evidence: ev(dry) }, { op: "add", about: { person: "juno" }, kind: "limit", text, evidence: ev(hers) }] })
+    expect(r).toMatchObject({ applied: { ended: 1, added: 1 }, rejected: [] })
     expect((await living.getImpressions({ person: "juno" })).filter((i) => i.text === text && !i.over)).toHaveLength(1)
   })
 
