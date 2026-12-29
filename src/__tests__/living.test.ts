@@ -1262,7 +1262,7 @@ describe("keep_up", () => {
     // It is left out everywhere else too, dreaming keeps it to look up, and lets it go once it is long over.
     expect((await askImpressions(friends, living, { about, now }) as { summary: string }).summary).not.toContain("update 0")
     expect(await reflect(friends, living, { depth: "deep", now, proposals: [] })).toMatchObject({ letGo: 0 })
-    expect(await reflect(friends, living, { depth: "deep", now: days(40), proposals: [] })).toMatchObject({ letGo: 126 })
+    expect(await reflect(friends, living, { depth: "deep", now: days(40), proposals: [] })).toMatchObject({ letGo: 125 })
     const later = await keepUp(friends, living, { now: days(40), closed: true })
     expect(later.closed).toEqual([])
     expect(later.text).toContain("Nothing closed in the last 30 days.")

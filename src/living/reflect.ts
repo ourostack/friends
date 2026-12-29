@@ -157,7 +157,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   if (depth === "deep") {
     const all = await living.listImpressions()
     for (const impression of all) {
-      if (justEnded.has(impression.id) || closedLately(impression, now) || lookBack(impression, now) || ruledOut(impression, all, now) || (!impression.doneAt && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
+      if (justEnded.has(impression.id) || closedLately(impression, now) || lookBack(impression, now) || ruledOut(impression, all, now) || (!impression.doneAt && !lapsed(impression, now) && (strengthAt(impression, now) >= LIVING_MATH.faded || upcoming(impression, now)))) continue
       letGo += 1
       await living.updateImpressions(impression.about, (list) => list.filter((item) => item.id !== impression.id), "let go")
     }
