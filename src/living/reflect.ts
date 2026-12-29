@@ -300,10 +300,9 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   if (depth === "deep") {
     const followUps = impressions.filter((item) => item.kind === "follow_up")
     const untils = impressions.filter(saysUntil)
-    const bears = (item: Impression, log: RoomLog, o: Observation) => o.at > lastSaid(item) && item.evidence.some((e) => e.room === log.id)
     const candidates = [...logs.values()].flatMap((log) => {
       const unread = new Set(waitingIn(log).map((o) => o.id))
-      return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id) && (followUps.some((item) => bears(item, log, o)) || untils.some((item) => o.from === setterOf(item) && bears(item, log, o)))).map((o) => ({ log, o }))
+      return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id) && (followUps.some((item) => item.evidence.some((e) => e.room === log.id) && o.at > lastSaid(item)) || untils.some((item) => o.from === setterOf(item) && o.at > lastSaid(item)))).map((o) => ({ log, o }))
     }).sort((a, b) => b.o.at.localeCompare(a.o.at)).slice(0, DEEP_FOLLOW_UP_HISTORY)
     for (const { log, o } of candidates.reverse()) history.push(`Room ${JSON.stringify(log.id)}: ${await describe(o, nameOf, stillOpen)}`)
   }
