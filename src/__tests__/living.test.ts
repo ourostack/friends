@@ -1252,12 +1252,14 @@ describe("keep_up", () => {
     const make = (text: string, extra: Partial<Impression> = {}) =>
       ({ ...newImpression({ about, kind: "follow_up", text, basis: "inferred", evidence: [], now: T0 }), ...extra })
     const pastDue = make("ask how the old update went", { dueAt: "2026-12-20T00:00:00.000Z" })
+    const timedPastDue = make("ask at the old meeting time", { dueAt: "2026-12-20T12:30:00.000Z" })
+    const completedLate = make("already handled after its due time", { dueAt: "2026-12-20T00:00:00.000Z", doneAt: at(1) })
     const promised = make("send the promised notes", { dueAt: "2026-12-20T00:00:00.000Z", saidBy: AGENT })
     const repeating = make("check in every day", { dueAt: "2026-12-20T00:00:00.000Z", everyDays: 1 })
     const timedRepeating = make("check in at nine every day", { dueAt: "2026-12-20T08:00:00.000Z", everyDays: 1 })
     const future = make("ask about the new update", { dueAt: "2026-12-24T00:00:00.000Z" })
     const undated = make("say hello")
-    await living.updateImpressions(about, () => [pastDue, promised, repeating, timedRepeating, future, undated])
+    await living.updateImpressions(about, () => [pastDue, timedPastDue, completedLate, promised, repeating, timedRepeating, future, undated])
 
     const now = days(2)
     const first = await keepUp(friends, living, { now })
@@ -1265,8 +1267,15 @@ describe("keep_up", () => {
     expect(first.followUps.find(({ id }) => id === promised.id)?.promised).toBe(true)
     expect(first.followUps.find(({ id }) => id === repeating.id)?.dueAt).toBe("2026-12-22T00:00:00.000Z")
     expect(first.followUps.find(({ id }) => id === timedRepeating.id)?.dueAt).toBe("2026-12-23T08:00:00.000Z")
-    expect(first.history.followUps).toMatchObject([{ id: pastDue.id, reason: "past_due", dueAt: pastDue.dueAt }])
+    expect(first.history.followUps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: pastDue.id, reason: "past_due", dueAt: pastDue.dueAt }),
+      expect.objectContaining({ id: timedPastDue.id, reason: "past_due", dueAt: timedPastDue.dueAt }),
+      expect.objectContaining({ id: completedLate.id, reason: "followed_up", closedAt: completedLate.doneAt }),
+    ]))
     expect(first.text).not.toContain(pastDue.text)
+    expect((await living.getImpressions(about)).find(({ id }) => id === pastDue.id)).toMatchObject({
+      doneAt: "2026-12-21T00:00:00.000Z",
+    })
 
     const again = await keepUp(friends, living, { now })
     expect(again.history.followUps).toEqual(first.history.followUps)
@@ -1301,6 +1310,9 @@ describe("keep_up", () => {
     const afterMidnight = await keepUp(friends, living, { now: new Date("2026-12-22T08:00:00.000Z") })
     expect(afterMidnight.followUps.map(({ id }) => id)).not.toContain(followUp.id)
     expect(afterMidnight.history.followUps).toMatchObject([{ id: followUp.id, reason: "past_due", closedAt: "2026-12-22T08:00:00.000Z" }])
+    expect((await living.getImpressions({ person: "theo" })).find(({ id }) => id === followUp.id)).toMatchObject({
+      doneAt: "2026-12-22T08:00:00.000Z",
+    })
   })
 
   it("reduces a large made-up backlog to its open work and retains closure history", async () => {

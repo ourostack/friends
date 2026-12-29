@@ -101,11 +101,33 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   const rooms = await living.listRooms()
 
   const all = await living.listImpressions()
-  const pastDue = new Set<string>()
+  const pastDue = new Map<string, string>()
   for (const impression of all) {
-    if (impression.kind !== "follow_up") continue
+    if (impression.kind !== "follow_up" || !impression.dueAt || impression.everyDays || impression.saidBy === AGENT) continue
     const zone = (await dueZone(friends, living, impression.about, impression.saidBy)) ?? "UTC"
-    if (followUpPastDue(impression, now, zone)) pastDue.add(impression.id)
+    if (impression.doneAt) {
+      const deadline = impression.dueAt.endsWith("T00:00:00.000Z") ? endOfDay(dueDay(impression.dueAt, zone), zone) : impression.dueAt
+      if (!impression.ruledOutBy && !impression.overtakenBy && impression.doneAt === deadline) pastDue.set(impression.id, deadline)
+      continue
+    }
+    if (!followUpPastDue(impression, now, zone)) continue
+    const dueAt = impression.dueAt
+    const closedAt = dueAt.endsWith("T00:00:00.000Z") ? endOfDay(dueDay(dueAt, zone), zone) : dueAt
+    pastDue.set(impression.id, closedAt)
+  }
+  const dueBySubject = new Map<string, { about: Subject; ids: Set<string> }>()
+  for (const impression of all) {
+    if (!pastDue.has(impression.id)) continue
+    const key = subjectKey(impression.about)
+    const group = dueBySubject.get(key) ?? { about: impression.about, ids: new Set<string>() }
+    group.ids.add(impression.id)
+    dueBySubject.set(key, group)
+  }
+  for (const { about, ids } of dueBySubject.values()) {
+    await living.updateImpressions(about, (items) => items.map((item) => {
+      const closedAt = pastDue.get(item.id)
+      return closedAt && ids.has(item.id) && !item.doneAt ? { ...item, doneAt: closedAt } : item
+    }))
   }
   const held = all.filter((impression) => limitHolds(impression, now))
   const everyone = (await friends.listAll?.()) ?? []
@@ -189,10 +211,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
       const friendId = "person" in impression.about ? impression.about.person : undefined
       const room = "room" in impression.about ? impression.about.room : undefined
       const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-      const zone = (await dueZone(friends, living, impression.about, impression.saidBy)) ?? "UTC"
-      const closedAt = pastDue.has(impression.id) && impression.dueAt
-        ? impression.dueAt.endsWith("T00:00:00.000Z") ? endOfDay(dueDay(impression.dueAt, zone), zone) : impression.dueAt
-        : impression.doneAt!
+      const closedAt = pastDue.get(impression.id) ?? impression.doneAt!
       historyFollowUps.push({
         id: impression.id,
         name,

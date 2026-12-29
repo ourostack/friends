@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.76",
+      "changes": [
+        "Close past-due follow-ups automatically and retain their history."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.75",
       "changes": [
         "Expire stale follow-ups and preserve closed follow-up and limit history."
