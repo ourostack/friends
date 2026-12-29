@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.75",
+      "changes": [
+        "Expire stale follow-ups and preserve closed follow-up and limit history."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.74",
       "changes": [
         "Reflection revisits up to 100 previously read messages to find evidence that an open follow-up was settled (#1103).",

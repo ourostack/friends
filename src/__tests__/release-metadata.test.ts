@@ -3,10 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.74"
+const expectedVersion = "0.1.0-alpha.75"
 const expectedChanges = [
-  "Reflection revisits up to 100 previously read messages to find evidence that an open follow-up was settled (#1103).",
-  "keep_up shows each limit and its closure instructions once, with follow-ups referring to shared limits by ID (#1103).",
+  "Expire stale follow-ups and preserve closed follow-up and limit history.",
 ]
 
 describe("release metadata", () => {
