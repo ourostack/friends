@@ -140,9 +140,9 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   `followed_up`, and isn't written again while the limit holds. One whose subject was called off or
   settled some other way is closed as `overtaken`, by the agent or by reflection, with the message
   that settled it. Deep reflection also revisits up to 100 previously read messages from the rooms
-  those open follow-ups came from, to find settlements an earlier pass missed. A dated, one-off
-  follow-up expires after its due moment unless it is a promise; repeating follow-ups come round
-  again. Closed follow-ups and ended limits remain in `history`, separate from the actionable list.
+  those open follow-ups came from, to find settlements an earlier pass missed. One nobody settled
+  leaves the list three days after it was due, unless the agent promised it or it repeats.
+  `keep_up` with `closed` lists what closed in the last 30 days, and how.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
   learns changes trust. People can ask what the agent thinks of them (`impressions` with
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions

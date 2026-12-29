@@ -10,7 +10,7 @@ import { FileLivingStore, correctImpression, forget, perceive, reflect, restate 
 import type { Impression, ObserveEvent } from "../index"
 import { askImpressions, newImpression } from "../living/impressions"
 import { observe } from "./_told"
-import { changedImpressions, hadOtherWording, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash, versionOf } from "../living/join"
+import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
 import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { dispatchTool } from "../mcp/dispatch"
@@ -338,7 +338,7 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await shared(limit({ validUntil: at(1000) }), thought("likes tea", { id: "i-tea", basis: "inferred", strength: 0.06 }), thought("likes rain", { id: "i-rain", basis: "inferred", strength: 0.06 }))
     expect(await correctImpression(b.friends, b.living, { about: PAT, text: "no calls after six", replaces: "i-limit", askedBy: "pat", until: at(90 * DAY_MINUTES), now: new Date(at(900)) })).toMatchObject({ ok: true })
     await change(b, "i-tea", { basis: "stated", strength: 0.95, confirmations: 1, lastConfirmedAt: at(10 * DAY_MINUTES) })
-    expect(await dream(a, 11 * DAY_MINUTES)).toMatchObject({ letGo: 2 })
+    expect(await dream(a, 32 * DAY_MINUTES)).toMatchObject({ letGo: 3 })
     expect(sync(a, b)).toEqual([])
     const kept = (await a.living.getImpressions(PAT)).sort((x, y) => (x.id < y.id ? -1 : 1))
     expect(kept).toMatchObject([{ id: "i-early" }, { id: "i-limit", validUntil: at(90 * DAY_MINUTES) }, { id: "i-tea", confirmations: 1 }])
@@ -354,9 +354,9 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     const late = await correctImpression(b.friends, b.living, { ...who, replaces: "i-limit", text: "no calls on Sundays", now: new Date(at(2)) })
     if (!early.ok || !("after" in early) || !late.ok || !("after" in late)) throw new Error("expected two wordings")
     const id = early.after.id
-    expect(await dream(a, 10)).toMatchObject({ letGo: 0 })
+    expect(await dream(a, 31 * DAY_MINUTES)).toMatchObject({ letGo: 1 })
     expect(order === "expired first" ? sync(a, b) : sync(b, a)).toEqual([])
-    expect(await a.thinks()).toEqual(["likes early starts", early.after.text, late.after.text].sort())
+    expect(await a.thinks()).toEqual(["likes early starts", late.after.text])
     const file = a.file("_impressions", readdirSync(a.file("_impressions"))[0])
     const before = readFileSync(file, "utf8")
     expect(before).not.toContain('"split"')
@@ -382,7 +382,7 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     const id = original.after.id
     for (const [copy, text] of [[a, "no calls at lunch"], [b, "no calls at night"]] as const) {
       expect(await correctImpression(copy.friends, copy.living, { ...who, replaces: id, text, now: new Date(at(2)), until: at(5) })).toMatchObject({ after: { id } })
-      expect(await dream(copy, 10)).toMatchObject({ letGo: 0 })
+      expect(await dream(copy, 31 * DAY_MINUTES)).toMatchObject({ letGo: 1 })
     }
     expect(order === "a first" ? sync(a, b) : sync(b, a)).toEqual([])
     const next = await tell(a, 11)
@@ -690,25 +690,13 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(joinImpressions([line(at(1), ["v1"]), line(at(2), ["v2"])]).gone).toEqual([line(at(2), ["v1", "v2"])])
   })
 
-  it("recognizes when a forgotten line names another wording", () => {
-    const item = thought("one wording", { id: "i-wording" })
-    const current = versionOf(item)
-    expect(hadOtherWording(item, [{ id: item.id, forgotten: at(1), versions: [], of: item.id }])).toBe(true)
-    expect(hadOtherWording(item, [{ id: item.id, forgotten: at(1), versions: [current] }])).toBe(false)
-    expect(hadOtherWording(item, [{ id: item.id, letGo: at(1), versions: ["older"] }])).toBe(true)
-    expect(hadOtherWording({ ...item, past: ["older"] }, [{ id: item.id, letGo: at(1), versions: ["older"] }])).toBe(false)
-    expect(hadOtherWording(item, [{ id: item.id, letGo: at(1), versions: ["older", "earlier"] }])).toBe(true)
-    expect(hadOtherWording(item, [{ id: "another", letGo: at(1), versions: ["older"] }])).toBe(false)
-  })
-
-  it("keeps a completed follow-up visible in history", async () => {
+  it("lets a follow-up that was done go for good", async () => {
     await shared(thought("send the map", { id: "i-map", kind: "follow_up" }))
     await change(a, "i-map", { doneAt: at(1) })
-    expect(await dream(a, 2)).toMatchObject({ letGo: 0 })
-    expect((await a.living.getImpressions(PAT)).find((item) => item.id === "i-map")).toMatchObject({ doneAt: at(1) })
+    expect(await dream(a, 31 * DAY_MINUTES)).toMatchObject({ letGo: 1 })
     await change(b, "i-map", { confirmations: 1, lastConfirmedAt: at(9) })
     expect(sync(a, b)).toEqual([])
-    expect(await b.thinks()).toEqual(["likes early starts", "send the map"])
+    expect(await b.thinks()).toEqual(["likes early starts"])
   })
 
   it("keeps a limit set in new words when the other copy lifted the old one unseen", async () => {

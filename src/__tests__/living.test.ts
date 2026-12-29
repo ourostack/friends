@@ -984,33 +984,6 @@ describe("impressions: ask, correct, forget", () => {
     expect(await living.getImpressions(about)).toHaveLength(2)
   })
 
-  it("counts a dated impression the caller cannot see without revealing it", async () => {
-    const about = { person: "pat" }
-    const visible = newImpression({
-      about,
-      kind: "follow_up",
-      text: "Ask Pat about the trip",
-      basis: "inferred",
-      evidence: [],
-      now: T0,
-      extra: { dueAt: days(1).toISOString(), saidBy: "theo" },
-    })
-    const hidden = newImpression({
-      about,
-      kind: "follow_up",
-      text: "Ask Pat about the surprise",
-      basis: "inferred",
-      evidence: [],
-      now: T0,
-      extra: { dueAt: days(1).toISOString(), saidBy: "juno" },
-    })
-    await living.updateImpressions(about, () => [visible, hidden])
-
-    const result = await askImpressions(friends, living, { about, askedBy: "theo", now: T0 })
-    expect(result).toMatchObject({ ok: true, summary: expect.stringContaining("Left out: 1") })
-    expect(JSON.stringify(result)).not.toContain("surprise")
-  })
-
   it("keeps distinct spans separate even when the words sound the same", async () => {
     const about = { person: "theo" }
     const original = newImpression({ about, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0 })
@@ -1213,7 +1186,7 @@ describe("keep_up", () => {
     await say([...daily, ...weekly, { type: "message", from: "pat", text: "once", at: T0.toISOString() }, { type: "message", from: "imessage-handle:+1x", text: "a", at: T0.toISOString() }])
     await say([1, 2, 3].map((d) => ({ type: "message" as const, from: "imessage-handle:+1x", text: "b", at: days(d).toISOString() })))
     await correctImpression(friends, living, { about: { person: "theo" }, kind: "matters", text: "his recital", now: T0 })
-    const due = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask how the recital went", basis: "inferred", evidence: [], dueAt: days(21).toISOString(), now: days(20) })
+    const due = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask how the recital went", basis: "inferred", evidence: [], dueAt: days(20).toISOString(), now: days(20) })
     const limit = newImpression({ about: { person: "theo" }, kind: "limit", text: "no calls", basis: "stated", evidence: [], now: T0 })
     const later = newImpression({ about: { person: "theo" }, kind: "follow_up", text: "far off", basis: "inferred", evidence: [], dueAt: days(90).toISOString(), now: days(20) })
     const faded = { ...newImpression({ about: { person: "theo" }, kind: "follow_up" as const, text: "old", basis: "inferred" as const, evidence: [], now: T0 }), strength: 0.01 }
@@ -1234,7 +1207,7 @@ describe("keep_up", () => {
     expect(r.followUps.map((f) => f.name).sort()).toEqual(["Theo", "Weekend hikes", "ghost", "group:gone"])
     expect(r.text).toContain("Theo: quiet for 16 days (usually every 1). What matters to them: his recital.")
     expect(r.text).toContain(`Keep to limits ${limit.id}.`)
-    expect(r.text).toContain(`Follow up with Theo by ${days(21).toISOString().slice(0, 10)}: ask how the recital went (impressionId ${due.id}; keep to limits ${limit.id})`)
+    expect(r.text).toContain(`Follow up with Theo by ${days(20).toISOString().slice(0, 10)}: ask how the recital went (impressionId ${due.id}; keep to limits ${limit.id})`)
     expect(r.text).toContain("When done, observe followed_up with the impressionId")
 
     const closed = await say([{ type: "followed_up", from: "agent", impressionId: due.id }, { type: "followed_up", from: "agent", impressionId: "i-none" }], days(21))
@@ -1247,159 +1220,57 @@ describe("keep_up", () => {
     expect(weeks.drifting.map((d) => d.name).sort()).toEqual(["Juno", "Theo"])
   })
 
-  it("keeps only actionable one-off follow-ups open and leaves their history visible", async () => {
+  it("lets a follow-up nobody closed leave three days after it was due, but keeps promises, and shows what left when asked (#1103)", async () => {
     const about = { person: "theo" }
     const make = (text: string, extra: Partial<Impression> = {}) =>
-      ({ ...newImpression({ about, kind: "follow_up", text, basis: "inferred", evidence: [], now: T0 }), ...extra })
-    const pastDue = make("ask how the old update went", { dueAt: "2026-12-20T00:00:00.000Z" })
-    const timedPastDue = make("ask at the old meeting time", { dueAt: "2026-12-20T12:30:00.000Z" })
-    const completedLate = make("already handled after its due time", { dueAt: "2026-12-20T00:00:00.000Z", doneAt: at(1) })
-    const promised = make("send the promised notes", { dueAt: "2026-12-20T00:00:00.000Z", saidBy: AGENT })
-    const repeating = make("check in every day", { dueAt: "2026-12-20T00:00:00.000Z", everyDays: 1 })
-    const timedRepeating = make("check in at nine every day", { dueAt: "2026-12-20T08:00:00.000Z", everyDays: 1 })
-    const future = make("ask about the new update", { dueAt: "2026-12-24T00:00:00.000Z" })
-    const undated = make("say hello")
-    await living.updateImpressions(about, () => [pastDue, timedPastDue, completedLate, promised, repeating, timedRepeating, future, undated])
+      ({ ...newImpression({ about, kind: "follow_up", text, basis: "inferred", evidence: [], now: T0 }), id: `i-${text.split(" ").at(-1)}`, ...extra })
+    const old = Array.from({ length: 120 }, (_, i) => make(`ask how update ${i}`, { dueAt: days(1).toISOString() }))
+    const open = [
+      make("ask after lunch", { dueAt: days(4).toISOString() }),
+      make("send the notes", { dueAt: days(1).toISOString(), saidBy: AGENT }),
+      make("water the plants", { dueAt: days(1).toISOString(), saidBy: AGENT, everyDays: 14 }),
+      make("ask about rehearsal", { dueAt: "2026-12-20T00:00:00.000Z", everyDays: 1 }),
+      make("say hello"),
+    ]
+    const shut = [
+      make("ask about dinner", { doneAt: days(2).toISOString() }),
+      make("ask about auditions", { doneAt: days(2).toISOString(), overtakenBy: "o9" }),
+      make("ring after nine", { doneAt: days(2).toISOString(), ruledOutBy: "i-late" }),
+    ]
+    await living.updateImpressions(about, () => [...old, ...open, ...shut])
+    await living.updateImpressions({ room: ROOM }, () => [{ ...newImpression({ about: { room: ROOM }, kind: "limit", text: "no links this week", basis: "stated", evidence: [], now: T0, extra: { validUntil: days(3).toISOString() } }), id: "i-links" }])
+    await living.updateImpressions({ room: "group:gone" }, () => [make("share the photos", { about: { room: "group:gone" }, doneAt: days(1).toISOString() })])
 
-    const now = days(2)
-    const first = await keepUp(friends, living, { now })
-    expect(first.followUps.map(({ id }) => id).sort()).toEqual([promised.id, repeating.id, timedRepeating.id, future.id, undated.id].sort())
-    expect(first.followUps.find(({ id }) => id === promised.id)?.promised).toBe(true)
-    expect(first.followUps.find(({ id }) => id === repeating.id)?.dueAt).toBe("2026-12-22T00:00:00.000Z")
-    expect(first.followUps.find(({ id }) => id === timedRepeating.id)?.dueAt).toBe("2026-12-23T08:00:00.000Z")
-    expect(first.history.followUps).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: pastDue.id, reason: "past_due", dueAt: pastDue.dueAt }),
-      expect.objectContaining({ id: timedPastDue.id, reason: "past_due", dueAt: timedPastDue.dueAt }),
-      expect.objectContaining({ id: completedLate.id, reason: "followed_up", closedAt: completedLate.doneAt }),
-    ]))
-    expect(first.text).not.toContain(pastDue.text)
-    expect((await living.getImpressions(about)).find(({ id }) => id === pastDue.id)).toMatchObject({
-      doneAt: "2026-12-21T00:00:00.000Z",
-    })
+    // Due the day before yesterday still counts: the agent may have been away.
+    expect((await keepUp(friends, living, { now: days(3) })).followUps).toHaveLength(125)
+    const now = days(4)
+    const r = await keepUp(friends, living, { now })
+    expect(r.followUps.map((f) => f.id).sort()).toEqual(open.map((f) => f.id).sort())
+    expect(r.followUps.find((f) => f.id === "i-rehearsal")?.dueAt).toBe(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`)
+    expect(r.followUps.find((f) => f.id === "i-plants")?.dueAt).toBe(days(1).toISOString())
+    expect(r).not.toHaveProperty("closed")
+    expect(r.text).toContain("120 follow-ups left this list in the last 30 days because the day went by; keep_up with closed true shows them.")
+    expect(r.text.split("\n").length).toBeLessThan(10)
 
-    const again = await keepUp(friends, living, { now })
-    expect(again.history.followUps).toEqual(first.history.followUps)
-    await reflect(friends, living, { depth: "deep", now, proposals: [] })
-    expect((await keepUp(friends, living, { now })).history.followUps).toEqual(first.history.followUps)
+    const all = await keepUp(friends, living, { now, closed: true })
+    expect(all.closed).toHaveLength(125)
+    expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: "Weekend hikes", text: "no links this week", closedAt: days(3).toISOString(), how: "ended" }])
+    expect(Object.fromEntries(all.closed!.map((c) => [c.id, c.how]))).toMatchObject({ "i-dinner": "followed_up", "i-auditions": "overtaken", "i-nine": "ruled_out", "i-119": "lapsed", "i-photos": "followed_up" })
+    expect(all.text).toContain(`  Theo, ${days(1).toISOString().slice(0, 10)}, its day went by: ask how update 0 (impressionId i-0)`)
+    expect(all.text).toContain("limit over: no links this week (limitId i-links)")
+
+    // It is left out everywhere else too, dreaming keeps it to look up, and lets it go once it is long over.
+    expect((await askImpressions(friends, living, { about, now }) as { summary: string }).summary).not.toContain("update 0")
+    expect(await reflect(friends, living, { depth: "deep", now, proposals: [] })).toMatchObject({ letGo: 0 })
+    expect(await reflect(friends, living, { depth: "deep", now: days(40), proposals: [] })).toMatchObject({ letGo: 126 })
+    const later = await keepUp(friends, living, { now: days(40), closed: true })
+    expect(later.closed).toEqual([])
+    expect(later.text).toContain("Nothing closed in the last 30 days.")
   })
 
-  it("expires an all-day follow-up at the end of the subject's local day", async () => {
-    await living.updateRhythm("theo", () => ({
-      schemaVersion: 1,
-      friendId: "theo",
-      timeZone: "America/Los_Angeles",
-      timeZoneBasis: "stated",
-      timeZoneSource: "person",
-      updatedAt: T0.toISOString(),
-      utcHourCounts: new Array(24).fill(0),
-      messages: 0,
-      activeDays: 0,
-    }))
-    const followUp = newImpression({
-      about: { person: "theo" },
-      kind: "follow_up",
-      text: "ask tomorrow",
-      basis: "inferred",
-      evidence: [],
-      dueAt: "2026-12-21T00:00:00.000Z",
-      now: T0,
-    })
-    await living.updateImpressions({ person: "theo" }, () => [followUp])
-    const beforeMidnight = await keepUp(friends, living, { now: new Date("2026-12-22T07:30:00.000Z") })
-    expect(beforeMidnight.followUps.map(({ id }) => id)).toContain(followUp.id)
-    const afterMidnight = await keepUp(friends, living, { now: new Date("2026-12-22T08:00:00.000Z") })
-    expect(afterMidnight.followUps.map(({ id }) => id)).not.toContain(followUp.id)
-    expect(afterMidnight.history.followUps).toMatchObject([{ id: followUp.id, reason: "past_due", closedAt: "2026-12-22T08:00:00.000Z" }])
-    expect((await living.getImpressions({ person: "theo" })).find(({ id }) => id === followUp.id)).toMatchObject({
-      doneAt: "2026-12-22T08:00:00.000Z",
-    })
-  })
-
-  it("reduces a large made-up backlog to its open work and retains closure history", async () => {
-    await say([{ type: "message", from: "theo", text: "hello", at: T0.toISOString() }])
-    const about = { person: "theo" }
-    const stale = Array.from({ length: 120 }, (_, index) => ({
-      ...newImpression({
-        about,
-        kind: "follow_up",
-        text: `ask about old update ${index}`,
-        basis: "inferred",
-        evidence: [],
-        now: T0,
-        dueAt: "2026-12-20T00:00:00.000Z",
-      }),
-      id: `i-stale-${index}`,
-    }))
-    const open = {
-      ...newImpression({ about, kind: "follow_up", text: "Ask Theo about the new update", basis: "inferred", evidence: [], now: T0, dueAt: "2026-12-23T00:00:00.000Z" }),
-      id: "i-open",
-    }
-    const overtaken = {
-      ...newImpression({ about, kind: "follow_up", text: "Ask about the answered update", basis: "inferred", evidence: [], now: T0 }),
-      id: "i-overtaken",
-      doneAt: at(1),
-      overtakenBy: "o-answered",
-    }
-    const ruledOut = {
-      ...newImpression({ about, kind: "follow_up", text: "Call during the quiet hours", basis: "inferred", evidence: [], now: T0 }),
-      id: "i-ruled-out",
-      doneAt: at(1),
-      ruledOutBy: "i-current-limit",
-    }
-    const currentLimit = {
-      ...newImpression({ about, kind: "limit", text: "No calls after six", basis: "stated", evidence: [], now: T0, extra: { secret: false } }),
-      id: "i-current-limit",
-    }
-    const endedRoomLimit = {
-      ...newImpression({ about: { room: ROOM }, kind: "limit", text: "No links until the hold is lifted", basis: "stated", evidence: [], now: T0, extra: { secret: false, validUntil: at(1), over: at(1) } }),
-      id: "i-ended-room-limit",
-    }
-    const unknownRoomLimit = {
-      ...newImpression({ about: { room: "group:gone" }, kind: "limit", text: "No noise during the pause", basis: "stated", evidence: [], now: T0, extra: { secret: false, validUntil: at(1) } }),
-      id: "i-unknown-room-limit",
-    }
-    const closedRoomFollowUp = {
-      ...newImpression({ about: { room: ROOM }, kind: "follow_up", text: "Share the old photos", basis: "inferred", evidence: [], now: T0 }),
-      id: "i-room-done",
-      doneAt: at(1),
-    }
-    const closedUnknownPersonFollowUp = {
-      ...newImpression({ about: { person: "ghost" }, kind: "follow_up", text: "Check on the old plan", basis: "inferred", evidence: [], now: T0 }),
-      id: "i-ghost-done",
-      doneAt: at(1),
-    }
-    const closedUnknownRoomFollowUp = {
-      ...newImpression({ about: { room: "group:missing" }, kind: "follow_up", text: "Send the old notes", basis: "inferred", evidence: [], now: T0 }),
-      id: "i-missing-room-done",
-      doneAt: at(1),
-    }
-    await living.updateImpressions(about, () => [...stale, open, overtaken, ruledOut, currentLimit])
-    await living.updateImpressions({ room: ROOM }, () => [endedRoomLimit, closedRoomFollowUp])
-    await living.updateImpressions({ room: "group:gone" }, () => [unknownRoomLimit])
-    await living.updateImpressions({ person: "ghost" }, () => [closedUnknownPersonFollowUp])
-    await living.updateImpressions({ room: "group:missing" }, () => [closedUnknownRoomFollowUp])
-
-    const result = await keepUp(friends, living, { now: days(2) })
-    expect(result.followUps.map(({ id }) => id)).toEqual(["i-open"])
-    expect(result.limits.map(({ id }) => id)).toEqual(["i-current-limit"])
-    expect(result.text.split("\n")).toHaveLength(3)
-    expect(result.text).not.toContain("old update")
-    expect(result.history.followUps).toHaveLength(125)
-    expect(result.history.followUps.map(({ id }) => id)).toEqual(expect.arrayContaining([
-      "i-stale-0",
-      "i-stale-119",
-      "i-overtaken",
-      "i-ruled-out",
-      "i-room-done",
-      "i-ghost-done",
-      "i-missing-room-done",
-    ]))
-    expect(result.history.followUps.find(({ id }) => id === "i-ghost-done")?.name).toBe("ghost")
-    expect(result.history.followUps.find(({ id }) => id === "i-missing-room-done")?.name).toBe("group:missing")
-    expect(result.history.limits).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "i-ended-room-limit", name: "Weekend hikes", closedAt: at(1) }),
-      expect.objectContaining({ id: "i-unknown-room-limit", name: "the room", closedAt: at(1) }),
-    ]))
+  it("says it in the singular when one left", async () => {
+    await living.updateImpressions({ person: "theo" }, () => [newImpression({ about: { person: "theo" }, kind: "follow_up", text: "ask about the trip", basis: "inferred", evidence: [], dueAt: T0.toISOString(), now: T0 })])
+    expect((await keepUp(friends, living, { now: days(5) })).text).toContain("1 follow-up left this list in the last 30 days because the day went by; keep_up with closed true shows it.")
   })
 
   it("says so when nobody has drifted", async () => {

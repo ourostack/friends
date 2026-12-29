@@ -8,8 +8,7 @@ import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
 import { describeImpression, liveImpressions, zoneOf } from "./impressions"
 import type { ImpressionView } from "./impressions"
-import { followUpPastDue, upcoming } from "./math"
-import { dueZone } from "./room-clock"
+import { lapsed, upcoming } from "./math"
 import type { LivingStore } from "./store"
 import type { Impression, Observation } from "./types"
 import { view } from "./impressions"
@@ -95,15 +94,8 @@ export async function whereaboutsAround(
   const named = new Set<string>()
   const everyone: FriendRecord[] = (await friends.listAll?.()) ?? []
   const recent = input.observations.filter((o) => o.type === "message" && o.text).slice(-10).map((o) => o.text!).join("\n")
-  const plans: Impression[] = []
-  if (input.rosterRoom) {
-    for (const item of all) {
-      if (item.kind !== "follow_up" || item.doneAt || item.over ||
-        !(("room" in item.about && item.about.room === input.rosterRoom) || item.evidence.some((e) => e.room === input.rosterRoom))) continue
-      const zone = (await dueZone(friends, living, item.about, item.saidBy)) ?? "UTC"
-      if (!followUpPastDue(item, now, zone)) plans.push(item)
-    }
-  }
+  const plans = input.rosterRoom ? all.filter((item) => item.kind === "follow_up" && !item.doneAt && !item.over && !lapsed(item, now) &&
+    (("room" in item.about && item.about.room === input.rosterRoom) || item.evidence.some((e) => e.room === input.rosterRoom))) : []
   for (const plan of plans) if ("person" in plan.about) around.add(plan.about.person)
   const relevantText = [recent, ...plans.map((plan) => plan.text)].join("\n")
   // A name can sit on several records (a stray "theo" beside Theo): it names the one trusted most.

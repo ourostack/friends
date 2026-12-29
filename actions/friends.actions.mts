@@ -465,13 +465,15 @@ export default defineActions(
       consent: "read",
       label: "Keep up",
       description: "See who you have drifted from and what you said you would follow up on.",
-      agent: "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
+      agent: "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. One leaves the list by itself three days after it was due, unless you promised it or it repeats; a line in text says how many did. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
       when: "In a quiet moment or a heartbeat: decide who to reach out to and what to ask about",
       errors: [
         { code: "unsupported", means: "This server was started without a rooms-and-impressions store.", fix: "Start friends-mcp with --dir, or pass living to createFriendsMcpServer." },
         { code: "tool-failed", means: "A record, room or impression file could not be read; the message names it.", fix: "Check the file the message names in the friends directory, then keep up again." },
       ],
-      input: {},
+      input: {
+        closed: field.boolean({ label: "Closed", description: "also list the follow-ups and limits that closed in the last 30 days, and how", optional: true }),
+      },
       output: {},
     }),
     defineAction({

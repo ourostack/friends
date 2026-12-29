@@ -3,9 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.76"
+const expectedVersion = "0.1.0-alpha.75"
 const expectedChanges = [
-  "Close past-due follow-ups automatically and retain their history.",
+  "keep_up drops a one-off follow-up three days after it was due, unless it was promised; closed: true lists what closed in the last 30 days, and how (#1103).",
+  "Reflection ends a limit that says \"until\" something once whoever set it says that has happened (#1103).",
 ]
 
 describe("release metadata", () => {

@@ -457,10 +457,9 @@ describe("follow-ups keep to the limits people set (#1052)", () => {
     expect(asked[1].prompt).not.toContain(tell)
     expect((await keepUp(friends, living, { now: days(2) })).followUps.map((f) => f.id)).not.toContain(tell)
 
-    // Even after the limit ends and a deep pass runs, the closed follow-up remains in history.
-    await reflect(friends, living, { depth: "deep", now: days(12), proposals: [] })
-    expect((await juno()).find((i) => i.id === tell)).toMatchObject({ doneAt: expect.any(String), ruledOutBy: hold })
-    expect((await keepUp(friends, living, { now: days(12) })).history.followUps).toMatchObject([{ id: tell, reason: "ruled_out", limitId: hold }])
+    // Once the limit ends and a month has gone by, a deep pass lets it go.
+    await reflect(friends, living, { depth: "deep", now: days(45), proposals: [] })
+    expect((await juno()).map((i) => i.id)).not.toContain(tell)
   })
 
   it("keeps it closed however long the limit holds, in new words too, and through a merge", async () => {
@@ -580,13 +579,14 @@ describe("a follow-up that was overtaken (#1065)", () => {
     await tell({ type: "message", from: "juno", text: "the play is cancelled, no auditions", at: at(9) })
     const { think, asked } = lane([{ op: "end", impressions: [audition.id], evidence: ev("o5") }])
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [] })
-    expect(asked[0].system).toContain("end closes a current follow_up that a newer observation shows")
+    expect(asked[0].system).toContain("end also closes a current follow_up that was overtaken")
     expect(await closed(audition.id)).toMatchObject({ doneAt: T0.toISOString(), overtakenBy: "o5", evidence: [{ observationId: "o1" }, { observationId: "o5", quote: "the play is cancelled, no auditions" }] })
     expect(await open()).toEqual([emojis.text])
     // Once closed it stays as it is, and nothing said before it began can settle one.
     const again = [{ op: "end", impressions: [audition.id], evidence: ev("o4") }, { op: "end", impressions: [emojis.id], evidence: ev("o1") }]
     expect(await reflect(friends, living, { room: ROOM, now: T0, proposals: again })).toMatchObject({ applied: { ended: 0 }, rejected: [{ reason: `${audition.id} is not one of the ids in the brief` }, { reason: `${emojis.id} came up again after those words, or they say nothing, so they can't settle it` }] })
     expect(await reflect(friends, living, { depth: "deep", now: T0, proposals: [] })).toMatchObject({ letGo: 0 })
+    expect(await reflect(friends, living, { depth: "deep", now: days(31), proposals: [] })).toMatchObject({ letGo: 1 })
     expect(await open()).toEqual([emojis.text])
   })
 
@@ -717,7 +717,8 @@ describe("dreaming", () => {
     expect(await living.getImpressions({ person: "theo" })).toEqual([
       expect.objectContaining({ id: a.id, text: "careful and thorough", basis: "stated", confirmations: 3 }),
     ])
-    expect(await living.getImpressions({ person: "juno" })).toEqual([expect.objectContaining({ id: done.id, doneAt: T0.toISOString() })])
+    // What was done stays a month, to look up.
+    expect(await living.getImpressions({ person: "juno" })).toEqual([done])
     expect(await living.getState()).toEqual({ dreamEveryHours: 24, lastDreamAt: T0.toISOString() })
     // A merge without new text keeps the first one's.
     const c = newImpression({ about: { room: ROOM }, kind: "norm", text: "banter", basis: "inferred", evidence: [], now: T0 })
@@ -893,7 +894,7 @@ describe("what rested on something temporary ends with it (#1059)", () => {
     for (const gone of ["No rehearsals", "The lights stay off", "Takes no visitors"]) expect(text).not.toContain(gone)
   })
 
-  it("ends something said outright only on the word of whoever said it, and not an unconditional limit, follow-up or relation", async () => {
+  it("ends something said outright only on the word of whoever said it, and never a limit, a follow-up or a relation", async () => {
     const theirs = await norm({ person: "theo" }, "Takes no visitors", "o4")
     const guess = await norm({ person: "juno" }, "Leaves early", "o1")
     const told = await correctImpression(friends, living, { about: { person: "juno" }, kind: "norm", text: "Rings first", askedBy: "theo", now: T0 })
@@ -924,100 +925,43 @@ describe("what rested on something temporary ends with it (#1059)", () => {
       { index: 0, reason: `${theirs} ${outright}` },
       { index: 0, reason: `${id(told)} ${outright}` },
       { index: 0, reason: `${id(mine)} ${outright}` },
-      { index: 0, reason: `${id(limit)} has no explicit condition set by a known speaker` },
+      { index: 0, reason: "a limit stays in the words it was set in until whoever set it lifts it" },
       { index: 0, reason: "i-none is not one of the ids in the brief" },
       { index: 0, reason: "7 is not one of the ids in the brief" },
       ...[3, 4, 5].map((index) => ({ index, reason: "end needs impression ids from the brief, and evidence: where someone said it is over" })),
     ])
   })
 
-  it("ends a conditional limit only on newer words from its setter, and keeps that history", async () => {
-    await say([{ type: "message", from: "theo", text: "Don't clean up until the hold is lifted.", at: at(5) }])
-    const added = await reflect(friends, living, {
-      room: ROOM,
-      now: new Date(at(5)),
-      proposals: [{ op: "add", about: { person: "juno" }, kind: "limit", text: "Don't clean up until the hold is lifted.", evidence: ev("o5") }],
-    })
-    expect(added).toMatchObject({ applied: { added: 1 } })
-    const limit = (await living.getImpressions({ person: "juno" })).find((item) => item.kind === "limit")!
-    expect(limit.saidBy).toBe("theo")
-    await living.updateImpressions({ person: "juno" }, (items) => [
-      ...items,
-      newImpression({ about: { person: "juno" }, kind: "norm", text: "likes rain", basis: "inferred", evidence: [], now: T0 }),
-    ])
+  it("ends a limit that says until something happens on a later word from whoever set it, and no other (#1103)", async () => {
+    const limitOn = async (text: string) => {
+      const r = await correctImpression(friends, living, { about: { person: "juno" }, kind: "limit", text, askedBy: "theo", now: T0 })
+      return r.ok && "after" in r ? r.after.id : ""
+    }
+    const until = await limitOn("Don't tidy the shed until the hold is lifted")
+    const always = await limitOn("No calls after six")
     await say([
-      { type: "message", from: "juno", text: "The hold is lifted.", at: at(6) },
-      { type: "message", from: "theo", text: "The hold is lifted.", at: at(7) },
+      { type: "message", from: "juno", text: "I think the hold is lifted", at: at(20) },
+      { type: "message", from: "theo", text: "The hold is lifted!", at: at(21) },
     ])
-
-    const r = await reflect(friends, living, {
-      room: ROOM,
-      now: days(1),
-      proposals: [
-        { op: "end", impressions: [limit.id], evidence: [...ev("o5"), ...ev("o6")] },
-        { op: "end", impressions: [limit.id], evidence: ev("o6") },
-        { op: "end", impressions: [limit.id], evidence: ev("o7") },
-      ],
-    })
-    expect(r).toMatchObject({
-      status: "reflected",
-      applied: { ended: 1 },
-      rejected: [
-        { index: 0, reason: `${limit.id} can end only when its setter cites a newer message that clearly meets its condition` },
-        { index: 1, reason: `${limit.id} can end only when its setter cites a newer message that clearly meets its condition` },
-      ],
-    })
-    const ended = (await living.getImpressions({ person: "juno" })).find((item) => item.id === limit.id)!
-    expect(ended).toMatchObject({ over: at(7), validUntil: at(7) })
-    expect(ended.evidence.some((item) => item.observationId === "o7" && item.quote === "The hold is lifted.")).toBe(true)
-    expect((await keepUp(friends, living, { now: days(1) })).history.limits).toMatchObject([
-      { id: limit.id, text: "Don't clean up until the hold is lifted", closedAt: at(7) },
-    ])
-
-    await reflect(friends, living, { depth: "deep", now: days(1), proposals: [] })
-    expect((await keepUp(friends, living, { now: days(1) })).history.limits).toMatchObject([{ id: limit.id }])
+    const [guess, word] = (await living.getRoom(ROOM))!.observations.slice(-2).map((o) => o.id)
+    const stays = "a limit stays in the words it was set in until whoever set it lifts it"
+    const pass = (impressions: string[], ...ids: string[]) => reflect(friends, living, { room: ROOM, now: later, proposals: [{ op: "end", impressions, evidence: ids.flatMap((o) => ev(o)) }] })
+    expect(await pass([until], guess)).toMatchObject({ applied: { ended: 0 }, rejected: [{ reason: stays }] })
+    expect(await pass([until, always], guess, word)).toMatchObject({ applied: { ended: 1 }, rejected: [{ reason: stays }] })
+    const r = await keepUp(friends, living, { now: later, closed: true })
+    expect(r.closed).toMatchObject([{ id: until, closedAt: at(21), how: "ended" }])
+    expect((await living.getImpressions({ person: "juno" })).find((i) => i.id === always)).not.toHaveProperty("over")
   })
 
-  it("keeps an expired follow-up in history instead of re-adding or dropping it", async () => {
-    const evidence = [{ room: ROOM, observationId: "o1", at: at(0) }]
-    const proposal = {
-      op: "add",
-      about: { person: "juno" },
-      kind: "follow_up",
-      text: "Ask about the old plan",
-      dueAt: "2026-12-20T00:00:00.000Z",
-      evidence: ev("o1"),
-    }
-    const followUp = newImpression({
-      about: { person: "juno" },
-      kind: "follow_up",
-      text: proposal.text,
-      basis: "inferred",
-      evidence,
-      dueAt: proposal.dueAt,
-      now: T0,
-    })
-    await living.updateImpressions({ person: "juno" }, () => [followUp])
-
-    const result = await reflect(friends, living, {
-      room: ROOM,
-      now: days(2),
-      proposals: [proposal, { op: "drop", impression: followUp.id }],
-    })
-    expect(result).toMatchObject({
-      applied: { added: 1, dropped: 0 },
-      rejected: [{ index: 1, reason: "a past-due follow_up stays visible in history until it is forgotten" }],
-    })
-    expect((await living.getImpressions({ person: "juno" })).find((item) => item.id === followUp.id)).toEqual(followUp)
-
-    const completedProposal = { ...proposal, text: "Ask about the completed plan", dueAt: undefined }
-    await reflect(friends, living, { room: ROOM, now: T0, proposals: [completedProposal] })
-    const completed = (await living.getImpressions({ person: "juno" })).find((item) => item.text === completedProposal.text)!
-    await say([{ type: "followed_up", from: "agent", impressionId: completed.id }], new Date(at(1)))
-    await reflect(friends, living, { room: ROOM, now: new Date(at(2)), proposals: [completedProposal] })
-    expect((await living.getImpressions({ person: "juno" })).filter((item) => item.id === completed.id)).toMatchObject([
-      { doneAt: at(1) },
-    ])
+  it("doesn't bring back a follow-up from the same words once its day went by, but does when it comes up again (#1103)", async () => {
+    const add = { op: "add", about: { person: "juno" }, kind: "follow_up", text: "Ask about the stage", dueAt: "2026-12-21", evidence: ev("o2") }
+    await reflect(friends, living, { room: ROOM, now: T0, proposals: [add] })
+    const saved = await living.getImpressions({ person: "juno" })
+    await reflect(friends, living, { room: ROOM, now: days(6), proposals: [add] })
+    expect(await living.getImpressions({ person: "juno" })).toEqual(saved)
+    expect((await keepUp(friends, living, { now: days(6) })).followUps).toEqual([])
+    await reflect(friends, living, { room: ROOM, now: days(6), proposals: [{ ...add, dueAt: "2026-12-28", evidence: ev("o4") }] })
+    expect((await keepUp(friends, living, { now: days(6) })).followUps).toMatchObject([{ text: "Ask about the stage", dueAt: "2026-12-28T00:00:00.000Z" }])
   })
 
   it("lists what is over until the next deep pass lets it go, and starts afresh when it begins again", async () => {

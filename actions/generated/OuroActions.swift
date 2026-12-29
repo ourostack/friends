@@ -3134,7 +3134,9 @@ extension ForgetButton where Label == Text {
 // MARK: keep_up (read)
 
 public struct KeepUpInput: Codable, Sendable, Hashable {
-    public init() {
+    public var closed: Bool?
+    public init(closed: Bool? = nil) {
+        self.closed = closed
     }
 }
 
@@ -3185,14 +3187,18 @@ public struct KeepUpIntent: AppIntent {
     public static let title: LocalizedStringResource = "Keep up"
     public static let description = IntentDescription("See who you have drifted from and what you said you would follow up on.")
 
+    @Parameter(title: "Closed", description: "also list the follow-ups and limits that closed in the last 30 days, and how")
+    public var closed: Bool?
+
     public init() {}
 
     public init(_ input: KeepUpInput) {
         self.init()
+        self.closed = input.closed
     }
 
     public var input: KeepUpInput {
-        KeepUpInput()
+        KeepUpInput(closed: closed)
     }
 
     @MainActor

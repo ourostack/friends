@@ -94,7 +94,7 @@ extension ForgetInput: ReinsInput {
 }
 
 extension KeepUpInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: [:], required: []) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["closed": .boolean], required: []) }
 }
 
 extension ReflectInput: ReinsInput {

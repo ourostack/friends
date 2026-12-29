@@ -1,15 +1,10 @@
 {
   "versions": [
     {
-      "version": "0.1.0-alpha.76",
-      "changes": [
-        "Close past-due follow-ups automatically and retain their history."
-      ]
-    },
-    {
       "version": "0.1.0-alpha.75",
       "changes": [
-        "Expire stale follow-ups and preserve closed follow-up and limit history."
+        "keep_up drops a one-off follow-up three days after it was due, unless it was promised; closed: true lists what closed in the last 30 days, and how (#1103).",
+        "Reflection ends a limit that says \"until\" something once whoever set it says that has happened (#1103)."
       ]
     },
     {

@@ -7,13 +7,12 @@ import type { FriendStore } from "../store"
 import { describeImpression, liveImpressions, nameLookup, promised, thenEvery, view, zoneOf } from "./impressions"
 import { dueZone } from "./room-clock"
 import type { ImpressionView } from "./impressions"
-import { bandOf, comingTime, dueDay, followUpPastDue, limitHolds, strengthAt } from "./math"
+import { bandOf, closedLately, comingTime, dueDay, lapsed, limitHolds, LIVING_MATH, strengthAt } from "./math"
 import type { LivingStore } from "./store"
 import { subjectKey } from "./store"
 import type { Impression, Subject } from "./types"
 import { AGENT } from "./types"
 import { namesFriend } from "./whereabouts"
-import { endOfDay } from "./clock"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Fewer days of contact than this and there is no rhythm to drift from yet. */
@@ -58,29 +57,26 @@ export interface KeepUp {
   drifting: Drifting[]
   followUps: FollowUp[]
   limits: HeldLimit[]
-  history: {
-    followUps: ClosedFollowUp[]
-    limits: ClosedLimit[]
-  }
+  /** What closed lately, newest first; only when asked for. */
+  closed?: Closed[]
   text: string
 }
 
-export interface ClosedFollowUp {
+export interface Closed {
   id: string
   name: string
   text: string
   closedAt: string
-  reason: "past_due" | "followed_up" | "overtaken" | "ruled_out"
-  dueAt?: string
-  limitId?: string
+  /** `lapsed`: its moment went by and nobody followed up. `ended`: a limit that is over. */
+  how: "followed_up" | "overtaken" | "ruled_out" | "lapsed" | "ended"
 }
 
-export interface ClosedLimit {
-  id: string
-  name: string
-  text: string
-  closedAt: string
-  evidence: Impression["evidence"]
+const HOW: Record<Closed["how"], string> = {
+  followed_up: "followed up",
+  overtaken: "settled another way",
+  ruled_out: "a limit ruled it out",
+  lapsed: "its day went by",
+  ended: "limit over",
 }
 
 function median(values: number[]): number {
@@ -88,47 +84,11 @@ function median(values: number[]): number {
   return sorted[Math.floor((sorted.length - 1) / 2)]
 }
 
-function nextFollowUpDue(impression: Impression, now: Date, zone: string): string | undefined {
-  if (!impression.dueAt || !impression.everyDays) return impression.dueAt
-  const next = comingTime({ dueAt: impression.dueAt, everyDays: impression.everyDays }, now, zone)
-  if (next.endsWith("T00:00:00.000Z") || Date.parse(next) > now.getTime()) return next
-  const interval = impression.everyDays * DAY_MS
-  return new Date(Date.parse(next) + (Math.floor((now.getTime() - Date.parse(next)) / interval) + 1) * interval).toISOString()
-}
-
-export async function keepUp(friends: FriendStore, living: LivingStore, input: { now?: Date } = {}): Promise<KeepUp> {
+export async function keepUp(friends: FriendStore, living: LivingStore, input: { now?: Date; closed?: boolean } = {}): Promise<KeepUp> {
   const now = input.now ?? new Date()
   const rooms = await living.listRooms()
 
   const all = await living.listImpressions()
-  const pastDue = new Map<string, string>()
-  for (const impression of all) {
-    if (impression.kind !== "follow_up" || !impression.dueAt || impression.everyDays || impression.saidBy === AGENT) continue
-    const zone = (await dueZone(friends, living, impression.about, impression.saidBy)) ?? "UTC"
-    if (impression.doneAt) {
-      const deadline = impression.dueAt.endsWith("T00:00:00.000Z") ? endOfDay(dueDay(impression.dueAt, zone), zone) : impression.dueAt
-      if (!impression.ruledOutBy && !impression.overtakenBy && impression.doneAt === deadline) pastDue.set(impression.id, deadline)
-      continue
-    }
-    if (!followUpPastDue(impression, now, zone)) continue
-    const dueAt = impression.dueAt
-    const closedAt = dueAt.endsWith("T00:00:00.000Z") ? endOfDay(dueDay(dueAt, zone), zone) : dueAt
-    pastDue.set(impression.id, closedAt)
-  }
-  const dueBySubject = new Map<string, { about: Subject; ids: Set<string> }>()
-  for (const impression of all) {
-    if (!pastDue.has(impression.id)) continue
-    const key = subjectKey(impression.about)
-    const group = dueBySubject.get(key) ?? { about: impression.about, ids: new Set<string>() }
-    group.ids.add(impression.id)
-    dueBySubject.set(key, group)
-  }
-  for (const { about, ids } of dueBySubject.values()) {
-    await living.updateImpressions(about, (items) => items.map((item) => {
-      const closedAt = pastDue.get(item.id)
-      return closedAt && ids.has(item.id) && !item.doneAt ? { ...item, doneAt: closedAt } : item
-    }))
-  }
   const held = all.filter((impression) => limitHolds(impression, now))
   const everyone = (await friends.listAll?.()) ?? []
   const nameOf = await nameLookup(friends)
@@ -178,15 +138,16 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   const followUps: FollowUp[] = []
   const dueDays = new Map<string, string>()
   for (const impression of all) {
-    if (impression.kind !== "follow_up" || impression.doneAt || pastDue.has(impression.id)) continue
-    const dueZoneFor = (await dueZone(friends, living, impression.about, impression.saidBy)) ?? "UTC"
-    const dueAt = nextFollowUpDue(impression, now, dueZoneFor)
+    if (impression.kind !== "follow_up" || impression.doneAt || lapsed(impression, now)) continue
+    const zone = impression.dueAt ? await dueZone(friends, living, impression.about, impression.saidBy) : undefined
+    // One that repeats is for its next time; a promise stays on the day it was missed.
+    const dueAt = impression.dueAt && impression.everyDays && !promised(impression) ? comingTime({ dueAt: impression.dueAt, everyDays: impression.everyDays }, now, zone) : impression.dueAt
     if (dueAt && Date.parse(dueAt) > horizon) continue
     if (bandOf(strengthAt(impression, now)) === "faded") continue
     const friendId = "person" in impression.about ? impression.about.person : undefined
     const room = "room" in impression.about ? impression.about.room : undefined
     const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-    if (dueAt) dueDays.set(impression.id, dueDay(dueAt, dueZoneFor))
+    if (dueAt) dueDays.set(impression.id, dueDay(dueAt, zone))
     followUps.push({ id: impression.id, ...(friendId ? { friendId } : { room }), name, text: impression.text, ...(dueAt ? { dueAt } : {}), ...(impression.everyDays ? { everyDays: impression.everyDays } : {}), ...(promised(impression) ? { promised: true as const } : {}), limitIds: limitsFor(impression.about, impression.text) })
   }
   // Dated follow-ups first, soonest first; undated after them.
@@ -204,30 +165,21 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   }
   if (text.length === 0) text.push("Nobody has drifted and no follow-ups are due.")
 
-  const historyFollowUps: ClosedFollowUp[] = []
-  const historyLimits: ClosedLimit[] = []
+  const closed: Closed[] = []
   for (const impression of all) {
-    if (impression.kind === "follow_up" && (impression.doneAt || pastDue.has(impression.id))) {
-      const friendId = "person" in impression.about ? impression.about.person : undefined
-      const room = "room" in impression.about ? impression.about.room : undefined
-      const name = friendId ? ((await friends.get(friendId))?.name ?? friendId) : ((await living.getRoom(room!))?.name ?? room!)
-      const closedAt = pastDue.get(impression.id) ?? impression.doneAt!
-      historyFollowUps.push({
-        id: impression.id,
-        name,
-        text: impression.text,
-        closedAt,
-        reason: pastDue.has(impression.id) ? "past_due" : impression.overtakenBy ? "overtaken" : impression.ruledOutBy ? "ruled_out" : "followed_up",
-        ...(impression.dueAt ? { dueAt: impression.dueAt } : {}),
-        ...(impression.ruledOutBy ? { limitId: impression.ruledOutBy } : {}),
-      })
-    }
-    if (impression.kind === "limit" && !limitHolds(impression, now) && (impression.over || (impression.validUntil && Date.parse(impression.validUntil) <= now.getTime()))) {
-      const who = "person" in impression.about ? await nameOf(impression.about.person) : (await living.getRoom(impression.about.room))?.name ?? "the room"
-      historyLimits.push({ id: impression.id, name: who, text: impression.text, closedAt: impression.over ?? impression.validUntil!, evidence: impression.evidence })
-    }
+    const closedAt = closedLately(impression, now)
+    if (!closedAt) continue
+    const name = "person" in impression.about ? await nameOf(impression.about.person) : ((await living.getRoom(impression.about.room))?.name ?? impression.about.room)
+    const how = impression.kind === "limit" ? "ended" : !impression.doneAt ? "lapsed" : impression.overtakenBy ? "overtaken" : impression.ruledOutBy ? "ruled_out" : "followed_up"
+    closed.push({ id: impression.id, name, text: impression.text, closedAt, how })
   }
+  closed.sort((a, b) => b.closedAt.localeCompare(a.closedAt))
+  const missed = closed.filter((item) => item.how === "lapsed").length
+  if (input.closed) {
+    text.push(closed.length > 0 ? `Closed in the last ${LIVING_MATH.closedDays} days:` : `Nothing closed in the last ${LIVING_MATH.closedDays} days.`)
+    for (const c of closed) text.push(`  ${c.name}, ${c.closedAt.slice(0, 10)}, ${HOW[c.how]}: ${c.text} (${c.how === "ended" ? "limitId" : "impressionId"} ${c.id})`)
+  } else if (missed > 0) text.push(`${missed} follow-up${missed === 1 ? "" : "s"} left this list in the last ${LIVING_MATH.closedDays} days because the day went by; keep_up with closed true shows ${missed === 1 ? "it" : "them"}.`)
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })
-  return { ok: true, drifting, followUps, limits: [...limits.values()], history: { followUps: historyFollowUps, limits: historyLimits }, text: text.join("\n") }
+  return { ok: true, drifting, followUps, limits: [...limits.values()], ...(input.closed ? { closed } : {}), text: text.join("\n") }
 }

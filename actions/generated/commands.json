@@ -597,9 +597,15 @@
     },
     {
       "name": "keep-up",
-      "summary": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
+      "summary": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. One leaves the list by itself three days after it was due, unless you promised it or it repeats; a line in text says how many did. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
       "effect": "private",
-      "readOnly": true
+      "readOnly": true,
+      "flags": {
+        "closed": {
+          "type": "boolean",
+          "description": "also list the follow-ups and limits that closed in the last 30 days, and how"
+        }
+      }
     },
     {
       "name": "reflect",
