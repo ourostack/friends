@@ -1254,7 +1254,7 @@ describe("keep_up", () => {
 
     const all = await keepUp(friends, living, { now, closed: true })
     expect(all.closed).toHaveLength(125)
-    expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: "Weekend hikes", text: "no links this week", closedAt: days(3).toISOString(), how: "ended" }])
+    expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: ROOM, text: "no links this week", closedAt: days(3).toISOString(), how: "ended" }])
     expect(Object.fromEntries(all.closed!.map((c) => [c.id, c.how]))).toMatchObject({ "i-dinner": "followed_up", "i-auditions": "overtaken", "i-nine": "ruled_out", "i-119": "lapsed", "i-photos": "followed_up" })
     expect(all.text).toContain(`  Theo, ${days(1).toISOString().slice(0, 10)}, its day went by: ask how update 0 (impressionId i-0)`)
     expect(all.text).toContain("limit over: no links this week (limitId i-links)")
