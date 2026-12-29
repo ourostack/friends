@@ -1254,7 +1254,7 @@ describe("keep_up", () => {
 
     const all = await keepUp(friends, living, { now, closed: true })
     expect(all.closed).toHaveLength(125)
-    expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: ROOM, text: "no links this week", closedAt: days(3).toISOString(), how: "ended" }])
+    expect(all.closed!.slice(0, 1)).toEqual([{ id: "i-links", name: ROOM, text: "no links this week", closedAt: days(3).toISOString(), how: "ended", secret: true }])
     expect(Object.fromEntries(all.closed!.map((c) => [c.id, c.how]))).toMatchObject({ "i-dinner": "followed_up", "i-auditions": "overtaken", "i-nine": "ruled_out", "i-119": "lapsed", "i-photos": "followed_up" })
     expect(all.text).toContain(`  Theo, ${days(1).toISOString().slice(0, 10)}, its day went by: ask how update 0 (impressionId i-0)`)
     expect(all.text).toContain("limit over: no links this week (limitId i-links)")
@@ -1262,7 +1262,7 @@ describe("keep_up", () => {
     // It is left out everywhere else too, dreaming keeps it to look up, and lets it go once it is long over.
     expect((await askImpressions(friends, living, { about, now }) as { summary: string }).summary).not.toContain("update 0")
     expect(await reflect(friends, living, { depth: "deep", now, proposals: [] })).toMatchObject({ letGo: 0 })
-    expect(await reflect(friends, living, { depth: "deep", now: days(40), proposals: [] })).toMatchObject({ letGo: 125 })
+    expect(await reflect(friends, living, { depth: "deep", now: days(40), proposals: [] })).toMatchObject({ letGo: 126 })
     const later = await keepUp(friends, living, { now: days(40), closed: true })
     expect(later.closed).toEqual([])
     expect(later.text).toContain("Nothing closed in the last 30 days.")
