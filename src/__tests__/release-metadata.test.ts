@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.74"
+const expectedVersion = "0.1.0-alpha.75"
 const expectedChanges = [
-  "Reflection revisits up to 100 previously read messages to find evidence that an open follow-up was settled (#1103).",
-  "keep_up shows each limit and its closure instructions once, with follow-ups referring to shared limits by ID (#1103).",
+  "keep_up drops a follow-up three days after it was due, or moves it on when it repeats; one that was promised stays. closed: true lists what was settled, went past its day or ended in the last 30 days (#1103).",
+  "Reflection ends a limit that says \"until\" something once whoever set it says that has happened, now or in one of their last 100 messages already read, and their old words don't bring it back (#1103).",
 ]
 
 describe("release metadata", () => {

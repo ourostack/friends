@@ -14,6 +14,7 @@
 import { dayIn } from "./clock"
 import { isTransit } from "./kinds"
 import type { Impression, ImpressionBasis, StrengthBand } from "./types"
+import { AGENT } from "./types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -36,6 +37,10 @@ export const LIVING_MATH = Object.freeze({
   faded: 0.05,
   /** How long something with a topic that held only for a while can still be asked for once it has run out. */
   pastDays: 90,
+  /** How long a one-off follow-up stays after it was due, so one that came due while the agent was away is still seen. */
+  overdueDays: 3,
+  /** How long something that closed can still be looked up before dreaming lets it go. */
+  closedDays: 30,
 })
 
 function clamp01(value: number): number {
@@ -71,6 +76,11 @@ export function limitHolds(impression: Partial<Pick<Impression, "kind" | "validF
   return impression.kind === "limit" && (inSpan(impression, now) || upcoming(impression, now))
 }
 
+/** Whether a limit had its time and is over. */
+export function limitOver(impression: Pick<Impression, "kind" | "validFrom" | "validUntil">, now: Date): boolean {
+  return impression.kind === "limit" && !limitHolds(impression, now)
+}
+
 /** Strength at `now`: the stored strength faded by the time since it was last confirmed; none outside its span. A span
  * that starts later is timed from its start, so news of next week's trip doesn't fade before the trip, and what is due
  * later from when it is due. */
@@ -99,6 +109,21 @@ export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00
 /** The day something is due, where it is. */
 export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
 
+/** Whether a follow-up's moment went by with nobody following up. A promise stays until it is kept or called off, and
+ * one that repeats comes round again. */
+export function lapsed(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy" | "doneAt">, now: Date): boolean {
+  if (item.kind !== "follow_up" || item.doneAt || !item.dueAt || item.everyDays || item.saidBy === AGENT) return false
+  // One due on a day is due until that day is over.
+  return now.getTime() - Date.parse(item.dueAt) >= (LIVING_MATH.overdueDays + (dueAllDay(item.dueAt) ? 1 : 0)) * DAY_MS
+}
+
+/** When a follow-up or a limit stopped counting, if that was lately enough to still look up. */
+export function closedLately(item: Impression, now: Date): string | undefined {
+  const at = item.kind === "limit" ? item.validUntil : item.kind === "follow_up" ? (item.doneAt ?? (lapsed(item, now) ? item.dueAt : undefined)) : undefined
+  const ago = at ? now.getTime() - Date.parse(at) : -1
+  return ago >= 0 && ago < LIVING_MATH.closedDays * DAY_MS ? at : undefined
+}
+
 function timesOn({ dueAt, everyDays }: Repeating, times: number): string {
   const at = new Date(Date.parse(dueAt) + times * everyDays * DAY_MS).toISOString()
   return dueAllDay(dueAt) ? at : dueTime(at)
@@ -116,6 +141,12 @@ export function comingTime(item: Repeating, now: Date, zone = "UTC"): string {
   let times = Math.max(0, Math.floor((now.getTime() - Date.parse(item.dueAt)) / (item.everyDays * DAY_MS)) - 1)
   while (dueDay(timesOn(item, times), zone) < dayIn(now, zone)) times++
   return timesOn(item, times)
+}
+
+/** The time to show for a follow-up that repeats: one just missed stays a few days, as a one-off does, then the next. */
+export function repeatTime(item: Repeating, now: Date, zone = "UTC"): string {
+  const grace = Math.min(LIVING_MATH.overdueDays, item.everyDays - 1)
+  return comingTime(item, new Date(now.getTime() - grace * DAY_MS), zone)
 }
 
 export function bandOf(strength: number): StrengthBand {

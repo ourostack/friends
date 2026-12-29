@@ -15,7 +15,7 @@ export type { ClockCorrection, CorrectKind, CorrectInput, CorrectResult, ForgetI
 export { touchesPhysical, whereaboutsAround } from "./whereabouts"
 export type { PersonWhereabouts } from "./whereabouts"
 export { keepUp } from "./keep-up"
-export type { Drifting, FollowUp, HeldLimit, KeepUp } from "./keep-up"
+export type { Closed, Drifting, FollowUp, HeldLimit, KeepUp } from "./keep-up"
 export { describeEvery, dreamDue, nextDreamAt, parseEvery } from "./rhythm"
 export { clockOf, describeClock, inferTimeZone, isTimeZone, localTime } from "./clock"
 export type { Activity, Clock } from "./clock"
