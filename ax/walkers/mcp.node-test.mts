@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { walk } from "./mcp.mts";
+import { slashPath, walk } from "./mcp.mts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const FIX = relative(ROOT, join(dirname(fileURLToPath(import.meta.url)), "fixtures", "mcp"));
+const FIX = slashPath(relative(ROOT, join(dirname(fileURLToPath(import.meta.url)), "fixtures", "mcp")));
 const at = (file: string) => `${FIX}/${file}`;
 const options = (more: Record<string, unknown> = {}) => ({ product: "friends", module: at("mcp.json"), source: at("defs.mts"), root: ROOT, ...more });
+
+test("reported paths use forward slashes on every platform", () => {
+  assert.equal(slashPath("ax\\walkers\\fixtures/mcp.json"), "ax/walkers/fixtures/mcp.json");
+});
 
 test("each served tool is a door at its defineAction id literal, with the served read-only hint as evidence", async () => {
   const { doors, errors } = await walk(options());

@@ -47,6 +47,7 @@ const SKIP = new Set(["node_modules", "__tests__", "fixtures"]);
 const isText = (node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
 const keyText = (name: ts.PropertyName | undefined): string | null => (name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : null);
 const firstLine = (error: unknown): string => String((error as Error)?.message ?? error).split("\n")[0];
+export const slashPath = (path: string): string => path.replaceAll("\\", "/");
 
 function parse(file: string): ts.SourceFile {
   return ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS);
@@ -189,11 +190,11 @@ function cardOf(id: string, d: Declaration, group: string | undefined): DoorCard
 }
 
 export async function walk(opts: WalkerOptions): Promise<WalkResult> {
-  const catalog = relative(opts.root, resolve(opts.root, opts.module));
+  const catalog = slashPath(relative(opts.root, resolve(opts.root, opts.module)));
   const errors: string[] = [];
   const tools = readCatalog(resolve(opts.root, opts.module), catalog, errors);
   const sourcePath = resolve(opts.root, opts.source);
-  const file = relative(opts.root, sourcePath);
+  const file = slashPath(relative(opts.root, sourcePath));
   const lines = idLines(sourcePath);
   const sidecar = opts.cards ? readSidecar(opts.root, opts.cards, errors) : null;
   const literals = raisedLiterals(opts.root, opts.handlers ?? []);
