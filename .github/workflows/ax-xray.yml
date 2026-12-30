@@ -18,6 +18,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The ax-census job below runs these on Linux.
+  fresh-checkout-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Enable Windows checkout line endings
+        if: ${{ runner.os == 'Windows' }}
+        run: git config --global core.autocrlf true
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generated files and action claims
+        shell: bash
+        run: |
+          node tools/ouro-actions/ouro-actions.mts check actions/friends.actions.mts actions/generated --report "$RUNNER_TEMP/actions-report.json"
+          node -e "const s = require(process.argv[1]).summary; if (!s || s.mustHolding !== s.must) process.exit(1)" "$RUNNER_TEMP/actions-report.json"
+
+      - name: Census walker tests
+        shell: bash
+        run: |
+          node --test --test-concurrency=3 --experimental-test-coverage \
+            --test-coverage-include='ax/walkers/*.mts' --test-coverage-exclude='ax/walkers/*.node-test.mts' \
+            --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=85 \
+            'ax/walkers/*.node-test.mts'
+
+      - name: Ouro AX census
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          base_baseline=none; base_config=absent
+          if [ -n "$BASE_REF" ]; then
+            base_sha=$(node lib/ouro-ui/scripts/ouro-census/base.mts)
+            git fetch --depth=1 origin "$base_sha"
+            if git show FETCH_HEAD:ax/census.config.json > "$RUNNER_TEMP/base-config.json" 2>/dev/null; then base_config="$RUNNER_TEMP/base-config.json"; fi
+            if git show FETCH_HEAD:ax/census.baseline.json > "$RUNNER_TEMP/base-baseline.json" 2>/dev/null; then base_baseline="$RUNNER_TEMP/base-baseline.json"; fi
+          fi
+          node lib/ouro-ui/scripts/ouro-census/census.mts --config ax/census.config.json --baseline ax/census.baseline.json \
+            --base-baseline "$base_baseline" --base-config "$base_config"
+
   ax-xray:
     runs-on: ubuntu-latest
     timeout-minutes: 15
