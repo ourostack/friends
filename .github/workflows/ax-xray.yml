@@ -18,11 +18,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  windows-checks:
-    runs-on: windows-latest
+  # The ax-census job below runs these on Linux.
+  fresh-checkout-checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - name: Enable Windows checkout line endings
+        if: ${{ runner.os == 'Windows' }}
         run: git config --global core.autocrlf true
 
       - name: Checkout

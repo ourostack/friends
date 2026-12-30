@@ -21,7 +21,7 @@
 //
 // Read-only evidence is the served `readOnlyHint`. Nothing here calls a tool.
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import type { Door, DoorCard, ErrorCard, WalkerOptions, WalkResult } from "../../lib/ouro-ui/scripts/ouro-census/types.mts";
 
@@ -47,7 +47,7 @@ const SKIP = new Set(["node_modules", "__tests__", "fixtures"]);
 const isText = (node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
 const keyText = (name: ts.PropertyName | undefined): string | null => (name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) ? name.text : null);
 const firstLine = (error: unknown): string => String((error as Error)?.message ?? error).split("\n")[0];
-export const slashPath = (path: string): string => path.replaceAll("\\", "/");
+export const slashPath = (path: string, separator: string = sep): string => path.split(separator).join("/");
 
 function parse(file: string): ts.SourceFile {
   return ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS);

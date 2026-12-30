@@ -10,8 +10,9 @@ const FIX = slashPath(relative(ROOT, join(dirname(fileURLToPath(import.meta.url)
 const at = (file: string) => `${FIX}/${file}`;
 const options = (more: Record<string, unknown> = {}) => ({ product: "friends", module: at("mcp.json"), source: at("defs.mts"), root: ROOT, ...more });
 
-test("reported paths use forward slashes on every platform", () => {
-  assert.equal(slashPath("ax\\walkers\\fixtures/mcp.json"), "ax/walkers/fixtures/mcp.json");
+test("reported paths use forward slashes on every platform, and a backslash in a file's own name stays", () => {
+  assert.equal(slashPath("ax\\walkers\\mcp.json", "\\"), "ax/walkers/mcp.json");
+  assert.equal(slashPath("ax/odd\\name.json", "/"), "ax/odd\\name.json");
 });
 
 test("each served tool is a door at its defineAction id literal, with the served read-only hint as evidence", async () => {
