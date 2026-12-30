@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { emitNervesEvent } from "../observability"
 import { isSafeRecordId } from "../util/safe-id"
 import type { FriendStore } from "../store"
-import { bandOf, comingTime, confirm, dueDay, inSpan, lastSaid, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
+import { bandOf, comingTime, confirm, dueDay, inSpan, lapsed, lastSaid, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { dayIn, endOfDay, isTimeZone } from "./clock"
 import { restate } from "./person-rhythm"
@@ -151,7 +151,7 @@ export async function liveImpressions(friends: FriendStore, living: LivingStore,
   const saved = await living.getImpressions(subject)
   const zone = saved.some((impression) => impression.everyDays) ? await dueZone(friends, living, subject) : undefined
   const views = saved
-    .filter((impression) => !impression.doneAt)
+    .filter((impression) => !impression.doneAt && !lapsed(impression, now))
     .map((impression) => view(impression, now, zone))
     .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
   if ("person" in subject) {
@@ -261,7 +261,7 @@ export async function askImpressions(
       lines.push(`${subjects.length > 1 ? `${await nameSubject(about, names)}: ` : ""}${await askedLine(shown, names, now, (await zoneOf(living, about, item.saidBy)) ?? zone)}`)
     }
     // Counted whatever the topic, so asking about one doesn't tell that something on it is kept back.
-    held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && (upcoming(item, now) || view(item, now).band !== "faded")))
+    held.push(...(await living.getImpressions(about)).filter((item) => !may(item) && !item.doneAt && !lapsed(item, now) && (upcoming(item, now) || view(item, now).band !== "faded")))
   }
   if (topic && impressions.length === 0) lines.push(`Nothing about ${JSON.stringify(topic)}.`)
   if (others.size > 0) lines.push(`Other topics: ${[...others.values()].sort().join(", ")}.`)
@@ -559,6 +559,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     (impression) =>
       (!replaced || rootOf(impression) !== rootOf(replaced)) &&
       !impression.doneAt &&
+      !lapsed(impression, now) &&
       sameText(impression.text, text) &&
       impression.saidBy === who.saidBy &&
       (inSpan(impression, now) || upcoming(impression, now)) &&

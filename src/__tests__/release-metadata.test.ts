@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.75"
+const expectedVersion = "0.1.0-alpha.76"
 const expectedChanges = [
   "Two copies can merge edits to the same friend through Git (#1056). Both keep notes, linked identities and outcomes. Removals stick, conflicting trust choices take the lower level, and a shared usageId counts a turn once.",
   "Shared writing is off by default. It requires Ouro v2.0.44 or later. Keep v1 and incompatible writers off the bundle, and coordinate the upgrade and rollback on every copy. Ordinary stores keep writing one JSON object and refuse to overwrite shared records.",
