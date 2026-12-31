@@ -10,6 +10,7 @@ import * as path from "path"
 import { randomUUID } from "crypto"
 import { emitNervesEvent } from "./observability"
 import { isSafeRecordId } from "./util/safe-id"
+import { withCleanUp } from "./util/with-clean-up"
 import type { MissionStore } from "./mission-store"
 import type { MissionRecord } from "./types"
 
@@ -59,16 +60,14 @@ export class FileMissionStore implements MissionStore {
     if (!isSafeRecordId(id) || mission.id !== id) throw new Error("mission id is invalid")
     const target = path.join(this.missionsPath, `${id}.json`)
     const tempPath = `${target}.${randomUUID()}.tmp`
-    try {
+    await withCleanUp(async () => {
       await fsPromises.writeFile(tempPath, JSON.stringify(this.normalize(mission), null, 2), {
         encoding: "utf-8",
         mode: 0o600,
         flag: "wx",
       })
       await fsPromises.rename(tempPath, target)
-    } finally {
-      await fsPromises.rm(tempPath, { force: true })
-    }
+    }, () => fsPromises.rm(tempPath, { force: true }))
   }
 
   async delete(id: string): Promise<void> {

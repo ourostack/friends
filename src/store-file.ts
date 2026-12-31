@@ -6,6 +6,7 @@ import * as fsPromises from "fs/promises"
 import * as path from "path"
 import { createHash, randomUUID } from "crypto"
 import { capStructuredRecordString } from "./util/cap-string"
+import { withCleanUp } from "./util/with-clean-up"
 import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
 import { isSafeRecordId } from "./util/safe-id"
@@ -56,19 +57,6 @@ type CommittedExternalIdClaim = ExternalIdClaimJournalBase & {
 }
 
 type ExternalIdClaimJournal = PendingExternalIdClaim | CommittedExternalIdClaim
-
-/** Runs `cleanUp` after `work`, whether or not `work` failed. When both fail, the error is `work`'s: it says what went wrong first. */
-async function withCleanUp<T>(work: () => Promise<T>, cleanUp: () => Promise<void>): Promise<T> {
-  let result: T
-  try {
-    result = await work()
-  } catch (error: unknown) {
-    await cleanUp().catch(() => undefined)
-    throw error
-  }
-  await cleanUp()
-  return result
-}
 
 /** Writes a new file only its owner can read and flushes it to disk. */
 async function writeNewFile(filePath: string, text: string): Promise<void> {

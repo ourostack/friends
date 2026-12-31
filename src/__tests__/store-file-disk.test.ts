@@ -4,8 +4,8 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileFriendStore } from "../index"
-import type { FriendRecord } from "../index"
+import { FileFriendStore, FileGrantStore, FileMissionStore } from "../index"
+import type { FriendRecord, MissionRecord, ShareGrant } from "../index"
 
 const onWindows = process.platform === "win32"
 const at = "2026-01-01T00:00:00.000Z"
@@ -77,6 +77,14 @@ describe("FileFriendStore on disk", () => {
     await expect(store.put("rec-1", record(2))).rejects.toMatchObject({ code: "EIO" })
     expect((await store.get("rec-1"))?.totalTokens).toBe(1)
     expect(readdirSync(friendsPath)).toEqual(["rec-1.json"])
+  })
+
+  it("reports why a grant or a mission wasn't saved when its clean-up fails too", async () => {
+    const grants = new FileGrantStore(join(root, "_grants"))
+    const missions = new FileMissionStore(join(root, "_missions"))
+    patch(fs.promises, { rename: async () => { throw failure("EIO") }, rm: async () => { throw failure("EBUSY") } })
+    await expect(grants.put("grant-1", { id: "grant-1", scope: "identity" } as ShareGrant)).rejects.toMatchObject({ code: "EIO" })
+    await expect(missions.put("mission-1", { id: "mission-1", missionKey: "trip" } as MissionRecord)).rejects.toMatchObject({ code: "EIO" })
   })
 
   it("reports a clean-up that fails after the save", async () => {
