@@ -178,7 +178,7 @@
         },
         "usage": {
           "type": "string",
-          "description": "token usage; only output_tokens is counted, as JSON."
+          "description": "Only output_tokens counts. With a shared record writer, pass the same non-empty usageId on every copy or retry of one turn to count it once. Omit usageId on ordinary stores, as JSON."
         },
         "outcome": {
           "type": "string",

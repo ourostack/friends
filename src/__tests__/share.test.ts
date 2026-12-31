@@ -619,6 +619,34 @@ describe("importProfileShare — consumer (the non-clobbering merge)", () => {
 })
 
 describe("importProfileShare — outcomes (#222)", () => {
+  it.each(["seeded", "imported"])("counts each event once within one envelope and retains the last correction (%s)", async (status) => {
+    const store = new MemoryStore(status === "seeded" ? [] : [subject()])
+    const first = { missionId: "trip", timestamp: NOW, result: "partial" as const }
+    const second = { ...first, timestamp: "2026-03-15T18:00:00.000Z" }
+    const corrected = { ...first, result: "success" as const, note: "complete" }
+    const result = await importProfileShare(store, {
+      envelope: envelope({ scope: "outcomes", notes: undefined, outcomes: [first, second, corrected, corrected] }),
+      fromAgentId: "source-agent", trustOfSource: "friend",
+    })
+    expect(result).toMatchObject({ ok: true, status, importedOutcomes: 2 })
+    if (!result.ok) throw new Error("expected accepted outcomes")
+    expect((await store.get(result.record.id))?.importedOutcomes?.["source-agent"]).toMatchObject([second, corrected])
+  })
+
+  it("does not evict another event to make room for a duplicate in a full envelope", async () => {
+    const store = new MemoryStore([subject()])
+    const many = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({ missionId: `m${i}`, result: "success" as const, timestamp: NOW }))
+    const result = await importProfileShare(store, {
+      envelope: envelope({ scope: "outcomes", outcomes: [...many, { ...many[1], note: "revised" }] }),
+      fromAgentId: "source-agent", trustOfSource: "friend",
+    })
+    if (!result.ok) throw new Error("expected accepted outcomes")
+    const kept = result.record.importedOutcomes!["source-agent"]
+    expect(kept[0]).toMatchObject(many[0])
+    expect(kept.at(-1)).toMatchObject({ ...many[1], note: "revised" })
+    expect(new Set(kept.map((item) => item.missionId)).size).toBe(MAX_IMPORTED_OUTCOMES_PER_PEER)
+  })
+
   it("lands an outcomes envelope in importedOutcomes under the source agent, leaving first-party outcomes alone", async () => {
     const first = { missionId: "m0", result: "failed" as const, timestamp: NOW }
     const store = new MemoryStore([subject({ kind: "agent", agentMeta: { bundleName: "Jordan", familiarity: 1, sharedMissions: [], outcomes: [first] } })])

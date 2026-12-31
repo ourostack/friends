@@ -72,6 +72,27 @@ function stranger(overrides: Partial<FriendRecord> = {}): FriendRecord {
 }
 
 describe("upsertGroupContextParticipants", () => {
+  it("does not overwrite a revocation between finding the participant and linking the group", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "friends-group-race-"))
+    try {
+      const store = new FileFriendStore(dir)
+      await store.put("s-1", stranger({ trustLevel: "family", admissionState: "active" }))
+      const find = store.findByExternalId.bind(store)
+      store.findByExternalId = async (...args) => {
+        const seen = (await find(...args))!
+        await store.put(seen.id, { ...seen, trustLevel: "stranger", admissionState: "revoked" })
+        return seen
+      }
+      await expect(upsertGroupContextParticipants({
+        store, participants: [participant("p@example.com")], groupExternalId: "group:race",
+      })).rejects.toMatchObject({ code: "stale_record" })
+      expect(await store.get("s-1")).toMatchObject({ trustLevel: "stranger", admissionState: "revoked" })
+      expect(await find("imessage-handle", "group:race")).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("creates unknown participants as acquaintances linked to the group", async () => {
     const store = new MemoryStore()
     const results = await upsertGroupContextParticipants({

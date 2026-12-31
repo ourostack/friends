@@ -70,11 +70,15 @@ describe("FileFriendStore on disk", () => {
     expect(readdirSync(join(friendsPath, claims))).toEqual([])
   })
 
-  it("reports why a save failed when its clean-up fails too, and keeps the saved record", async () => {
-    await store.put("rec-1", record(1))
+  it.each(["ordinary", "shared"])("keeps the saved %s record and reports the save error when clean-up fails too", async (mode) => {
+    const writer = mode === "shared" ? new FileFriendStore(friendsPath, { sharedRecords: 1, maxSyncBytes: 16_384 }) : store
+    await writer.put("rec-1", record(1))
+    const before = fs.readFileSync(join(friendsPath, "rec-1.json"), "utf8")
+    expect(Object.hasOwn(JSON.parse(before), "_sync")).toBe(mode === "shared")
     patch(fs.promises, { rename: async () => { throw failure("EIO") } })
     patch(fs, { fsyncSync: () => { throw failure("EPERM") } })
-    await expect(store.put("rec-1", record(2))).rejects.toMatchObject({ code: "EIO" })
+    await expect(writer.put("rec-1", record(2))).rejects.toMatchObject({ code: "EIO" })
+    expect(fs.readFileSync(join(friendsPath, "rec-1.json"), "utf8")).toBe(before)
     expect((await store.get("rec-1"))?.totalTokens).toBe(1)
     expect(readdirSync(friendsPath)).toEqual(["rec-1.json"])
   })

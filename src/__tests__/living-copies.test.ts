@@ -6,8 +6,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileLivingStore, correctImpression, forget, perceive, reflect, restate } from "../index"
-import type { Impression, ObserveEvent } from "../index"
+import {
+  FileLivingStore, FriendResolver, accumulateFriendTokens, applyFriendNote, correctImpression, forget, linkExternalId, perceive,
+  recordRelationshipOutcome, reflect, restate, setFriendAccess, setFriendTrust, unlinkExternalId,
+} from "../index"
+import type { FriendRecord, Impression, ObserveEvent } from "../index"
 import { askImpressions, newImpression } from "../living/impressions"
 import { observe } from "./_told"
 import { changedImpressions, joinImpressions, joinRhythm, joinRoom, joinState, joinWiped, parseLines, renderLines, shortHash } from "../living/join"
@@ -15,6 +18,7 @@ import type { ImpressionLine, RhythmLine, RoomLine } from "../living/join"
 import type { Observation, PersonRhythm } from "../living/types"
 import { dispatchTool } from "../mcp/dispatch"
 import { FileFriendStore } from "../store-file"
+import { importProfileShare, MAX_IMPORTED_OUTCOMES_PER_PEER } from "../share"
 
 // Every sync here is some twenty git commands.
 vi.setConfig({ testTimeout: 60_000 })
@@ -45,8 +49,14 @@ class Copy {
   /** Starts friends on this copy, as a harness does. */
   open(): this {
     this.living = new FileLivingStore(this.friendsDir)
-    this.friends = new FileFriendStore(this.friendsDir)
+    this.openShared()
     return this
+  }
+  openShared() {
+    // The synthetic host has upgraded every reader. This rule is local to this one clone.
+    mkdirSync(join(this.dir, ".git", "info"), { recursive: true })
+    writeFileSync(join(this.dir, ".git", "info", "attributes"), "friends/[A-Za-z0-9]*.json text eol=lf merge=union\n")
+    this.friends = new FileFriendStore(this.friendsDir, { sharedRecords: 1, maxSyncBytes: 16_384 })
   }
   commit(): string {
     git(this.dir, ["add", "-A"])
@@ -107,6 +117,436 @@ async function agree() {
   expect(await a.living.getRhythm("pat")).toEqual(await b.living.getRhythm("pat"))
   expect(sync(a, b)).toEqual([])
 }
+
+describe("one friend's record on two copies", () => {
+  const pat = async (copy: Copy) => (await copy.friends.get("pat"))!
+  const save = async (copy: Copy, changes: Partial<FriendRecord>) => copy.friends.put("pat", { ...await pat(copy), ...changes })
+  const note = (copy: Copy, key: string, content: string) => applyFriendNote(copy.friends, "pat", { type: "note", key, content, override: true })
+  const count = (copy: Copy, tokens: number, usageId?: string) =>
+    accumulateFriendTokens(copy.friends, "pat", { input_tokens: 0, output_tokens: tokens, total_tokens: tokens, reasoning_tokens: 0, usageId })
+
+  it("keeps both the tea and the chess note without a manual merge", async () => {
+    expect(await note(a, "drink", "tea")).toMatchObject({ ok: true })
+    expect(await note(b, "game", "chess")).toMatchObject({ ok: true })
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) {
+      expect((await copy.open().friends.get("pat"))?.notes).toMatchObject({ drink: { value: "tea" }, game: { value: "chess" } })
+    }
+  })
+
+  it("does not activate friend union or write snapshots simply by opening the ordinary stores", async () => {
+    const copy = new Copy("ordinary")
+    const friends = new FileFriendStore(copy.friendsDir)
+    new FileLivingStore(copy.friendsDir)
+    await friends.put("pat", person)
+    expect(git(copy.dir, ["check-attr", "merge", "--", "friends/pat.json"])).toContain("unspecified")
+    expect(JSON.parse(readFileSync(copy.file("pat.json"), "utf8"))).not.toHaveProperty("_sync")
+    const rolledBack = new FileFriendStore(a.friendsDir)
+    const before = readFileSync(a.file("pat.json"), "utf8")
+    expect(await rolledBack.get("pat")).toEqual(await pat(a))
+    await expect(rolledBack.put("pat", person)).rejects.toThrow(/shared/)
+    await expect(rolledBack.delete("pat")).rejects.toThrow(/shared/)
+    expect(readFileSync(a.file("pat.json"), "utf8")).toBe(before)
+  })
+
+  it("joins policy keys across unrelated writes and only keeps one copy of the same note", async () => {
+    const pref = (value: string) => ({ value, source: "Pat", version: 1, provenance: "stated" as const })
+    await save(a, {
+      updatedAt: at(1), notes: { likes: { value: "tea", savedAt: at(1), shareable: true }, game: { value: "chess", savedAt: at(1), shareable: true } },
+      relationshipPolicy: { schemaVersion: 1, version: 4, preferences: { tone: { ...pref("brief"), version: 3 } } },
+    })
+    await save(b, {
+      updatedAt: at(2), notes: { likes: { value: "tea", savedAt: at(2) }, game: { value: "chess", savedAt: at(2), shareable: true } },
+      relationshipPolicy: { schemaVersion: 1, version: 2, preferences: { language: pref("French"), tone: pref("casual") } },
+    })
+    await count(b, 4)
+    expect(sync(a, b)).toEqual([])
+    const record = await pat(a)
+    expect(record.relationshipPolicy).toEqual({ schemaVersion: 1, version: 4, preferences: { tone: { ...pref("brief"), version: 3 }, language: pref("French") } })
+    expect(Object.keys(record.notes).sort()).toEqual(["game", "likes"])
+    expect(record.notes.game.shareable).toBe(true)
+    expect(record.notes.likes.savedAt).toBe(at(2))
+    expect(record.notes.likes.shareable).not.toBe(true)
+    await save(a, { relationshipPolicy: { schemaVersion: 1, version: 5, preferences: { tone: pref("brief") } } })
+    await count(b, 5)
+    expect(sync(b, a)).toEqual([])
+    expect((await pat(b)).relationshipPolicy?.preferences).toEqual({ tone: pref("brief") })
+  })
+
+  it("retains the older copy's key history after a later note, another write and a cold read", async () => {
+    const retiredDids = { "did:before": "did:now" }
+    const current = { provider: "a2a-agent" as const, externalId: "did:now", linkedAt: at(0) }
+    await save(a, { kind: "agent", externalIds: [current], agentMeta: {
+      bundleName: "Pat", identity: { did: "did:now" }, familiarity: 0, sharedMissions: [], outcomes: [],
+    } })
+    expect(sync(a, b)).toEqual([])
+    await save(a, { retiredDids, updatedAt: at(1) })
+    await save(b, { notes: { drink: { value: "tea", savedAt: at(2) } }, updatedAt: at(2) })
+    expect(sync(b, a)).toEqual([])
+    expect(await pat(b)).toMatchObject({ retiredDids, updatedAt: at(2), notes: { drink: { value: "tea" } } })
+    expect(await note(a, "game", "chess")).toMatchObject({ ok: true })
+    expect(JSON.parse(readFileSync(a.file("pat.json"), "utf8")).retiredDids).toEqual(retiredDids)
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) {
+      expect((await copy.open().friends.findByExternalId("a2a-agent", "did:now"))?.retiredDids).toEqual(retiredDids)
+      expect(await copy.friends.findByExternalId("a2a-agent", "did:before")).toBeNull()
+    }
+  })
+
+  it("keeps the first pin time for the same peer and key, and refuses competing keys", async () => {
+    const pin = { did: "did:pat", pinnedKey: "same-key", handle: "pat" }
+    const peer = { bundleName: "Pat", sharedMissions: [], outcomes: [], familiarity: 0, a2a: { did: pin.did } }
+    for (const [copy, minute] of [[a, 2], [b, 1]] as const) {
+      await save(copy, { kind: "agent", agentMeta: { ...peer, identity: { ...pin, pinnedAt: at(minute) } } })
+    }
+    expect(sync(a, b)).toEqual([])
+    const merged = readFileSync(a.file("pat.json"), "utf8")
+    writeFileSync(b.file("pat.json"), merged.trim().split("\n").reverse().join("\n") + "\n")
+    for (const copy of [a, b]) expect((await pat(copy.open())).agentMeta?.identity).toEqual({ ...pin, pinnedAt: at(1) })
+    await note(a, "drink", "tea")
+    writeFileSync(a.file("pat.json"), merged + readFileSync(a.file("pat.json"), "utf8"))
+    expect((await pat(a)).agentMeta?.identity).toEqual({ ...pin, pinnedAt: at(1) })
+    await save(a, { agentMeta: { ...peer, identity: { ...pin, pinnedKey: "left", pinnedAt: at(3) } } })
+    await save(b, { agentMeta: { ...peer, identity: { ...pin, pinnedKey: "right", pinnedAt: at(4) } } })
+    expect(sync(b, a)).toEqual([])
+    for (const copy of [a, b]) await expect(pat(copy)).rejects.toThrow(/identity/)
+  })
+
+  it("allows only reductions in access and unlinks above a merged record's history budget", async () => {
+    const handle = { provider: "github" as const, externalId: "pat", linkedAt: at(0) }
+    await a.friends.claimExternalId({ target: { kind: "link", friendId: "pat" }, externalId: handle })
+    await setFriendTrust(a.friends, "pat", "family")
+    await setFriendAccess(a.friends, "pat", { admissionState: "active", capabilityProfileId: "full", initiativePolicy: "proactive" })
+    expect(sync(a, b)).toEqual([])
+    await count(a, 3, "one")
+    await count(b, 5, "two")
+    const metadataSize = (copy: Copy) => Buffer.byteLength(JSON.stringify(JSON.parse(readFileSync(copy.file("pat.json"), "utf8"))._sync))
+    const maxSyncBytes = Math.max(metadataSize(a), metadataSize(b))
+    expect(sync(a, b)).toEqual([])
+    const raw = readFileSync(a.file("pat.json"), "utf8")
+    const limited = () => new FileFriendStore(a.friendsDir, { sharedRecords: 1, maxSyncBytes })
+    a.friends = limited()
+    await expect(count(a, 9, "three")).rejects.toThrow(/metadata/)
+    await expect(a.friends.put("pat", { ...await pat(a), admissionState: "revoked", totalTokens: 0 }, { accessDecision: true })).rejects.toThrow(/metadata/)
+    expect(readFileSync(a.file("pat.json"), "utf8")).toBe(raw)
+    expect(await setFriendAccess(a.friends, "pat", { admissionState: "revoked" })).toMatchObject({ ok: true })
+    expect(metadataSize(a)).toBeGreaterThan(maxSyncBytes)
+    await expect(setFriendAccess(limited(), "pat", { admissionState: "active", initiativePolicy: "none" })).rejects.toThrow(/metadata/)
+    expect(await setFriendAccess(limited(), "pat", { capabilityProfileId: null, initiativePolicy: "none" })).toMatchObject({ ok: true })
+    expect(await setFriendTrust(limited(), "pat", "stranger")).toMatchObject({ ok: true })
+    await expect(setFriendTrust(limited(), "pat", "family")).rejects.toThrow(/metadata/)
+    expect(await unlinkExternalId(limited(), "pat", handle)).toMatchObject({ status: "unlinked" })
+    await note(b, "drink", "tea")
+    expect(sync(b, a)).toEqual([])
+    writeFileSync(a.file("pat.json"), raw + readFileSync(a.file("pat.json"), "utf8"))
+    const after = (await limited().get("pat"))!
+    expect(after).toMatchObject({ trustLevel: "stranger", admissionState: "revoked", initiativePolicy: "none", externalIds: [], totalTokens: 8, notes: { drink: { value: "tea" } } })
+    expect(after.capabilityProfileId).toBeUndefined()
+    expect(await limited().findByExternalId("github", "pat")).toBeNull()
+    expect(await count(a, 5, "two")).toBe(false)
+  })
+
+  it("does not roll a pin back when another copy changed the mailbox or bundle name", async () => {
+    const peer = { bundleName: "Pat", sharedMissions: [], outcomes: [], familiarity: 0, identity: { did: "did:old", pinnedKey: "old" }, a2a: { did: "did:old" } }
+    await save(a, { kind: "agent", agentMeta: peer })
+    expect(sync(a, b)).toEqual([])
+    const pin = { did: "did:old", pinnedKey: "new" }
+    const mailbox = { repo: "demo", selfOutboxAgentId: "pat" }
+    await save(a, { agentMeta: { ...peer, identity: pin, a2a: { did: pin.did } } })
+    await save(b, { agentMeta: { ...peer, bundleName: "A", mailbox } })
+    expect(sync(b, a)).toEqual([])
+    expect((await pat(a)).agentMeta).toMatchObject({ identity: pin, a2a: { did: pin.did }, bundleName: "A", mailbox })
+    const rotated = { did: "did:new", pinnedKey: "replacement" }
+    await save(a, { agentMeta: { ...peer, identity: rotated, a2a: { did: rotated.did } } })
+    await save(b, { agentMeta: { ...(await pat(b)).agentMeta!, mailbox: { ...mailbox, repo: "old-peer" } } })
+    expect(sync(a, b)).toEqual([])
+    expect((await pat(a)).agentMeta?.identity).toEqual(rotated)
+    expect((await pat(b)).agentMeta?.mailbox).toBeUndefined()
+    const meta = (await pat(a)).agentMeta!
+    await save(a, { agentMeta: { ...meta, identity: { ...rotated, pinnedKey: "left" } } })
+    await save(b, { agentMeta: { ...meta, identity: { ...rotated, pinnedKey: "right" } } })
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) await expect(pat(copy)).rejects.toThrow(/identity/)
+  })
+
+  it("starts from the same pre-generation file without opening a living store or counting its tokens twice", async () => {
+    const first = new Copy("legacy")
+    writeFileSync(first.file("pat.json"), JSON.stringify({ ...(person as object), totalTokens: 10 }, null, 2))
+    first.commit()
+    const second = new Copy("legacy-copy", first)
+    for (const copy of [first, second]) copy.openShared()
+    await count(first, 2)
+    await count(second, 3)
+    expect(sync(first, second)).toEqual([])
+    expect(await pat(first)).toMatchObject({ totalTokens: 15, recordGeneration: 2 })
+    expect(await pat(first)).toEqual(await pat(second))
+  })
+
+  it("keeps both versions of a shared key, then respects a correction and a deletion even on replay", async () => {
+    await note(a, "likes", "tea")
+    await note(b, "likes", "chess")
+    expect(sync(a, b)).toEqual([])
+    const merged = readFileSync(a.file("pat.json"), "utf8")
+    const both = (await pat(a)).notes
+    expect(Object.values(both).map((n) => n.value).sort()).toEqual(["chess", "tea"])
+    await save(a, { notes: {} })
+    await note(b, "likes", "coffee")
+    await note(b, "city", "Dublin")
+    expect(sync(b, a)).toEqual([])
+    expect(Object.keys((await pat(a)).notes)).toEqual(["city"])
+    await note(a, "city", "Cork")
+    await note(a, "likes", "maps")
+    const newer = readFileSync(a.file("pat.json"), "utf8")
+    for (const text of [merged + newer, newer + merged]) {
+      writeFileSync(a.file("pat.json"), text)
+      const kept = (await pat(a)).notes
+      expect(Object.values(kept).map((n) => n.value).sort()).toEqual(["Cork", "maps"])
+    }
+  })
+
+  it("keeps links in both tenants and does not let a stale copy or claim undo an unlink", async () => {
+    const old = { provider: "github" as const, externalId: "old", linkedAt: at(0) }
+    const target = { kind: "link" as const, friendId: "pat" }
+    await a.friends.claimExternalId({ target, externalId: old })
+    expect(sync(a, b)).toEqual([])
+    const claims = a.file("_external-id-claims")
+    const journal = join(claims, readdirSync(claims)[0])
+    const stale = readFileSync(journal)
+    expect(await unlinkExternalId(a.friends, "pat", old)).toMatchObject({ status: "unlinked" })
+    for (const [copy, tenantId] of [[a, "one"], [b, "two"]] as const) {
+      await linkExternalId(copy.friends, "pat", { provider: "aad", externalId: "p", tenantId })
+    }
+    expect(sync(a, b)).toEqual([])
+    mkdirSync(claims, { recursive: true, mode: 0o700 })
+    writeFileSync(journal, stale, { mode: 0o600 })
+    for (const copy of [a, b]) {
+      expect(await copy.open().friends.findByExternalId("github", "old")).toBeNull()
+      expect((await copy.friends.listAll())[0].externalIds.map((id) => id.tenantId).sort()).toEqual(["one", "two"])
+      expect((await copy.friends.findByExternalId("aad", "p", "two"))?.id).toBe("pat")
+    }
+    const before = readFileSync(a.file("pat.json"), "utf8")
+    const sender = new FriendResolver(a.friends, { provider: "github", externalId: "old", displayName: "New sender", channel: "cli" })
+    await expect(sender.resolve()).rejects.toThrow(/unlinked/)
+    await a.friends.put("alex", { ...await pat(a), id: "alex", name: "Alex", externalIds: [], trustLevel: "stranger" })
+    await expect(a.friends.claimExternalId({ target: { kind: "link", friendId: "alex" }, externalId: old })).rejects.toThrow(/unlinked/)
+    await expect(save(a, { externalIds: [...(await pat(a)).externalIds, old] })).rejects.toThrow(/unlinked/)
+    expect(readFileSync(a.file("pat.json"), "utf8")).toBe(before)
+    expect(await a.friends.findByExternalId("github", "old")).toBeNull()
+    await a.friends.claimExternalId({ target, externalId: { ...old, externalId: "other" } })
+    expect(await a.friends.findByExternalId("github", "old")).toBeNull()
+    await a.friends.claimExternalId({ target, externalId: old })
+    expect((await a.friends.findByExternalId("github", "old"))?.id).toBe("pat")
+    await unlinkExternalId(a.friends, "pat", old)
+    expect(await linkExternalId(a.friends, "pat", old)).toMatchObject({ status: "linked" })
+    expect((await a.open().friends.findByExternalId("github", "old"))?.id).toBe("pat")
+  })
+
+  it("takes the lower standing, keeps revocation and rejects a pre-merge write, even after many other edits", async () => {
+    await setFriendTrust(a.friends, "pat", "acquaintance")
+    await setFriendAccess(a.friends, "pat", { admissionState: "revoked" })
+    await setFriendTrust(b.friends, "pat", "family")
+    await setFriendAccess(b.friends, "pat", { admissionState: "active", initiativePolicy: "proactive", capabilityProfileId: "full" })
+    await note(b, "game", "chess")
+    const stale = await pat(b)
+    expect(sync(a, b)).toEqual([])
+    await expect(b.friends.put("pat", stale, { expectedGeneration: stale.recordGeneration })).rejects.toMatchObject({ code: "stale_record" })
+    const joined = await pat(a)
+    expect(joined).toMatchObject({ trustLevel: "acquaintance", role: "acquaintance", admissionState: "revoked", initiativePolicy: "none" })
+    expect(joined.capabilityProfileId).toBeUndefined()
+    expect(await pat(b)).toEqual(joined)
+    await setFriendTrust(a.friends, "pat", "friend")
+    await note(b, "drink", "tea")
+    expect(sync(b, a)).toEqual([])
+    expect((await pat(b)).trustLevel).toBe("friend")
+  })
+
+  it("does not promote a newly linked handle or override an explicit decision to keep someone at friend", async () => {
+    await linkExternalId(a.friends, "pat", { provider: "local", externalId: "pat-local" })
+    await setFriendTrust(b.friends, "pat", "family")
+    expect(sync(a, b)).toEqual([])
+    expect((await a.friends.findByExternalId("local", "pat-local"))?.trustLevel).toBe("friend")
+    await setFriendTrust(a.friends, "pat", "friend")
+    await setFriendTrust(b.friends, "pat", "family")
+    expect(sync(b, a)).toEqual([])
+    expect((await pat(b)).trustLevel).toBe("friend")
+  })
+
+  it("refuses a binding to two different friends instead of granting access by file order", async () => {
+    await a.friends.put("alex", { ...await pat(a), id: "alex", name: "Alex", trustLevel: "family" })
+    await setFriendTrust(a.friends, "pat", "stranger")
+    expect(sync(a, b)).toEqual([])
+    const link = { provider: "github" as const, externalId: "shared" }
+    await linkExternalId(a.friends, "alex", link)
+    await linkExternalId(b.friends, "pat", link)
+    expect(sync(b, a)).toEqual([])
+    for (const copy of [a, b]) await expect(copy.open().friends.findByExternalId("github", "shared")).rejects.toMatchObject({ code: "ambiguous_identity" })
+  })
+
+  it("counts the shared history once, two equal turns twice and the same identified use once across restarts", async () => {
+    await count(a, 13)
+    expect(sync(a, b)).toEqual([])
+    for (const copy of [a, b]) {
+      await count(copy, 7)
+      await count(copy, 11, "same-turn")
+    }
+    expect(sync(a, b)).toEqual([])
+    const earlier = readFileSync(b.file("pat.json"), "utf8")
+    expect((await pat(a)).totalTokens).toBe(38)
+    expect(await count(a.open(), 11, "same-turn")).toBe(false)
+    await count(a, 3)
+    await count(b, 5)
+    expect(sync(b, a)).toEqual([])
+    const later = readFileSync(b.file("pat.json"), "utf8")
+    writeFileSync(b.file("pat.json"), earlier + later + later)
+    expect((await pat(b)).totalTokens).toBe(46)
+    expect(await pat(b)).toEqual(await pat(a))
+  })
+
+  it("preserves separate outcomes, missions and familiarity without duplicating the common outcome", async () => {
+    await save(a, { kind: "agent", agentMeta: { bundleName: "Pat", outcomes: [], sharedMissions: [], familiarity: 0 } })
+    await recordRelationshipOutcome(a.friends, "pat", { missionId: "shared", result: "success" })
+    expect(sync(a, b)).toEqual([])
+    await recordRelationshipOutcome(a.friends, "pat", { missionId: "one", result: "partial" }, 2)
+    await recordRelationshipOutcome(b.friends, "pat", { missionId: "two", result: "failed" }, -1)
+    expect(sync(a, b)).toEqual([])
+    const agent = (await pat(a)).agentMeta!
+    expect(agent.outcomes.map((outcome) => outcome.missionId).sort()).toEqual(["one", "shared", "two"])
+    expect(agent.sharedMissions.sort()).toEqual(["one", "shared", "two"])
+    expect(agent.familiarity).toEqual(2)
+    expect(await pat(a)).toEqual(await pat(b))
+  })
+
+  it("keeps one version per peer, mission and timestamp when imports arrive at different times", async () => {
+    const entry = (by: string, minutes: number, timestamp = at(0)) => ({
+      missionId: "trip", result: "success" as const, timestamp, assertedBy: { agentId: by }, importedAt: at(minutes),
+    })
+    await save(a, { importedOutcomes: { peer: [entry("peer", 1), entry("peer", 3, at(2))], other: [entry("other", 1)] } })
+    await save(b, { importedOutcomes: { peer: [{ ...entry("peer", 4), note: "corrected" }] } })
+    expect(sync(a, b)).toEqual([])
+    const raw = readFileSync(a.file("pat.json"), "utf8")
+    const expected = { peer: [entry("peer", 3, at(2)), { ...entry("peer", 4), note: "corrected" }], other: [entry("other", 1)] }
+    for (const copy of [a, b]) expect((await pat(copy)).importedOutcomes).toEqual(expected)
+    await note(a, "drink", "tea")
+    writeFileSync(a.file("pat.json"), raw + readFileSync(a.file("pat.json"), "utf8"))
+    expect((await pat(a)).importedOutcomes).toEqual(expected)
+  })
+
+  it.each(["removal first", "correction first"])("keeps an explicit removal when the same write refills a full peer slot, %s", async (order) => {
+    const peer = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({
+      missionId: `trip-${i}`, timestamp: at(0), result: "partial" as const, importedAt: at(i), assertedBy: { agentId: "peer" },
+    }))
+    const original = { ...await pat(a), id: "full", name: "Full", importedOutcomes: { peer } }
+    await a.friends.put("full", original)
+    expect(sync(a, b)).toEqual([])
+    const baseline = readFileSync(a.file("full.json"), "utf8")
+    // Same size and same event as the eviction case. This time the writer explicitly removed it.
+    const replacement = { ...peer[0], missionId: "added", importedAt: at(300) }
+    const correction = { ...peer[0], result: "success" as const, importedAt: at(301) }
+    const kept = [...peer.slice(1), replacement]
+    await a.friends.put("full", { ...original, importedOutcomes: { peer: kept } })
+    await b.friends.put("full", { ...original, importedOutcomes: { peer: [...peer.slice(1), correction] } })
+    expect(order === "removal first" ? sync(a, b) : sync(b, a)).toEqual([])
+    const raw = readFileSync(a.file("full.json"), "utf8")
+    for (const copy of [a, b]) {
+      const joined = (await copy.open().friends.get("full"))!
+      expect(joined.importedOutcomes?.peer.some((o) => o.missionId === "trip-0")).toBe(false)
+      expect(joined.importedOutcomes?.peer).toEqual(kept)
+      await copy.friends.put("full", joined)
+      const compact = readFileSync(copy.file("full.json"), "utf8")
+      writeFileSync(copy.file("full.json"), copy === a ? baseline + raw + compact : compact + raw + baseline)
+      expect((await copy.open().friends.get("full"))?.importedOutcomes?.peer).toEqual(kept)
+    }
+  })
+
+  it("keeps a fresh reimport when the other copy evicted its old version at capacity", async () => {
+    const externalIds = [{ provider: "github" as const, externalId: "pat", linkedAt: at(0) }]
+    const peer = Array.from({ length: MAX_IMPORTED_OUTCOMES_PER_PEER }, (_, i) => ({
+      missionId: `trip-${i}`, timestamp: at(0), result: "partial" as const, importedAt: at(i), assertedBy: { agentId: "peer" },
+    }))
+    const key = "full"
+    await a.friends.put(key, { ...await pat(a), id: key, name: "Full", externalIds, importedOutcomes: { peer } })
+    expect(sync(a, b)).toEqual([])
+    const baseline = readFileSync(a.file("full.json"), "utf8")
+    const incoming = (copy: Copy, missionId: string) => importProfileShare(copy.friends, {
+      fromAgentId: "peer", trustOfSource: "friend",
+      envelope: { fromAgentId: "peer", subject: { externalIds, displayName: "Full" }, issuedAt: at(0), scope: "outcomes",
+        outcomes: [{ missionId, result: "success", timestamp: at(0) }] },
+    })
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(at(300)) })
+    try {
+      expect(await incoming(a, "added")).toMatchObject({ status: "imported", importedOutcomes: 1 })
+      vi.setSystemTime(new Date(at(301)))
+      expect(await incoming(b, "trip-0")).toMatchObject({ status: "imported", importedOutcomes: 1 })
+    } finally {
+      vi.useRealTimers()
+    }
+    const slot = async (copy: Copy) => (await copy.friends.get(key))!.importedOutcomes!.peer
+    const evicted = readFileSync(a.file("full.json"), "utf8")
+    writeFileSync(a.file("full.json"), baseline + evicted)
+    expect((await slot(a)).some((o) => o.missionId === "trip-0")).toBe(false)
+    writeFileSync(a.file("full.json"), evicted)
+    expect(sync(a, b)).toEqual([])
+    const raw = readFileSync(a.file("full.json"), "utf8")
+    writeFileSync(b.file("full.json"), raw.trim().split("\n").reverse().join("\n") + "\n")
+    for (const copy of [a, b]) {
+      const joined = await slot(copy)
+      expect(joined.filter((o) => o.missionId === "trip-0")).toMatchObject([{ result: "success", importedAt: at(301) }])
+      expect(joined.at(-2)?.missionId).toBe("added")
+      expect(joined).toHaveLength(MAX_IMPORTED_OUTCOMES_PER_PEER)
+      expect(joined[0].missionId).toBe("trip-2")
+    }
+    await a.friends.put(key, (await a.friends.get(key))!)
+    writeFileSync(a.file("full.json"), raw + readFileSync(a.file("full.json"), "utf8"))
+    expect(await slot(a.open())).toEqual(await slot(b))
+    const joined = (await a.friends.get(key))!
+    await a.friends.put(key, { ...joined, importedOutcomes: { peer: (await slot(a)).slice(0, -1) } })
+    writeFileSync(a.file("full.json"), readFileSync(a.file("full.json"), "utf8") + raw)
+    expect((await slot(a)).some((o) => o.missionId === "trip-0")).toBe(false)
+  })
+
+  it("caps a merged peer's imported outcomes without evicting another peer's entries", async () => {
+    const make = (start: number, length: number, by: string) => Array.from({ length }, (_, index) => ({
+      missionId: `trip-${start + index}`, timestamp: at(0), result: "partial" as const, importedAt: at(start + index), assertedBy: { agentId: by },
+    }))
+    const half = MAX_IMPORTED_OUTCOMES_PER_PEER / 2
+    await save(a, { importedOutcomes: { peer: make(0, half + 2, "peer"), other: make(0, 1, "other") } })
+    await save(b, { importedOutcomes: { peer: make(half + 2, half, "peer") } })
+    expect(sync(b, a)).toEqual([])
+    const expected = { peer: make(2, MAX_IMPORTED_OUTCOMES_PER_PEER, "peer"), other: make(0, 1, "other") }
+    for (const copy of [a, b]) expect((await pat(copy)).importedOutcomes).toEqual(expected)
+  })
+
+  it("keeps imported facts separate from local facts and refuses a disputed delegation", async () => {
+    const grant = { scope: "principal_commands" as const, grantedAt: at(0), source: "synthetic" }
+    await save(a, { trustLevel: "family", delegationGrant: grant })
+    expect(sync(a, b)).toEqual([])
+    for (const [copy, by] of [[a, "one"], [b, "two"]] as const) {
+      const assertedBy = { agentId: by }
+      await save(copy, {
+        connections: [{ name: by, relationship: "friend" }], tenantMemberships: [by],
+        importedNotes: { [by]: { drink: { value: by, importedAt: at(1), assertedBy } } },
+        importedExternalIds: [{ provider: "github", externalId: by, importedAt: at(1), assertedBy }],
+        importedOutcomes: { [by]: [{ missionId: by, result: "success", timestamp: at(0), importedAt: at(1), assertedBy }] },
+      })
+    }
+    await save(a, { delegationGrant: undefined })
+    await setFriendTrust(b.friends, "pat", "family")
+    expect(sync(a, b)).toEqual([])
+    const record = await pat(a)
+    expect(record).toEqual(await pat(b))
+    expect(record.delegationGrant).toBeUndefined()
+    expect(record.connections?.map((c) => c.name)).toEqual(["one", "two"])
+    expect(record.tenantMemberships).toEqual(["one", "two"])
+    expect(record.notes).toEqual({})
+    expect(record.agentMeta).toBeUndefined()
+    expect(record.importedExternalIds).toHaveLength(2)
+    for (const by of ["one", "two"]) {
+      expect(record.importedNotes?.[by].drink.value).toBe(by)
+      expect(record.importedOutcomes?.[by][0].missionId).toBe(by)
+      expect(await b.friends.findByExternalId("github", by)).toBeNull()
+    }
+  })
+})
 
 describe("what two copies each heard", () => {
   it("keeps both sides' messages, in the order they were said, over several rounds", async () => {

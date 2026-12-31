@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 import * as ts from "typescript"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { FileRosterStore, openFileBundle, recordMission, rostersDirFor } from "../index"
+import { FileFriendStore, FileRosterStore, openFileBundle, recordMission, rostersDirFor } from "../index"
 import type { FriendRecord, Impression, MissionRecord, NoteProvenance } from "../index"
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
@@ -17,6 +17,7 @@ const { assessRecordFormat } = createRequire(import.meta.url)(join(ROOT, "script
 /** Each kind of file, and the type of a record in it. `_rhythms/<friendId>.json` has no type of its own: the samples show it. */
 const RECORDS: Record<string, [source: string, type: string]> = {
   "<id>.json": ["types.ts", "FriendRecord"],
+  "<id>.json (shared: additional _sync field)": ["friend-join.ts", "Sync"],
   "_audit/control.jsonl": ["audit.ts", "ControlPlaneAuditRecord"],
   "_external-id-claims/<digest>.json": ["store-file.ts", "ExternalIdClaimJournal"],
   "_grants/<id>.json": ["types.ts", "ShareGrant"],
@@ -78,6 +79,7 @@ const FRIEND: FriendRecord = {
   notes: { tea: { value: "likes tea", savedAt: NOW, provenance: PROVENANCE, shareable: true } }, importedNotes: { "agent-b": { tea: IMPORTED } },
   importedExternalIds: [{ provider: "aad", externalId: "pat@example.org", tenantId: "tenant", assertedBy: AGENT_B, importedAt: NOW }],
   importedOutcomes: { "agent-b": [{ ...OUTCOME, importedAt: NOW, assertedBy: AGENT_B }] }, trustReset: { at: NOW, reason: "did_changed", previousDid: "did:key:a", previousTrust: "friend" },
+  retiredDids: { "did:key:previous": "did:key:b" },
   agentMeta: {
     bundleName: "pat", familiarity: 1, sharedMissions: ["hike"], outcomes: [{ ...OUTCOME, provenance: PROVENANCE }],
     identity: { did: "did:key:b", pinnedKey: "key", handle: "pat", pinnedAt: NOW },
@@ -125,7 +127,12 @@ async function samples(root: string): Promise<Record<string, string[]>> {
   const files = (readdirSync(dir, { recursive: true }) as string[]).map((name) => join(dir, name)).filter((file) => statSync(file).isFile()).sort()
   // New on each run: the name of this copy of the bundle, and every random id.
   const settled = (text: string) => text.replace(/("(?:by|copy)":")[0-9a-f]{10}"/g, '$1<copy>"').replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
-  return Object.fromEntries(files.map((file) => [settled(relative(dir, file).replaceAll("\\", "/")), settled(readFileSync(file, "utf8")).split("\n")]))
+  const ordinary = Object.fromEntries(files.map((file) => [settled(relative(dir, file).replaceAll("\\", "/")), settled(readFileSync(file, "utf8")).split("\n")]))
+  // The same path has two writer modes. Keep the ordinary sample so a default change is visible too.
+  const shared = new FileFriendStore(dir, { sharedRecords: 1, maxSyncBytes: 16_384 })
+  await shared.put("pat", FRIEND)
+  const text = readFileSync(join(dir, "pat.json"), "utf8")
+  return { ...ordinary, "pat.json (shared)": settled(text).replace(/"[a-f0-9]{32}":\{"writes":/, '"<writer>":{"writes":').split("\n") }
 }
 
 const WHAT_TO_DO =

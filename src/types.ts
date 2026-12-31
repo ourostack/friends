@@ -546,6 +546,8 @@ export interface FriendRecord {
   importedOutcomes?: Record<string, ImportedOutcome[]>
   /** Set when the record's authority was reset because the peer's DID changed. */
   trustReset?: TrustReset
+  /** Historical addresses recorded by the host, each retired DID to its successor. Never a sender lookup index. */
+  retiredDids?: Record<string, string>
   totalTokens: number                     // cumulative token usage across all turns
   createdAt: string                       // ISO date
   updatedAt: string

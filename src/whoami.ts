@@ -32,7 +32,7 @@ export async function whoami(store: FriendStore): Promise<WhoamiResult> {
     return { machineOwner }
   }
 
-  const all = await store.listAll()
+  const all = await store.listAll({ requireComplete: true })
   let self: FriendRecord | undefined
   if (machineOwner) {
     self = all.find((f) =>

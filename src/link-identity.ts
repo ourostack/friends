@@ -9,6 +9,7 @@
 // holding a capability profile, delegation grant or active admission is refused
 // (`conflict_requires_operator`). A missing friend is a normal `not_found` result.
 import { retryOnStale } from "./record-update"
+import { combineRetirements } from "./friend-join"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { ExternalId, FriendRecord, IdentityProvider } from "./types"
@@ -67,7 +68,7 @@ export async function linkExternalId(
       record.externalIds.some(
         (ext) => ext.provider === input.provider && ext.externalId === input.externalId && (ext.tenantId === targetTenant || ext.tenantId === undefined),
       )
-    orphans = (await store.listAll()).filter((record) => record.id !== current.id && sameTenantHolds(record))
+    orphans = (await store.listAll({ requireComplete: true })).filter((record) => record.id !== current.id && sameTenantHolds(record))
     if (orphans.length === 0) {
       return { ok: true, status: "noop", message: "identity already linked", record: current }
     }
@@ -158,8 +159,10 @@ export async function linkExternalId(
 
   // The target keeps its own trust. Write the merged target BEFORE deleting the
   // orphans, so a failure between the two steps leaves both records, not neither.
-  const updated: FriendRecord = { ...current, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  const history = combineRetirements([current, ...orphans])
+  if (history instanceof Error) return { ok: false, status: "conflict_requires_operator", message: history.message }
+  const updated: FriendRecord = { ...current, ...history, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, relinked: linked })
   for (const orphan of orphans) await store.delete(orphan.id)
 
   return { ok: true, status: orphans.length > 0 ? "merged" : "linked", record: updated }
@@ -197,12 +200,10 @@ export async function unlinkExternalId(
   }
 
   const filtered = current.externalIds.filter((_, i) => i !== idx)
-  // Drop the claim-journal entry first: if the record write then fails, the id is
-  // still on the record and a retry works; the reverse order lets the journal
-  // bring the id back on the next read.
-  await store.releaseExternalId?.(current.id, current.externalIds[idx])
+  // Without a durable unlink marker the claim would bring the id back on the next read.
+  if (!store.unlinksOnPut) await store.releaseExternalId?.(current.id, current.externalIds[idx])
   const updated: FriendRecord = { ...current, externalIds: filtered, updatedAt: new Date().toISOString() }
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, unlinked: current.externalIds[idx] })
 
   return { ok: true, status: "unlinked", record: updated }
   })

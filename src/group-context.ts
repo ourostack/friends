@@ -224,7 +224,8 @@ export async function upsertGroupContextParticipants(input: {
       : existing
 
     if (updated) {
-      await input.store.put(record.id, record)
+      // A retry after an explicit downgrade could promote the stranger again. Let the caller see the stale write.
+      await input.store.put(record.id, record, { expectedGeneration: existing.recordGeneration })
     }
 
     results.push({

@@ -1,10 +1,12 @@
 import { describe, it, expect, afterEach } from "vitest"
+import { spawnSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, rmdirSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 
-import { FileFriendStore } from "../index"
+import { FileFriendStore, FriendResolver, accumulateFriendTokens, findFriendByDid, setFriendAccess, unlinkExternalId } from "../index"
 import type { FriendRecord } from "../index"
+import { shortHash } from "../living/join"
 
 function freshDir(): string {
   return mkdtempSync(join(tmpdir(), "friends-store-"))
@@ -35,11 +37,11 @@ describe("FileFriendStore", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  function store(): { store: FileFriendStore; friendsPath: string } {
+  function store(shared = false): { store: FileFriendStore; friendsPath: string } {
     const dir = freshDir()
     dirs.push(dir)
     const friendsPath = join(dir, "friends")
-    return { store: new FileFriendStore(friendsPath), friendsPath }
+    return { store: new FileFriendStore(friendsPath, shared ? { sharedRecords: 1, maxSyncBytes: 16_384 } : undefined), friendsPath }
   }
 
   it("creates the friends directory on construction", () => {
@@ -54,6 +56,375 @@ describe("FileFriendStore", () => {
     const got = await s.get("rec-1")
     expect(got?.id).toBe("rec-1")
     expect(got?.name).toBe("Jordan")
+  })
+
+  it("resolves the raw post-merge fixture before lookup, in either order, and compacts it on write", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "pat.json")
+    const rows = readFileSync(join(__dirname, "../../fixtures/golden/merged-friend.jsonl"), "utf8").trim().split("\n")
+    for (const text of [rows.join("\n"), [...rows].reverse().join("\r\n"), [...rows, ...rows].join("\n")]) {
+      writeFileSync(file, text)
+      expect(await s.findByExternalId("github", "old")).toBeNull()
+      const pat = (await s.get("Pat"))!
+      expect(pat).toMatchObject({ id: "pat", trustLevel: "stranger", role: "stranger", admissionState: "revoked", initiativePolicy: "none", externalIds: [], totalTokens: 18, recordGeneration: 2 })
+      expect(pat.notes).toEqual({ drink: { value: "tea", savedAt: "2026-12-20T16:01:00.000Z" }, game: { value: "chess", savedAt: "2026-12-20T16:02:00.000Z" } })
+      expect(pat).not.toHaveProperty("_sync")
+      expect(await s.listAll()).toEqual([pat])
+      await s.put("pat", pat, { expectedGeneration: 2 })
+      const compact = readFileSync(file, "utf8")
+      expect(JSON.parse(compact).recordGeneration).toBe(3)
+      expect(compact).not.toContain('"old"')
+      writeFileSync(file, `${compact}${text}`)
+      expect(await s.get("pat")).toEqual({ ...pat, recordGeneration: 3 })
+    }
+  })
+
+  it("keeps a retired DID found only on the older snapshot through compaction and replay", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "pat.json")
+    const [older, newer] = readFileSync(join(__dirname, "../../fixtures/golden/merged-friend.jsonl"), "utf8").trim().split("\n")
+    const retiredDids = { "did:old": "did:next" }
+    const retired = JSON.stringify({ ...JSON.parse(older), retiredDids })
+    for (const lines of [[retired, newer], [newer, retired, newer]]) {
+      writeFileSync(file, lines.join("\n"))
+      const pat = (await s.get("pat"))!
+      expect(pat.retiredDids).toEqual(retiredDids)
+      expect(await s.findByExternalId("a2a-agent", "did:old")).toBeNull()
+      await s.put("pat", { ...pat, name: "Patricia" }, { expectedGeneration: pat.recordGeneration })
+      const compact = readFileSync(file, "utf8")
+      expect(JSON.parse(compact).retiredDids).toEqual(retiredDids)
+      writeFileSync(file, compact + newer)
+      expect((await new FileFriendStore(friendsPath).get("pat"))?.retiredDids).toEqual(retiredDids)
+    }
+    const next = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:next": "did:current" } })
+    writeFileSync(file, `${next}\n${retired}`)
+    expect((await s.get("pat"))?.retiredDids).toEqual({ "did:old": "did:next", "did:next": "did:current" })
+    const cycle = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:next": "did:old" } })
+    for (const text of [`${retired}\n${cycle}`, `${cycle}\n${retired}`]) {
+      writeFileSync(file, text)
+      await expect(s.get("pat")).rejects.toThrow(/cycle/)
+      await expect(s.put("pat", makeRecord({ id: "pat" }))).rejects.toThrow(/cycle/)
+      expect(readFileSync(file, "utf8")).toBe(text)
+    }
+    const conflict = JSON.stringify({ ...JSON.parse(newer), retiredDids: { "did:old": "did:other" } })
+    for (const lines of [[retired, conflict], [conflict, retired]]) {
+      writeFileSync(file, lines.join("\n"))
+      await expect(s.get("pat")).rejects.toThrow(/retired DID/)
+      expect(readFileSync(file, "utf8")).toBe(lines.join("\n"))
+    }
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(older), retiredDids: { "did:old": "did:old" } }))
+    await expect(new FriendResolver(s, { provider: "github", externalId: "other", displayName: "Other", channel: "cli" }).resolve()).rejects.toThrow(/unresolved/)
+  })
+
+  it("does not lose a legacy retirement when a caller omits history or supplies an older copy", async () => {
+    const { store: s, friendsPath } = store()
+    const file = join(friendsPath, "rec-1.json")
+    const retiredDids = { "did:old": "did:next" }
+    writeFileSync(file, JSON.stringify({ ...makeRecord(), retiredDids }, null, 2))
+    await s.put("rec-1", makeRecord({ name: "Pat" }))
+    expect(JSON.parse(readFileSync(file, "utf8")).retiredDids).toEqual(retiredDids)
+    await s.put("rec-1", { ...makeRecord(), retiredDids: { "did:next": "did:now" } })
+    expect((await s.get("rec-1"))?.retiredDids).toEqual({ ...retiredDids, "did:next": "did:now" })
+    for (const malformed of [[], null, { "did:old": 3 }, { "did:old": "" }]) {
+      writeFileSync(file, JSON.stringify({ ...makeRecord(), retiredDids: malformed }))
+      await expect(s.get("rec-1")).rejects.toThrow(/retired DID/)
+      await expect(s.put("rec-1", makeRecord())).rejects.toThrow(/retired DID/)
+    }
+  })
+
+  it.each([
+    { "did:c": " did:c " },
+    { " did:a": "did:b" },
+    { "did:b": "did:a" },
+    { "did:b": "did:c", "did:c": "did:a" },
+  ])("rejects padded and cyclic retirements before writing: %j", async (retiredDids) => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    await s.put("rec-1", makeRecord({ retiredDids: { "did:a": "did:b" } }))
+    const before = readFileSync(file, "utf8")
+    await expect(s.put("rec-1", makeRecord({ retiredDids }))).rejects.toThrow(/retired DID/)
+    expect(readFileSync(file, "utf8")).toBe(before)
+  })
+
+  it("rejects duplicate fields from a legacy union instead of accepting the last trust or note", async () => {
+    const { store: s, friendsPath } = store()
+    const file = join(friendsPath, "rec-1.json")
+    for (const text of [
+      '{\n  "id":"rec-1",\n  "trustLevel":"stranger",\n  "trustLevel":"family"\n}',
+      '{"id":"rec-1","notes":{"key":{"value":"one"},"k\\u0065y":{"value":"two"}}}',
+    ]) {
+      writeFileSync(file, text)
+      await expect(s.get("rec-1")).rejects.toThrow(/duplicate/)
+      await expect(s.put("rec-1", makeRecord())).rejects.toThrow(/duplicate/)
+      expect(readFileSync(file, "utf8")).toBe(text)
+    }
+  })
+
+  it("isolates a refused file without hiding a disputed name, DID or handle, including from creation", async () => {
+    const { store: s, friendsPath } = store()
+    const file = join(friendsPath, "other.json")
+    const existing = makeRecord({ id: "other", name: "Jo", externalIds: [], trustLevel: "stranger", recordGeneration: 0 })
+    const _sync = { v: 1, copies: { base: { writes: 0, tokens: 0, familiarity: 0 } }, versions: {}, uses: {} }
+    const left = { ...existing, recordIncarnation: "one", _sync }
+    const right = { ...existing, recordIncarnation: "two", _sync }
+    const write = (other: object) => writeFileSync(file, `${JSON.stringify(left)}\n${JSON.stringify({ ...right, ...other })}\n`)
+    await s.put("rec-1", makeRecord({ trustLevel: "family", kind: "agent", agentMeta: {
+      bundleName: "Jordan", identity: { did: "did:jordan" }, familiarity: 0, sharedMissions: [], outcomes: [],
+    } }))
+    write({})
+    await expect(s.get("other")).rejects.toThrow()
+    expect((await s.listAll()).map((r) => r.id)).toEqual(["rec-1"])
+    expect((await s.get("Jordan"))?.id).toEqual("rec-1")
+    expect((await findFriendByDid(s, "did:jordan"))?.id).toBe("rec-1")
+    expect((await s.findByExternalId("aad", "aad-1", "t1"))?.id).toBe("rec-1")
+    write({ name: "JORDAN", externalIds: makeRecord().externalIds, kind: "agent", agentMeta: { bundleName: "Jo", identity: { did: "did:pat" } } })
+    await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+    await expect(s.findByExternalId("aad", "aad-1", "t1")).rejects.toThrow(/unresolved/)
+    await expect(findFriendByDid(s, "did:pat")).rejects.toThrow(/unresolved/)
+    await expect(s.claimExternalId({ target: { kind: "link", friendId: "rec-1" }, externalId: makeRecord().externalIds[0] })).rejects.toThrow(/unresolved/)
+    await expect(new FriendResolver(s, { provider: "aad", externalId: "aad-1", tenantId: "t1", displayName: "Jordan", channel: "teams" }).resolve()).rejects.toThrow(/unresolved/)
+    expect(await s.findByExternalId("aad", "aad-1", "t2")).toBeNull()
+    write({ _sync: { v: 2 } })
+    await expect(s.findByExternalId("aad", "aad-1")).rejects.toThrow(/unresolved/)
+    writeFileSync(file, '{"_sync":')
+    expect((await s.listAll()).map((r) => r.id)).toEqual(["rec-1"])
+    expect((await s.get("rec-1"))?.id).toBe("rec-1")
+    await expect(s.findByExternalId("aad", "aad-1")).rejects.toThrow(/unresolved/)
+    await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+  })
+
+  it("keeps unrelated ordinary lookups available across indented Git conflicts without choosing a side", async () => {
+    const { store: s, friendsPath } = store()
+    await s.put("rec-1", makeRecord({ trustLevel: "family" }))
+    const file = join(friendsPath, "other.json")
+    const version = (name: string, externalId: string) => {
+      const source = join(friendsPath, `${name}.input`)
+      const record = makeRecord({
+        id: "other", name, trustLevel: "stranger", externalIds: [{ ...makeRecord().externalIds[0], externalId }],
+        notes: { drink: { value: name, savedAt: makeRecord().createdAt } },
+      })
+      writeFileSync(source, JSON.stringify(record, null, 2) + "\n")
+      return source
+    }
+    const one = version("Alex", "left")
+    const base = version("Pat", "base")
+    const two = version("Morgan", "right")
+    for (const diff3 of [false, true]) {
+      const result = spawnSync("git", ["merge-file", "--stdout", ...(diff3 ? ["--diff3"] : []), one, base, two], { encoding: "utf8" })
+      expect(result.status).toBeGreaterThan(0)
+      expect(result.stdout.match(/^<<<<<<< /gm)!.length).toBeGreaterThan(1)
+      const text = result.stdout.replace(/\r?\n/g, "\r\n")
+      writeFileSync(file, text)
+      await expect(s.get("other")).rejects.toThrow(/conflict/)
+      expect((await s.listAll()).map((r) => r.id)).toEqual(["rec-1"])
+      expect((await s.get("Jordan"))?.id).toBe("rec-1")
+      expect((await s.findByExternalId("aad", "aad-1", "t1"))?.id).toBe("rec-1")
+      for (const name of diff3 ? ["Alex", "Pat", "Morgan"] : ["Alex", "Morgan"]) await expect(s.get(name)).rejects.toThrow(/unresolved/)
+      for (const handle of diff3 ? ["left", "base", "right"] : ["left", "right"]) {
+        await expect(s.findByExternalId("aad", handle)).rejects.toThrow(/unresolved/)
+      }
+      expect(readFileSync(file, "utf8")).toBe(text)
+      writeFileSync(file, text.replace('"right"', '"aad-1"'))
+      await expect(s.findByExternalId("aad", "aad-1", "t1")).rejects.toThrow(/unresolved/)
+      writeFileSync(file, text.replace('"right"', "???"))
+      await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+      writeFileSync(file, text.replace('"name": "Morgan"', '"name": "Jordan", "name": "Morgan"'))
+      await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+    }
+    const deleteEdit = [
+      "{", '  "id": "other",', '  "name": "Alex",', '  "externalIds": [',
+      "<<<<<<< HEAD", "=======", '    {"provider":"github","externalId":"disputed"}', ">>>>>>> topic",
+      "  ]", "}",
+    ].join("\n")
+    writeFileSync(file, deleteEdit)
+    expect((await s.get("Jordan"))?.id).toBe("rec-1")
+    await expect(s.findByExternalId("github", "disputed")).rejects.toThrow(/unresolved/)
+    writeFileSync(file, deleteEdit.replace("=======", ">>>>>>> early"))
+    await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+  })
+
+  it("uses every readable Git conflict side only to rule out unrelated matches, including the diff3 base", async () => {
+    const { store: s, friendsPath } = store()
+    await s.put("rec-1", makeRecord({ trustLevel: "family" }))
+    const file = join(friendsPath, "pat.json")
+    const [left, right] = readFileSync(join(__dirname, "../../fixtures/golden/merged-friend.jsonl"), "utf8").trim().split("\n")
+    const base = JSON.stringify({ ...JSON.parse(left), name: "Before", externalIds: [{ provider: "github", externalId: "base", linkedAt: makeRecord().createdAt }] })
+    for (const lines of [
+      ["<<<<<<< HEAD", left, "=======", right, ">>>>>>> topic"],
+      ["<<<<<<< topic", right, "||||||| base", base, "=======", left, ">>>>>>> HEAD"],
+      [left, "<<<<<<< HEAD", right, "=======", left, ">>>>>>> topic", right],
+      ["<<<<<<< HEAD", left, right, "=======", left, ">>>>>>> topic"],
+    ]) {
+      const text = lines.join("\r\n") + "\r\n"
+      writeFileSync(file, text)
+      await expect(s.get("pat")).rejects.toThrow()
+      expect((await s.listAll()).map((record) => record.id)).toEqual(["rec-1"])
+      expect((await s.get("Jordan"))?.id).toBe("rec-1")
+      expect((await s.findByExternalId("aad", "aad-1"))?.id).toBe("rec-1")
+      await expect(s.findByExternalId("github", "old")).rejects.toThrow(/unresolved/)
+      if (lines.includes(base)) {
+        await expect(s.get("Before")).rejects.toThrow(/unresolved/)
+        await expect(s.findByExternalId("github", "base")).rejects.toThrow(/unresolved/)
+      }
+      expect(readFileSync(file, "utf8")).toBe(text)
+    }
+    for (const lines of [
+      ["<<<<<<< HEAD", left, "=======", "broken", ">>>>>>> topic"],
+      ["<<<<<<< HEAD", left, "=======", right],
+      ["<<<<<<< HEAD", left, "unexpected", "=======", right, ">>>>>>> topic"],
+      ["<<<<<<< HEAD", left, "=======", ">>>>>>> topic"],
+      ["<<<<<<< HEAD", left, "=======", JSON.stringify({ ...JSON.parse(right), externalIds: [{}] }), ">>>>>>> topic"],
+      ["<<<<<<< HEAD", left, "=======", JSON.stringify({ ...JSON.parse(right), kind: "agent", agentMeta: { identity: { did: "did:unknown" } } }), ">>>>>>> topic"],
+      ["<<<<<<< HEAD", "not a snapshot", "=======", "unknown", ">>>>>>> topic"],
+    ]) {
+      writeFileSync(file, lines.join("\n"))
+      await expect(s.findByExternalId("aad", "aad-1")).rejects.toThrow(/unresolved/)
+      await expect(s.get("Jordan")).rejects.toThrow(/unresolved/)
+      expect((await s.get("rec-1"))?.id).toBe("rec-1")
+    }
+  })
+
+  it("keeps a fresh sender separate after an unlink and refuses to relink the old record through create", async () => {
+    const { store: s } = store(true)
+    const sender = new FriendResolver(s, { provider: "github", externalId: "old", displayName: "New sender", channel: "cli" })
+    const handle = { provider: "github" as const, externalId: "old", linkedAt: makeRecord().createdAt }
+    await s.put("rec-1", makeRecord({ trustLevel: "family", externalIds: [handle] }))
+    await unlinkExternalId(s, "rec-1", handle)
+    await expect(s.claimExternalId({ target: { kind: "create", record: { id: "rec-1", name: "Jordan" } }, externalId: handle })).rejects.toThrow(/unlinked/)
+    const { friend } = await sender.resolve()
+    expect(friend.id).not.toBe("rec-1")
+    expect(friend.trustLevel).toBe("stranger")
+    expect((await s.get("rec-1"))?.externalIds).toEqual([])
+  })
+
+  it("allows a revocation and an unlink when an over-budget record gets its handle from a pending claim", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    const handle = makeRecord().externalIds[0]
+    await s.put("rec-1", makeRecord({ admissionState: "active", externalIds: [] }))
+    const baseline = readFileSync(file, "utf8")
+    await s.claimExternalId({ target: { kind: "link", friendId: "rec-1" }, externalId: handle })
+    const linked = readFileSync(file, "utf8")
+    for (const action of ["revoke", "unlink"]) {
+      // Simulate a journal made durable before the corresponding record was written.
+      writeFileSync(file, baseline)
+      const limited = new FileFriendStore(friendsPath, { sharedRecords: 1, maxSyncBytes: 1 })
+      expect((await limited.get("rec-1"))?.externalIds).toEqual([handle])
+      if (action === "revoke") {
+        await setFriendAccess(limited, "rec-1", { admissionState: "revoked" })
+        expect((await limited.get("rec-1"))?.admissionState).toBe("revoked")
+      } else {
+        expect(await unlinkExternalId(limited, "rec-1", handle)).toMatchObject({ status: "unlinked" })
+        writeFileSync(file, linked + readFileSync(file, "utf8"))
+        expect(await limited.findByExternalId("aad", "aad-1")).toBeNull()
+      }
+    }
+  })
+
+  it("bounds writer and usage history without evicting a counted turn or changing the file on refusal", async () => {
+    const { store: s, friendsPath } = store(true)
+    expect(() => new FileFriendStore(friendsPath, { sharedRecords: 1, maxSyncBytes: 0 })).toThrow(/budget/)
+    const file = join(friendsPath, "rec-1.json")
+    await s.put("rec-1", makeRecord())
+    const usage = { input_tokens: 1, output_tokens: 5, reasoning_tokens: 0, total_tokens: 6, usageId: "one" }
+    await accumulateFriendTokens(s, "rec-1", usage)
+    const before = readFileSync(file, "utf8")
+    const bytes = Buffer.byteLength(JSON.stringify(JSON.parse(before)._sync))
+    const reopen = () => new FileFriendStore(friendsPath, { sharedRecords: 1, maxSyncBytes: bytes })
+    await expect(accumulateFriendTokens(reopen(), "rec-1", { ...usage, usageId: "two" })).rejects.toThrow(/metadata/)
+    await expect(reopen().put("rec-1", makeRecord())).rejects.toThrow(/metadata/)
+    await expect(reopen().put("rec-1", {
+      ...(await s.get("rec-1"))!, admissionState: "revoked",
+      delegationGrant: { scope: "principal_commands", grantedAt: makeRecord().createdAt, source: "synthetic" },
+    })).rejects.toThrow(/metadata/)
+    expect(await accumulateFriendTokens(reopen(), "rec-1", usage)).toBe(false)
+    expect(readFileSync(file, "utf8")).toBe(before)
+    const ordinary = new FileFriendStore(friendsPath)
+    const externalId = makeRecord().externalIds[0]
+    await expect(ordinary.releaseExternalId("rec-1", externalId)).rejects.toThrow(/shared/)
+    await expect(ordinary.claimExternalId({ target: { kind: "link", friendId: "rec-1" }, externalId: { ...externalId, externalId: "new" } })).rejects.toThrow(/shared/)
+    await expect(reopen().claimExternalId({ target: { kind: "link", friendId: "rec-1" }, externalId: { ...externalId, externalId: "new" } })).rejects.toThrow(/metadata/)
+    expect((await ordinary.get("rec-1"))?.externalIds).toHaveLength(1)
+    await ordinary.put("legacy", makeRecord({ id: "legacy", externalIds: [] }))
+    await expect(accumulateFriendTokens(ordinary, "legacy", usage)).rejects.toThrow(/usageId/)
+    expect((await ordinary.get("legacy"))?.totalTokens).toBe(0)
+  })
+
+  it("preserves both conflicting notes even if their disambiguating key already names a third note", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    const grant = { scope: "principal_commands" as const, grantedAt: "2026-12-20T16:00:00.000Z", source: "synthetic" }
+    const original = makeRecord({ trustLevel: "family", delegationGrant: grant })
+    await s.put(original.id, original)
+    const baseline = readFileSync(file, "utf8")
+    const tea = { value: "tea", savedAt: original.createdAt }
+    const chess = { ...tea, value: "chess" }
+    const other = { ...tea, value: "maps" }
+    const existingKey = `likes (${shortHash(JSON.stringify(tea))})`
+    await s.put(original.id, { ...original, notes: { likes: tea } })
+    const left = readFileSync(file, "utf8")
+    writeFileSync(file, baseline)
+    await s.put(original.id, { ...original, notes: { likes: chess, [existingKey]: other } })
+    const union = left + readFileSync(file, "utf8")
+    writeFileSync(file, union)
+    const record = (await s.get(original.id))!
+    expect(record.delegationGrant).toEqual(grant)
+    expect(record.notes[existingKey]).toEqual(other)
+    expect(Object.values(record.notes).map((n) => n.value).sort()).toEqual(["chess", "maps", "tea"])
+    await s.put(original.id, record)
+    writeFileSync(file, readFileSync(file, "utf8") + union)
+    expect((await s.get(original.id))?.notes).toEqual(record.notes)
+  })
+
+  it("never reuses the clock of a restored folder, even with the original store still open", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    await s.put("rec-1", makeRecord({ totalTokens: 5 }))
+    const baseline = readFileSync(file, "utf8")
+    await s.put("rec-1", makeRecord({ totalTokens: 8, trustLevel: "family" }))
+    const left = readFileSync(file, "utf8")
+    const stale = (await s.get("rec-1"))!
+    writeFileSync(file, baseline)
+    await s.put("rec-1", makeRecord({ totalTokens: 9, trustLevel: "stranger" }))
+    const right = readFileSync(file, "utf8")
+    for (const text of [left + right, right + left]) {
+      writeFileSync(file, text)
+      expect(await s.get("rec-1")).toMatchObject({ totalTokens: 12, trustLevel: "stranger", recordGeneration: 2 })
+      await expect(s.put("rec-1", stale, { expectedGeneration: stale.recordGeneration })).rejects.toMatchObject({ code: "stale_record" })
+    }
+    const conflict = left.replace('"trustLevel":"family"', '"trustLevel":"stranger"')
+    for (const text of [left + conflict, conflict + left]) {
+      writeFileSync(file, text)
+      await expect(s.get("rec-1")).rejects.toThrow(/clock/)
+      await expect(s.put("rec-1", stale, { expectedGeneration: stale.recordGeneration })).rejects.toThrow(/clock/)
+    }
+  })
+
+  it("refuses to merge another incarnation, unsupported sync data or malformed authority", async () => {
+    const { store: s, friendsPath } = store(true)
+    const file = join(friendsPath, "rec-1.json")
+    await s.put("rec-1", makeRecord())
+    const first = readFileSync(file, "utf8")
+    await s.delete("rec-1")
+    await s.put("rec-1", makeRecord())
+    await s.put("rec-1", makeRecord({ name: "Different Jordan" }))
+    const second = readFileSync(file, "utf8")
+    const raw = JSON.parse(first)
+    const snapshot = (change: object) => JSON.stringify({ ...raw, ...change })
+    const state = (change: object) => snapshot({ _sync: { ...raw._sync, ...change } })
+    const digest = "a".repeat(32)
+    for (const text of [
+      first + second, first + "{}", state({ v: 2 }), first + snapshot({ trustLevel: "unknown" }),
+      snapshot({ id: "other" }), state({ versions: { unexpected: {} } }),
+      state({ versions: { [digest]: { a: 1 } } }), state({ uses: { [digest]: "3" } }),
+      state({ unlinked: {} }), state({ copies: { base: { writes: -1 } } }),
+      snapshot({ recordGeneration: 3 }),
+      first + snapshot({ recordGeneration: 1, _sync: { ...raw._sync, copies: { a: { writes: 1, tokens: 1, familiarity: 0 }, base: { writes: 0, tokens: 2, familiarity: 0 } } } }),
+    ]) {
+      writeFileSync(file, text)
+      await expect(s.get("rec-1")).rejects.toThrow()
+      await expect(s.put("rec-1", makeRecord())).rejects.toThrow()
+    }
   })
 
   it("round-trips a principal delegation grant", async () => {

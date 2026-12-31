@@ -127,7 +127,7 @@ export async function setFriendAccess(
     updatedAt,
   }
 
-  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
+  await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration, accessDecision: true })
 
   if (ctx?.sink) {
     const targetDid = resolveAgentIdentity(current.agentMeta).did
