@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.76",
+      "changes": [
+        "On Windows, saving, changing or deleting a friend works: every save failed there with EPERM, because Windows refuses to flush a folder through a handle opened only for reading (ourostack/ouroboros#5358). The folder is now flushed through a handle opened for writing, so a finished save is flushed as fully there as on macOS and Linux. Linking an account to a friend works there too: it was refused because Windows has no private file mode.",
+        "A save that fails says why it failed. When its clean-up failed as well, the clean-up's error took its place."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.75",
       "changes": [
         "keep_up drops a follow-up three days after it was due, or moves it on when it repeats; one that was promised stays. closed: true lists what was settled, went past its day or ended in the last 30 days (#1103).",
