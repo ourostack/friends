@@ -111,14 +111,14 @@ export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00
 /** The day something is due, where it is. */
 export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
 
-/** When a follow-up with no date has gone unmentioned too long to still ask about. */
-const undatedEnd = (item: Pick<Impression, "lastConfirmedAt" | "validFrom">): number => Math.max(Date.parse(item.lastConfirmedAt), item.validFrom ? Date.parse(item.validFrom) : 0) + LIVING_MATH.undatedDays * DAY_MS
+/** When a follow-up with no date stops being worth asking about: the end it was given, or too long unmentioned. */
+const undatedEnd = (item: Pick<Impression, "lastConfirmedAt" | "validFrom" | "validUntil">): number => item.validUntil ? Date.parse(item.validUntil) : Math.max(Date.parse(item.lastConfirmedAt), item.validFrom ? Date.parse(item.validFrom) : 0) + LIVING_MATH.undatedDays * DAY_MS
 
 /** Whether a follow-up's moment went by with nobody following up. A promise stays until it is kept or called off, and
  * one that repeats comes round again. */
 export function lapsed(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy" | "doneAt" | "lastConfirmedAt" | "validFrom" | "validUntil">, now: Date): boolean {
   if (item.kind !== "follow_up" || item.doneAt || item.everyDays || item.saidBy === AGENT) return false
-  if (!item.dueAt) return !item.validUntil && now.getTime() >= undatedEnd(item)
+  if (!item.dueAt) return now.getTime() >= undatedEnd(item)
   // One due on a day is due until that day is over.
   return now.getTime() - Date.parse(item.dueAt) >= (LIVING_MATH.overdueDays + (dueAllDay(item.dueAt) ? 1 : 0)) * DAY_MS
 }

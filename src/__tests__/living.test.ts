@@ -1328,6 +1328,8 @@ describe("keep_up", () => {
     expect((await open(21)).sort()).toEqual(["ends", "starts"])
     expect(await open(34)).toEqual(["ends"])
     expect((await keepUp(friends, living, { now: days(34), closed: true })).closed).toMatchObject([{ id: "starts", closedAt: days(34).toISOString(), how: "lapsed" }])
+    expect(await open(40)).toEqual([])
+    expect((await keepUp(friends, living, { now: days(40), closed: true })).closed).toMatchObject([{ id: "ends", closedAt: days(40).toISOString(), how: "lapsed" }, { id: "starts" }])
   })
 
   it("keeps a repeating follow-up that was just missed three days, then shows its next time (#1103)", async () => {
