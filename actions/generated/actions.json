@@ -1199,7 +1199,7 @@
       "consent": "read",
       "label": "Keep up",
       "description": "See who you have drifted from and what you said you would follow up on.",
-      "agent": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. One leaves the list by itself three days after it was due, or moves on to its next time when it repeats; one you promised stays. A line in text says how many left. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
+      "agent": "Keeping friends: people whose silence has run past their own usual rhythm (with their usual gap, the current one, and what matters to them), and follow-ups on things people shared, or that you promised (promised), that are due within two days. One leaves the list by itself three days after it was due, or 14 days after it was last heard of when it has no date, or moves on to its next time when it repeats; one you promised stays. The answer has 20 at most, with places for promises, dated ones and the latest heard of; lines in text say how many more are open and how many left. Each has limitIds referring to the shared limits: about that person or room, anyone the follow-up names and anyone seen in the room. Their words appear once in text, with the matching limitId, who set them, and which are a secret from the person they are about. Read them together: a follow-up can be older than a limit. text is private to you. Close a follow-up with observe type followed_up, overtaken when what it was about was settled some other way (with replyTo the message that settled it, or text saying why), or ruled_out with the limitId when a limit doesn't allow it, and reflect won't write it again while that limit holds.",
       "when": "In a quiet moment or a heartbeat: decide who to reach out to and what to ask about",
       "errors": [
         {
@@ -1217,6 +1217,12 @@
         "closed": {
           "label": "Closed",
           "description": "also list the follow-ups that were settled or went past their day, and the limits that ended, in the last 30 days",
+          "optional": true,
+          "kind": "boolean"
+        },
+        "all": {
+          "label": "All",
+          "description": "list every open follow-up, and with closed every closed one, instead of 20 at most",
           "optional": true,
           "kind": "boolean"
         }

@@ -737,7 +737,7 @@ export async function dispatchTool(
 
     case "keep_up": {
       if (!living) return NO_LIVING
-      return outcome(await keepUp(store, living.store, { closed: args.closed === true }))
+      return outcome(await keepUp(store, living.store, { closed: args.closed === true, all: args.all === true }))
     }
 
     case "reflect": {
