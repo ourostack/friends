@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.75"
+const expectedVersion = "0.1.0-alpha.76"
 const expectedChanges = [
-  "keep_up drops a follow-up three days after it was due, or moves it on when it repeats; one that was promised stays. closed: true lists what was settled, went past its day or ended in the last 30 days (#1103).",
-  "Reflection ends a limit that says \"until\" something once whoever set it says that has happened, now or in one of their last 100 messages already read, and their old words don't bring it back (#1103).",
+  "On Windows, saving, changing or deleting a friend works: every save failed there with EPERM, because Windows refuses to flush a folder through a handle opened only for reading (ourostack/ouroboros#5358). The folder is now flushed through a handle opened for writing, so Windows keeps the same flush as macOS and Linux. Linking an account to a friend works there too: it was refused because Windows has no private file mode.",
+  "A save of a friend, a grant or a mission that fails says why it failed. When its clean-up failed as well, the clean-up's error took its place.",
 ]
 
 describe("release metadata", () => {

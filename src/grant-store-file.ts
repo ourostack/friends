@@ -12,6 +12,7 @@ import type { GrantStore } from "./grant-store"
 import type { ShareGrant } from "./types"
 import { isShareScope } from "./types"
 import { isSafeRecordId } from "./util/safe-id"
+import { withCleanUp } from "./util/with-clean-up"
 
 /** A grant as it may appear ON DISK: a current `ShareGrant` whose `subjectKey`
  * may instead be the legacy `subjectFriendId` (Fork D). `normalize` reads both
@@ -57,12 +58,10 @@ export class FileGrantStore implements GrantStore {
     // never a torn file (a torn grant reads as no grant, silently dropping consent).
     const target = path.join(this.grantsPath, `${id}.json`)
     const tempPath = `${target}.${randomUUID()}.tmp`
-    try {
+    await withCleanUp(async () => {
       await fsPromises.writeFile(tempPath, JSON.stringify(this.normalize(grant, id)!, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" })
       await fsPromises.rename(tempPath, target)
-    } finally {
-      await fsPromises.rm(tempPath, { force: true })
-    }
+    }, () => fsPromises.rm(tempPath, { force: true }))
   }
 
   async delete(id: string): Promise<void> {
