@@ -39,6 +39,8 @@ export const LIVING_MATH = Object.freeze({
   pastDays: 90,
   /** How long a one-off follow-up stays after it was due, so one that came due while the agent was away is still seen. */
   overdueDays: 3,
+  /** How long a follow-up with no date stays after it was last heard of. */
+  undatedDays: 14,
   /** How long something that closed can still be looked up before dreaming lets it go. */
   closedDays: 30,
 })
@@ -109,17 +111,21 @@ export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00
 /** The day something is due, where it is. */
 export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
 
+/** When a follow-up with no date has gone unmentioned too long to still ask about. */
+const undatedEnd = (item: Pick<Impression, "lastConfirmedAt">): string => new Date(Date.parse(item.lastConfirmedAt) + LIVING_MATH.undatedDays * DAY_MS).toISOString()
+
 /** Whether a follow-up's moment went by with nobody following up. A promise stays until it is kept or called off, and
  * one that repeats comes round again. */
-export function lapsed(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy" | "doneAt">, now: Date): boolean {
-  if (item.kind !== "follow_up" || item.doneAt || !item.dueAt || item.everyDays || item.saidBy === AGENT) return false
+export function lapsed(item: Pick<Impression, "kind" | "dueAt" | "everyDays" | "saidBy" | "doneAt" | "lastConfirmedAt">, now: Date): boolean {
+  if (item.kind !== "follow_up" || item.doneAt || item.everyDays || item.saidBy === AGENT) return false
+  if (!item.dueAt) return now.getTime() - Date.parse(item.lastConfirmedAt) >= LIVING_MATH.undatedDays * DAY_MS
   // One due on a day is due until that day is over.
   return now.getTime() - Date.parse(item.dueAt) >= (LIVING_MATH.overdueDays + (dueAllDay(item.dueAt) ? 1 : 0)) * DAY_MS
 }
 
 /** When a follow-up or a limit stopped counting, if that was lately enough to still look up. */
 export function closedLately(item: Impression, now: Date): string | undefined {
-  const at = item.kind === "limit" ? item.validUntil : item.kind === "follow_up" ? (item.doneAt ?? (lapsed(item, now) ? item.dueAt : undefined)) : undefined
+  const at = item.kind === "limit" ? item.validUntil : item.kind === "follow_up" ? (item.doneAt ?? (lapsed(item, now) ? (item.dueAt ?? undatedEnd(item)) : undefined)) : undefined
   const ago = at ? now.getTime() - Date.parse(at) : -1
   return ago >= 0 && ago < LIVING_MATH.closedDays * DAY_MS ? at : undefined
 }

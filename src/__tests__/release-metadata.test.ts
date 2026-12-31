@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.77"
+const expectedVersion = "0.1.0-alpha.78"
 const expectedChanges = [
   "A harness that starts often can connect its event log or check an identity provider without loading all of friends: `@ouro.bot/friends/observability` and `@ouro.bot/friends/types` load two files at most, where the whole package loads 65 (ourostack/ouroboros#5358). They are the same modules the main entry exports, so an emitter set through one is used by the other.",
 ]
