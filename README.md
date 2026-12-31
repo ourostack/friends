@@ -830,6 +830,10 @@ hosts that keep delegated-command grants in their own trusted store; the friend-
 `BuildOutgoingResult`, `IncomingFile`, `IncomingMessage`, `ReadIncomingInput`, `ReadIncomingResult`,
 `RejectedMessage`, `SeenLedger` types).
 
+**From `@ouro.bot/friends/observability`** and **`@ouro.bot/friends/types`**: `setNervesEmitter` and `isIdentityProvider`
+with the types, for a harness that starts often: they load without the rest of the package, and are the same modules the main
+entry exports.
+
 **From `@ouro.bot/friends/a2a-client`** (the real-A2A adapter + the E2E overlay): `sendShare`,
 `receiveShare`, `resolveReachability`; `sealEnvelope` / `openSealedEnvelope`; `wrapInDataPart` /
 `unwrapDataPart`; `buildFriendsAgentCard`; `DidVerifier`, `evaluateRotation`, `signSuccessor`,
