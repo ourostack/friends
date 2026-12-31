@@ -6,6 +6,7 @@ import * as fsPromises from "fs/promises"
 import * as path from "path"
 import { createHash, randomUUID } from "crypto"
 import { capStructuredRecordString } from "./util/cap-string"
+import { withCleanUp } from "./util/with-clean-up"
 import { emitNervesEvent } from "./observability"
 import { isIdentityProvider } from "./types"
 import { resolveAgentIdentity } from "./identity"
@@ -61,6 +62,38 @@ type CommittedExternalIdClaim = ExternalIdClaimJournalBase & {
 }
 
 type ExternalIdClaimJournal = PendingExternalIdClaim | CommittedExternalIdClaim
+
+/** Writes a new file only its owner can read and flushes it to disk. */
+async function writeNewFile(filePath: string, text: string): Promise<void> {
+  const file = await fsPromises.open(filePath, "wx", 0o600)
+  await withCleanUp(async () => {
+    await file.writeFile(text, "utf-8")
+    await file.sync()
+  }, () => file.close())
+}
+
+/**
+ * Flushes a directory, so a rename or removal in it lasts. `heldFd` is the store's own read-only handle on it. Windows
+ * answers EPERM to a flush through a read-only handle and accepts one through a handle opened for writing, which other
+ * systems refuse to open on a directory.
+ */
+function flushDirectory(directory: string, heldFd: number): void {
+  if (process.platform !== "win32") {
+    fs.fsyncSync(heldFd)
+    return
+  }
+  const writable = fs.openSync(directory, "r+")
+  try {
+    fs.fsyncSync(writable)
+  } finally {
+    fs.closeSync(writable)
+  }
+}
+
+/** Whether only the owner can use a file or directory. Windows has no such mode: it reports 666 for all of them, and what protects them is the access list they take from the folder above. */
+function hasPrivateMode(stat: fs.Stats, mode: 0o600 | 0o700): boolean {
+  return process.platform === "win32" || stat.mode % 0o1000 === mode
+}
 
 const recordLocks = new Map<string, Promise<unknown>>()
 type Match = (candidate: FriendRecord) => boolean
@@ -532,14 +565,8 @@ export class FileFriendStore implements ExternalIdClaimStore {
     } as PendingExternalIdClaim
     const serialized = JSON.stringify(pending)
     const tempPath = path.join(claimsDir, `.${randomUUID()}.tmp`)
-    try {
-      const temp = await fsPromises.open(tempPath, "wx", 0o600)
-      try {
-        await temp.writeFile(serialized, "utf-8")
-        await temp.sync()
-      } finally {
-        await temp.close()
-      }
+    return await withCleanUp(async () => {
+      await writeNewFile(tempPath, serialized)
       try {
         await fsPromises.link(tempPath, claimPath)
         this.syncClaimsDirectory()
@@ -549,21 +576,21 @@ export class FileFriendStore implements ExternalIdClaimStore {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
         return await this.readPendingClaim(claimPath, pending.identityDigest)
       }
-    } finally {
+    }, async () => {
       await fsPromises.rm(tempPath, { force: true })
       this.syncClaimsDirectory()
-    }
+    })
   }
 
   private async readPendingClaim(claimPath: string, identityDigest: string): Promise<ExternalIdClaimJournal> {
     this.assertClaimsDirectoryIdentity()
     const handle = await fsPromises.open(claimPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
     let stat = await handle.stat()
-    if (stat.isFile() && stat.mode % 0o1000 !== 0o600 && (stat.mode & 0o022) === 0 && (!process.getuid || stat.uid === process.getuid())) {
+    if (stat.isFile() && !hasPrivateMode(stat, 0o600) && (stat.mode & 0o022) === 0 && (!process.getuid || stat.uid === process.getuid())) {
       await handle.chmod(0o600)
       stat = await handle.stat()
     }
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_CLAIM_BYTES || stat.mode % 0o1000 !== 0o600 || (process.getuid && stat.uid !== process.getuid())) {
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_CLAIM_BYTES || !hasPrivateMode(stat, 0o600) || (process.getuid && stat.uid !== process.getuid())) {
       await handle.close()
       throw new Error("external identity claim journal has unsafe ownership, mode, type, or size")
     }
@@ -621,20 +648,14 @@ export class FileFriendStore implements ExternalIdClaimStore {
       recordIncarnation: pending.recordIncarnation,
       targetKind: pending.targetKind,
     }
-    try {
-      const temp = await fsPromises.open(tempPath, "wx", 0o600)
-      try {
-        await temp.writeFile(JSON.stringify(committed), "utf-8")
-        await temp.sync()
-      } finally {
-        await temp.close()
-      }
+    await withCleanUp(async () => {
+      await writeNewFile(tempPath, JSON.stringify(committed))
       await fsPromises.rename(tempPath, claimPath)
       this.syncClaimsDirectory()
-    } finally {
+    }, async () => {
       await fsPromises.rm(tempPath, { force: true })
       this.syncClaimsDirectory()
-    }
+    })
   }
 
   private validateClaimInput(input: ExternalIdClaimInput): void {
@@ -798,7 +819,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
    */
   private tightenOwnClaimsDirectoryMode(claimsDir: string): fs.Stats {
     const found = fs.lstatSync(claimsDir)
-    if (!found.isDirectory() || found.mode % 0o1000 === 0o700 || (found.mode & 0o022) !== 0 || (process.getuid && found.uid !== process.getuid())) return found
+    if (!found.isDirectory() || hasPrivateMode(found, 0o700) || (found.mode & 0o022) !== 0 || (process.getuid && found.uid !== process.getuid())) return found
     const fd = fs.openSync(claimsDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW)
     try {
       const opened = fs.fstatSync(fd)
@@ -812,7 +833,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
   }
 
   private assertPrivateClaimsDirectory(stat: fs.Stats): void {
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.mode % 0o1000 !== 0o700 || (process.getuid && stat.uid !== process.getuid())) {
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !hasPrivateMode(stat, 0o700) || (process.getuid && stat.uid !== process.getuid())) {
       throw new Error("external identity claims directory has unsafe ownership, mode, or type")
     }
   }
@@ -846,13 +867,13 @@ export class FileFriendStore implements ExternalIdClaimStore {
 
   private syncFriendsDirectory(): void {
     this.assertFriendsDirectoryIdentity()
-    fs.fsyncSync(this.friendsDirectoryFd)
+    flushDirectory(this.friendsPath, this.friendsDirectoryFd)
     this.assertFriendsDirectoryIdentity()
   }
 
   private syncClaimsDirectory(): void {
     this.assertClaimsDirectoryIdentity()
-    fs.fsyncSync(this.claimsDirectoryFd!)
+    flushDirectory(path.join(this.friendsPath, CLAIMS_DIR_NAME), this.claimsDirectoryFd!)
     this.assertClaimsDirectoryIdentity()
   }
 
@@ -1186,21 +1207,15 @@ export class FileFriendStore implements ExternalIdClaimStore {
       body = JSON.stringify({ ...data, notes }, null, 2)
     }
     const tempPath = `${filePath}.${randomUUID()}.tmp`
-    try {
-      const temp = await fsPromises.open(tempPath, "wx", 0o600)
-      try {
-        await temp.writeFile(body, "utf-8")
-        await temp.sync()
-      } finally {
-        await temp.close()
-      }
+    await withCleanUp(async () => {
+      await writeNewFile(tempPath, body)
       this.assertFriendsDirectoryIdentity()
       await fsPromises.rename(tempPath, filePath)
       if (writer) this.writers.set(data.id, writer)
       this.syncFriendsDirectory()
-    } finally {
+    }, async () => {
       await fsPromises.rm(tempPath, { force: true })
       this.syncFriendsDirectory()
-    }
+    })
   }
 }

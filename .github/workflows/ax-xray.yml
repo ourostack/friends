@@ -49,6 +49,9 @@ jobs:
           node tools/ouro-actions/ouro-actions.mts check actions/friends.actions.mts actions/generated --report "$RUNNER_TEMP/actions-report.json"
           node -e "const s = require(process.argv[1]).summary; if (!s || s.mustHolding !== s.must) process.exit(1)" "$RUNNER_TEMP/actions-report.json"
 
+      - name: Friend records on a real disk
+        run: npx vitest run src/__tests__/store-file-disk.test.ts
+
       - name: Census walker tests
         shell: bash
         run: |
