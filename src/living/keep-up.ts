@@ -25,6 +25,8 @@ const MIN_DRIFT_DAYS = 7
 const FOLLOW_UP_HORIZON_DAYS = 2
 /** How many follow-ups, and how many closed ones, an answer has unless all are asked for. */
 const SHOWN = 20
+/** The places promises, dated follow-ups and undated ones each get before what is left goes round, so none crowds out another. */
+const PLACES = [8, 7, 5]
 
 /** A limit to keep to, and who or what it is about. */
 export type HeldLimit = Omit<ImpressionView, "text" | "why"> & Pick<Impression, "about"> & { why: Omit<ImpressionView["why"][number], "quote">[] }
@@ -164,7 +166,9 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
   }
   const rank = ({ impression, dueAt }: (typeof open)[number]): number => (promised(impression) ? 0 : dueAt ? 1 : 2)
   open.sort((a, b) => rank(a) - rank(b) || (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff") || b.impression.lastConfirmedAt.localeCompare(a.impression.lastConfirmedAt))
-  const shown = input.all ? open : open.slice(0, SHOWN)
+  const groups = PLACES.map((_, kind) => open.filter((item) => rank(item) === kind))
+  const first = new Set([...groups.flatMap((group, kind) => group.slice(0, PLACES[kind])), ...groups.flatMap((group, kind) => group.slice(PLACES[kind]))].slice(0, SHOWN))
+  const shown = input.all ? open : open.filter((item) => first.has(item))
   const moreFollowUps = open.length - shown.length
   const followUps: FollowUp[] = []
   for (const { impression, dueAt, zone } of shown) {
@@ -204,7 +208,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     text.push(closed.length > 0 ? `Closed in the last ${LIVING_MATH.closedDays} days:` : `Nothing closed in the last ${LIVING_MATH.closedDays} days.`)
     for (const c of listed) text.push(`  ${c.name}, ${c.closedAt.slice(0, 10)}, ${HOW[c.how]}: ${c.text}${c.saidBy ? `, set by ${await nameOf(c.saidBy)}` : ""}${c.secret ? `. It no longer holds, but never let ${c.name} know there was one` : ""} (${c.how === "ended" ? "limitId" : "impressionId"} ${c.id})`)
     if (moreClosed > 0) text.push(`${moreClosed} more closed; keep_up with closed and all true lists every one.`)
-  } else if (missed > 0) text.push(`${missed} follow-up${missed === 1 ? "" : "s"} left this list in the last ${LIVING_MATH.closedDays} days because ${missed === 1 ? "its" : "their"} time went by; keep_up with closed true shows ${missed === 1 ? "it" : "them"}.`)
+  } else if (missed > 0) text.push(`${missed} follow-up${missed === 1 ? "" : "s"} left this list in the last ${LIVING_MATH.closedDays} days because ${missed === 1 ? "its" : "their"} time went by; keep_up with closed ${closed.length > SHOWN ? "and all " : ""}true shows ${missed === 1 ? "it" : "them"}.`)
 
   emitNervesEvent({ component: "friends", event: "friends.kept_up", message: "checked who to keep up with", meta: { drifting: drifting.length, followUps: followUps.length } })
   return { ok: true, drifting, followUps, ...(moreFollowUps > 0 ? { moreFollowUps } : {}), limits: [...limits.values()], ...(input.closed ? { closed: listed, ...(moreClosed > 0 ? { moreClosed } : {}) } : {}), text: text.join("\n") }

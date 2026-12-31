@@ -144,7 +144,7 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   whoever set a limit that says "until" something, in any room. One nobody settled
   leaves the list three days after it was due, 14 days after it was last heard of when it has no
   date, or moves on to its next time when it repeats; one the agent promised stays. `keep_up` shows
-  the 20 to act on first and says how many more are open. With `closed` it also lists the follow-ups
+  20 at most, with places for each kind, and says how many more are open. With `closed` it also lists the follow-ups
   settled or past their time, and the limits that ended, in the last 30 days; `all` lists every
   one. Reflection ends a limit whose words say "until" something once whoever set it says that has
   happened.

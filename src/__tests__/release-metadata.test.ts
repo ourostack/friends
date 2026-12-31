@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest"
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.78"
 const expectedChanges = [
-  "A harness that starts often can connect its event log or check an identity provider without loading all of friends: `@ouro.bot/friends/observability` and `@ouro.bot/friends/types` load two files at most, where the whole package loads 65 (ourostack/ouroboros#5358). They are the same modules the main entry exports, so an emitter set through one is used by the other.",
+  "A follow-up with no date leaves keep_up 14 days after it was last heard of, unless it was promised; before, one could stay for years. closed: true shows what left in the last 30 days (#1103).",
+  "keep_up shows 20 follow-ups at most, with places for promises, dated ones and the latest heard of, and says how many more are open; closed: true shows the latest 20. all: true lists every one (#1103).",
 ]
 
 describe("release metadata", () => {

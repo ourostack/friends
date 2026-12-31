@@ -1249,7 +1249,7 @@ describe("keep_up", () => {
     expect(r.followUps.find((f) => f.id === "i-rehearsal")?.dueAt).toBe(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`)
     expect(r.followUps.find((f) => f.id === "i-plants")?.dueAt).toBe(days(1).toISOString())
     expect(r).not.toHaveProperty("closed")
-    expect(r.text).toContain("120 follow-ups left this list in the last 30 days because their time went by; keep_up with closed true shows them.")
+    expect(r.text).toContain("120 follow-ups left this list in the last 30 days because their time went by; keep_up with closed and all true shows them.")
     expect(r.text.split("\n").length).toBeLessThan(10)
 
     const all = await keepUp(friends, living, { now, closed: true, all: true })
@@ -1305,6 +1305,29 @@ describe("keep_up", () => {
 
     await living.updateImpressions(about, (list) => list.filter((item) => !["new-0", "new-1", "new-2", "new-3"].includes(item.id)))
     expect((await keepUp(friends, living, { now })).text).toContain("1 more follow-up is open.")
+  })
+
+  it("keeps places for each kind of follow-up, so promises never hide what is due (#1103)", async () => {
+    const about = { person: "theo" }
+    const make = (id: string, extra: Partial<Impression> = {}) => ({ ...newImpression({ about, kind: "follow_up", text: id, basis: "stated", evidence: [], now: T0 }), id, ...extra })
+    const many = (id: string, count: number, extra: Partial<Impression> = {}) => Array.from({ length: count }, (_, i) => make(`${id}-${i}`, extra))
+    const kinds = async () => (await keepUp(friends, living, { now: days(1) })).followUps.map((f) => f.id.split("-")[0])
+    const dated = { dueAt: days(1).toISOString() }
+    await living.updateImpressions(about, () => [...many("promise", 30, { saidBy: AGENT }), ...many("due", 30, dated), ...many("undated", 30)])
+    expect(await kinds()).toEqual([...Array(8).fill("promise"), ...Array(7).fill("due"), ...Array(5).fill("undated")])
+    await living.updateImpressions(about, () => [...many("promise", 30, { saidBy: AGENT }), make("due-0", dated)])
+    expect(await kinds()).toEqual([...Array(19).fill("promise"), "due"])
+  })
+
+  it("keeps a follow-up with a start or an end until 14 days after it starts, or its end (#1103)", async () => {
+    const about = { person: "theo" }
+    const make = (id: string, extra: Partial<Impression>) => ({ ...newImpression({ about, kind: "follow_up", text: id, basis: "stated", evidence: [], now: T0 }), id, ...extra })
+    await living.updateImpressions(about, () => [make("starts", { validFrom: days(20).toISOString() }), make("ends", { validUntil: days(40).toISOString() })])
+    const open = async (n: number) => (await keepUp(friends, living, { now: days(n) })).followUps.map((f) => f.id)
+    expect(await open(15)).toEqual(["ends"])
+    expect((await open(21)).sort()).toEqual(["ends", "starts"])
+    expect(await open(34)).toEqual(["ends"])
+    expect((await keepUp(friends, living, { now: days(34), closed: true })).closed).toMatchObject([{ id: "starts", closedAt: days(34).toISOString(), how: "lapsed" }])
   })
 
   it("keeps a repeating follow-up that was just missed three days, then shows its next time (#1103)", async () => {
@@ -1466,5 +1489,10 @@ describe("MCP doors", () => {
     expect((await call("forget", { person: "theo" })).result).toMatchObject({ ok: true, impressions: 1 })
     expect((await call("forget", {})).isError).toBe(true)
     expect((await call("keep_up", {})).result).toMatchObject({ ok: true })
+    for (let i = 0; i < 21; i++) await call("correct", { person: "theo", kind: "follow_up", text: `ask about trip ${i}` })
+    expect((await call("keep_up", {})).result).toMatchObject({ followUps: { length: 20 }, moreFollowUps: 1 })
+    const everyOne = (await call("keep_up", { all: true })).result
+    expect(everyOne).toMatchObject({ followUps: { length: 21 } })
+    expect(everyOne).not.toHaveProperty("moreFollowUps")
   })
 })

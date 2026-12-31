@@ -3191,7 +3191,7 @@ public struct KeepUpIntent: AppIntent {
 
     @Parameter(title: "Closed", description: "also list the follow-ups that were settled or went past their day, and the limits that ended, in the last 30 days")
     public var closed: Bool?
-    @Parameter(title: "All", description: "list every open follow-up, and with closed every closed one, instead of the first 20")
+    @Parameter(title: "All", description: "list every open follow-up, and with closed every closed one, instead of 20 at most")
     public var all: Bool?
 
     public init() {}
