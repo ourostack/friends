@@ -3,10 +3,9 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
-const expectedVersion = "0.1.0-alpha.76"
+const expectedVersion = "0.1.0-alpha.77"
 const expectedChanges = [
-  "On Windows, saving, changing or deleting a friend works: every save failed there with EPERM, because Windows refuses to flush a folder through a handle opened only for reading (ourostack/ouroboros#5358). The folder is now flushed through a handle opened for writing, so Windows keeps the same flush as macOS and Linux. Linking an account to a friend works there too: it was refused because Windows has no private file mode.",
-  "A save of a friend, a grant or a mission that fails says why it failed. When its clean-up failed as well, the clean-up's error took its place.",
+  "A harness that starts often can connect its event log or check an identity provider without loading all of friends: `@ouro.bot/friends/observability` and `@ouro.bot/friends/types` load two files at most, where the whole package loads 65 (ourostack/ouroboros#5358). They are the same modules the main entry exports, so an emitter set through one is used by the other.",
 ]
 
 describe("release metadata", () => {
