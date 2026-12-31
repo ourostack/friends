@@ -127,7 +127,7 @@ async function samples(root: string): Promise<Record<string, string[]>> {
   const files = (readdirSync(dir, { recursive: true }) as string[]).map((name) => join(dir, name)).filter((file) => statSync(file).isFile()).sort()
   // New on each run: the name of this copy of the bundle, and every random id.
   const settled = (text: string) => text.replace(/("(?:by|copy)":")[0-9a-f]{10}"/g, '$1<copy>"').replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
-  const ordinary = Object.fromEntries(files.map((file) => [settled(relative(dir, file)), settled(readFileSync(file, "utf8")).split("\n")]))
+  const ordinary = Object.fromEntries(files.map((file) => [settled(relative(dir, file).replaceAll("\\", "/")), settled(readFileSync(file, "utf8")).split("\n")]))
   // The same path has two writer modes. Keep the ordinary sample so a default change is visible too.
   const shared = new FileFriendStore(dir, { sharedRecords: 1, maxSyncBytes: 16_384 })
   await shared.put("pat", FRIEND)

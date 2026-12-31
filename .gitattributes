@@ -1,0 +1,4 @@
+actions/generated/** text eol=lf
+lib/ouro-ui/** text eol=lf
+tools/ouro-actions/** text eol=lf
+record-format.json text eol=lf
