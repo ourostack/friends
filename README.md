@@ -111,7 +111,8 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   someone sets ("don't call Vera at work") is kept in their exact words and span, and is only
   ever shown as that quote, never as where someone is or whether they can be reached. In a 1:1, and
   in a group when the talk turns physical or names someone, the picture adds "Who is where now",
-  with a line for everyone around, unknowns included ("isn't known; ask"). Something one person
+  with a line for everyone around whose place is known, and when the talk is physical the
+  unknowns too ("isn't known; ask"). Something one person
   said about another shows only in rooms where one of them is present.
 - **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
   conversation goes quiet, on a cheap model; `depth: "quick"` with no room runs it on every room
@@ -436,7 +437,7 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | `whoami` | Resolve the machine owner and which record represents the self. |
 | `channel_caps` | Return a channel's capabilities. |
 | `observe` | Record what just happened in a room (messages, reactions, the agent choosing silence, a follow-up done, overtaken or ruled out by a limit), with no model. The agent's own message or rest can carry `read`, the messages it read since its last one: it settles those alone, and any other with a `messageId` stays owed until a later list names it or one comes without `read`. Learns each sender's time zone. |
-| `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, what the agent promised and hasn't done, impressions (strong prominent, faint faint), and who is where now with limits quoted. |
+| `perceive` | The social picture of a room before a turn: members with trust, local time, whose turn it is and whether to speak (owed to you, someone else's, mid-exchange, more than usual for you, open to the room), how the agent's messages landed, norms, what the agent promised and hasn't done, impressions (strong prominent, faint faint), and who is where now with limits quoted. Its `text` shows the strongest norms and the promises due within a day, and counts the rest with the `impressions` call that lists them. |
 | `impressions` | What the agent thinks of a person, a room or both, and why (the observations behind each). `topic` returns only what is about one thing, each saying whether it holds always, for now, as a guess, later or in the past. A person may ask only about themselves, or for what they said about someone else; while a secret limit someone else set about them ("don't tell her", or one not yet marked) holds, it and what could give it away are left out, and the answer says so. |
 | `correct` | Take someone's word: their words become a stated impression, including where someone is (`whereabouts`, with `from`/`until`; a departure or a place in transit is last known after an hour), who someone is to another (`relation`, `with`), and a limit in their own words (`limit`, with `secret` false when it is only how to treat someone); family and friends may tell about other people. `topic` says what it is about, such as email. `time_zone` sets their time zone. |
 | `forget` | Forget one impression, or everything learned about a person or a room. Their friend record and trust stay. |

@@ -67,8 +67,8 @@ describe("what the agent promised", () => {
     const [promise] = await saved(HERE)
     expect(promise).toMatchObject({ kind: "follow_up", saidBy: AGENT, dueAt: "2026-12-30T00:00:00.000Z", everyDays: 14 })
     const line = `You promised this room (by Dec 30, then every 2 weeks): Remind everyone about the kiln (observe followed_up with impressionId ${promise.id} when done)`
+    expect((await picture(day("2026-12-29"))).text.split("\n")).toContain(line)
     const p = await picture()
-    expect(p.text.split("\n")).toContain(line)
     expect(p.promises).toEqual([expect.objectContaining({ id: promise.id, to: "this room", dueAt: "2026-12-30T00:00:00.000Z", everyDays: 14 })])
     expect(p.roomImpressions).toEqual([])
     const asked = await askImpressions(friends, living, { about: HERE, now: T0 })
@@ -120,11 +120,11 @@ describe("what the agent promised", () => {
   it("keeps a time at midnight in UTC apart from a day", async () => {
     await inZone("America/New_York")
     await propose([{ ...REMIND, dueAt: "2026-12-30T19:00:00-05:00", everyDays: 1 }])
-    expect((await picture()).text).toContain("(by Dec 30, then every day)")
+    expect((await picture(day("2026-12-30"))).text).toContain("(by Dec 30, then every day)")
     expect((await keepUp(friends, living, { now: day("2026-12-29") })).text).toContain("by 2026-12-30, then every day")
     expect(await did("2026-12-31T00:05:00.000Z")).toEqual([1, "2027-01-01T00:00:00Z"])
     await propose([{ ...REMIND, text: "Order clay", dueAt: "2026-12-30T00:00:00.000Z" }])
-    expect((await picture()).text).toContain("(by Dec 30, then every 2 weeks): Order clay")
+    expect((await picture(day("2026-12-29"))).text).toContain("(by Dec 30, then every 2 weeks): Order clay")
   })
 
   it("counts the day where the people in the room are when the room states none", async () => {
@@ -234,12 +234,13 @@ describe("what the agent promised", () => {
   })
 
   it("names whom it is for", async () => {
-    await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT }, "stated")
-    expect((await picture()).text).toContain("You promised Theo: Find his bowl (observe")
+    const dueAt = T0.toISOString()
+    await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT, dueAt }, "stated")
+    expect((await picture()).text).toMatch(/You promised Theo \(by Dec 20\): Find his bowl \(observe/)
     for (const [room, name, to] of [["chat:1", undefined, "this chat"], ["chat:2", "Theo's chat", "Theo's chat"]] as const) {
       await observe(friends, living, { room: { id: room, kind: "direct", ...(name ? { name } : {}) }, now: T0, events: [{ type: "message", from: "theo", text: "hi", at: T0.toISOString() }] })
-      await put({ room }, { kind: "follow_up", text: "Send the recipe", saidBy: AGENT }, "stated")
-      expect((await picture(T0, room)).text).toContain(`You promised ${to}: Send the recipe`)
+      await put({ room }, { kind: "follow_up", text: "Send the recipe", saidBy: AGENT, dueAt }, "stated")
+      expect((await picture(T0, room)).text).toMatch(new RegExp(`You promised ${to} \\(by Dec 20\\): Send the recipe`))
     }
   })
 })
@@ -262,7 +263,8 @@ describe("what comes round again", () => {
     expect(later.text).toContain("(next Jan 21, then every 2 weeks)")
     expect(later.text).toContain("Clean up on Fridays (next Jan 8, then every week)")
     expect(later.text).toMatch(/Stand-up each morning \(next Jan [89], then every day\)/)
-    expect(later.text).toContain("No glitter)")
+    const rules = await askImpressions(friends, living, { about: HERE, now: day("2027-01-08") })
+    expect(rules.ok && rules.summary.split("\n").filter((rule) => rule.includes("No glitter") && !rule.includes("next"))).toHaveLength(1)
     const asked = await askImpressions(friends, living, { about: THEO, topic: "pottery", now: T0 })
     expect(asked.ok && asked.summary).toContain("always: Pottery every other Thursday (next Dec 24, then every 2 weeks)")
   })
@@ -275,7 +277,8 @@ describe("what comes round again", () => {
       { op: "add", about: THEO, kind: "works_on", text: "Morning stand-up", evidence: o1, dueAt: "2026-12-21T09:00:00Z", everyDays: 1 },
     ])
     expect((await picture(new Date("2026-12-25T01:00:00.000Z"))).text).toContain("Pottery night (next Dec 24,")
-    expect((await picture(new Date("2026-12-25T09:00:00.000Z"))).text).toContain("Pottery night (next Jan 7,")
+    const asked = await askImpressions(friends, living, { about: HERE, now: new Date("2026-12-25T09:00:00.000Z") })
+    expect(asked.ok && asked.summary).toContain("Pottery night (next Jan 7,")
     expect((await picture(new Date("2027-01-08T08:00:00.000Z"))).text).toContain("Morning stand-up (next Jan 8,")
   })
 
@@ -350,5 +353,69 @@ describe("what the picture says", () => {
     const said = (minute: number, from: string): Observation => ({ id: `m${minute}`, type: "message", from, text: "x", at: at(minute) })
     const log = [said(0, "agent"), said(1, "agent"), said(2, "agent"), said(602, "theo"), said(610, "agent"), said(611, "theo"), said(620, "agent"), said(621, "theo")]
     expect(agentLanding(log, "Fern", "direct").medianReplySeconds).toBe(60)
+  })
+})
+
+describe("a picture that stays short", () => {
+  /** What the calls named in a line answer, by kind. */
+  const listed = async (line: string, kind: Impression["kind"]) => {
+    const counts: [said: number | undefined, found: number][] = []
+    for (const [, which, id, said] of line.matchAll(/(room|person) "([^"]+)"(?: \((\d+)\))?/g)) {
+      const asked = await askImpressions(friends, living, { about: which === "room" ? { room: id } : { person: id }, now: T0 })
+      if (!asked.ok) throw new Error(asked.message)
+      counts.push([said ? Number(said) : undefined, asked.impressions.filter((item) => item.kind === kind).length])
+    }
+    return counts
+  }
+
+  // Ari 2026-12-31: about 20k tokens in all before a person's first word; this is the picture's share; guess.
+  it("keeps 80 norms and 20 promises under 2,500 characters, each one shown or counted", async () => {
+    const many = (about: Subject, items: Impression[]) => living.updateImpressions(about, (list) => [...list, ...items])
+    await many(HERE, Array.from({ length: 80 }, (_, i) => newImpression({ about: HERE, kind: "norm", text: `Kiln rule ${i} is how this room does it, as people here have said`, basis: i < 10 ? "stated" : "inferred", evidence: [], now: T0, extra: { strength: i < 10 ? 0.9 : i < 30 ? 0.5 : 0.2 } })))
+    for (const about of [HERE, THEO]) await many(about, Array.from({ length: 10 }, (_, i) => newImpression({ about, kind: "follow_up", text: `Bring glaze number ${i} to the studio`, basis: "stated", evidence: [], now: T0, extra: { saidBy: AGENT, ...(i < 6 ? { dueAt: new Date(T0.getTime() - i * 3_600_000).toISOString() } : i < 8 ? { dueAt: "2027-02-01T00:00:00.000Z" } : {}) } })))
+    await put(HERE, { kind: "limit", text: "don't post photos of Theo's work", saidBy: "theo", secret: false }, "stated")
+    const p = await picture()
+    const lines = p.text.split("\n")
+    expect(p.text.length).toBeLessThan(2500)
+    expect([p.norms.length, p.promises.length]).toEqual([80, 20])
+
+    expect(lines.filter((l) => l.startsWith("Norm ("))).toHaveLength(4)
+    const norms = lines.find((l) => l.includes("more norms"))!
+    expect(norms).toBe(`76 more norms (6 strong, 20 likely, 50 faint): call impressions with room "${ROOM}".`)
+    expect(await listed(norms, "norm")).toEqual([[undefined, 80]])
+
+    const shown = lines.filter((l) => l.startsWith("You promised"))
+    expect(shown).toHaveLength(8)
+    expect(shown.every((l) => p.promises.some(({ id }) => l.includes(id)))).toBe(true)
+    const more = lines.find((l) => l.includes("more promises"))!
+    expect(more).toMatch(/^12 more promises, 4 of them due: call impressions with /)
+    const counts = await listed(more, "follow_up")
+    expect(counts.reduce((sum, [said]) => sum + said!, 0)).toBe(12)
+    expect(counts.reduce((sum, [, found]) => sum + found, 0)).toBe(20)
+  })
+
+  it("shows a faint norm someone said outright, and counts one you only think you saw", async () => {
+    await put(HERE, { kind: "norm", text: "Photos go in the album", strength: 0.2 }, "stated")
+    await put(HERE, { kind: "norm", text: "People are brief on Mondays" })
+    const { text } = await picture()
+    expect(text).toContain("Norm (faint, said outright: Photos go in the album)")
+    expect(text).not.toContain("brief on Mondays")
+    expect(text).toContain(`1 more norm (1 faint): call impressions with room "${ROOM}".`)
+  })
+
+  it("always shows a limit set for the room, however much else is known about it", async () => {
+    for (let i = 0; i < 5; i++) await put(HERE, { kind: "trait", text: `Loud on day ${i}`, strength: 0.95 }, "stated")
+    await put(HERE, { kind: "limit", text: "don't post photos of my work", saidBy: "theo", secret: false, strength: 0.5 }, "stated")
+    const { text } = await picture()
+    expect(text).toContain("don't post photos of my work")
+    expect(text.match(/Loud on day/g)).toHaveLength(4)
+  })
+
+  it("counts a promise due later or with no day, by whom it is for", async () => {
+    await put(HERE, { kind: "follow_up", text: "Book the kiln", saidBy: AGENT, dueAt: "2026-12-24T00:00:00.000Z" }, "stated")
+    await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT }, "stated")
+    const { text } = await picture()
+    expect(text).not.toContain("You promised")
+    expect(text).toContain(`2 more promises, none due within a day: call impressions with room "${ROOM}" (1) or person "theo" (1).`)
   })
 })

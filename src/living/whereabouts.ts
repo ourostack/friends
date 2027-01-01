@@ -159,8 +159,8 @@ function visible(item: { saidBy?: string }, subject: string, members: ReadonlySe
 
 /** "Who is where now", and every limit in its speaker's words. A person gets a line when something about where they
  * are can be said here; when the talk is physical, everyone does, an unknown as "isn't known; ask" so silence never
- * reads as "nobody's there". Someone whose whereabouts came from people not in the room is left out, so the line never
- * claims it isn't known. */
+ * reads as "nobody's there", and otherwise whoever has no known place is left out. Someone whose whereabouts came from
+ * people not in the room is left out either way, so the line never claims it isn't known. */
 export async function describeWhereabouts(living: LivingStore, people: readonly PersonWhereabouts[], names: (id: string) => Promise<string>, physical: boolean, now: Date): Promise<{ where: string[]; limits: string[] }> {
   const where: string[] = []
   const limits: string[] = []
@@ -168,12 +168,12 @@ export async function describeWhereabouts(living: LivingStore, people: readonly 
     const line = async (item: ImpressionView) => describeImpression(item, names, now, await zoneOf(living, { person: person.friendId }, item.saidBy))
     for (const limit of person.limits) limits.push(`About ${person.name}, ${await line(limit)}.`)
     const place = person.where ?? person.lastKnown
-    if (person.hidden || !(place || person.next || person.relations.length > 0 || physical)) continue
+    if (person.hidden || !(place || person.next || physical)) continue
     const parts: string[] = []
     const relations = await Promise.all(person.relations.map((item) => describeImpression({ ...item, with: undefined }, names, now)))
     const who = `${person.name}${relations.length > 0 ? `, ${relations.join("; ")}` : ""}`
     if (place) parts.push(await line(place))
-    else parts.push("where they are isn't known; ask")
+    else if (physical) parts.push("where they are isn't known; ask")
     if (person.next) parts.push(`next: ${await line(person.next)}`)
     if (person.deviceTimeZone) parts.push(`their phone says ${person.deviceTimeZone}`)
     if (person.clock) parts.push(`${describeClock(person.clock)} there`)
