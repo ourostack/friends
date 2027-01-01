@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.82",
+      "changes": [
+        "perceive's text says less about what isn't news. It no longer quotes the message being answered as owed, since the turn already has it; older ones keep their quote, and owed in the result keeps them all. What the agent thinks of the room shows when it is likely, strong, said outright or due within a day, and the rest is counted beside the norms, with the impressions call that lists it. About each person it shows the first sentence of three things (what is due within a day, what another agent works on and cares about, then the strongest) and counts what isn't shown in full with the call for each person. Norms and limits show whole, and members, roomImpressions and owed in the result are unchanged."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.81",
       "changes": [
         "Release preflight accepts a branch's new changelog entry after follow-up fixes. It still rejects releasable changes without a new entry, and release metadata tests allow version and wording updates without copied expectations."

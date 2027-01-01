@@ -411,6 +411,85 @@ describe("a picture that stays short", () => {
     expect(text.match(/Loud on day/g)).toHaveLength(4)
   })
 
+  it("counts what you only think of the room, and keeps what is likely, said outright or a limit", async () => {
+    for (let i = 0; i < 3; i++) await put(HERE, { kind: "trait", text: `Hums song ${i}` })
+    await put(HERE, { kind: "trait", text: "Works late", strength: 0.5 })
+    await put(HERE, { kind: "trait", text: "Likes the small kiln", strength: 0.2 }, "stated")
+    await put(HERE, { kind: "norm", text: "People are brief on Mondays" })
+    const p = await picture()
+    expect(p.text).not.toContain("Hums song")
+    expect(p.text).toContain("About the room (likely: Works late)")
+    expect(p.text).toContain("About the room (faint, said outright: Likes the small kiln)")
+    expect(p.text).toContain(`1 more norm (1 faint) and 3 more impressions (3 faint): call impressions with room "${ROOM}".`)
+    expect(p.roomImpressions).toHaveLength(4)
+  })
+
+  it("says the strongest three things about a person in a sentence each, and counts the rest", async () => {
+    const known = [["Throws big bowls. Fires them twice.", 0.9], ["Met Dr. Ng at St. Ives in May", 0.8], ["Likes ash glaze! Hates lustre", 0.7], ["Hums", 0.3], ["Early riser", 0.25]] as const
+    for (const [text, strength] of known) await put(THEO, { kind: "trait", text, strength })
+    const p = await picture()
+    const line = p.text.split("\n").find((l) => l.startsWith("Theo"))!
+    expect(line).toMatch(/Throws big bowls\.…; \w+: Met Dr\. Ng at St\. Ives in May; \w+: Likes ash glaze!…$/)
+    const more = p.text.split("\n").find((l) => l.includes("not shown in full"))!
+    expect(more).toBe(`4 things about people not shown in full: call impressions with person "theo" (4).`)
+    expect(await listed(more, "trait")).toEqual([[4, 5]])
+    expect(p.members.find((m) => m.friendId === "theo")!.impressions.map((i) => i.text)).toEqual(known.slice(0, 4).map(([text]) => text))
+  })
+
+  it.each([
+    ["Moved to Berlin. Works at GitHub", "Moved to Berlin."],
+    ["Born in 1990. Plays the cello", "Born in 1990."],
+    ["Prefers email (not chat). Hates calls", "Prefers email (not chat)."],
+    ["매일 커피를 마신다. 차는 싫어한다", "매일 커피를 마신다."],
+    ["毎朝走る。夜は休む", "毎朝走る。"],
+    ["え！？嘘。", "え！？"],
+    ["चाय पसंद है। कॉफी नहीं", "चाय पसंद है।"],
+    ["likes ash glaze. hates lustre", "likes ash glaze."],
+    ["Said \"come early.\" Then left", "Said \"come early.\""],
+    ["Likes lists\nand tables", "Likes lists"],
+  ])("shows one sentence of %j", async (text, first) => {
+    await put(THEO, { kind: "trait", text })
+    expect((await picture()).text).toContain(`: ${first}…\n1 thing about people not shown in full: `)
+  })
+
+  it.each([
+    "Likes being asked \"how are you?\" only after noon", "Lives at no. 5 Elm Street", "Uses Yahoo! for mail", "Likes being asked \"how are you?\" (only after noon)", "「元気？」と聞かれるのが好き", "Free from Jan. 5 to Jan. 9", "Call her on ext. 12 after noon", "Likes tea... but only iced", "Eats meat excl. pork", "Works in the sales dept. but not on Fridays", "Needs 3 hrs. notice unless it's urgent", "Happy to get calls... (not before noon)", "Happy to get calls... - not before noon", "Says \"come early.\" (not before nine)", "Loves calls! 😊 but not before noon", "電話は大歓迎！（夜はだめ）", "Says \"come early.\" and means it", "Works at Acme Inc. in Cork", "Lives at 12 Oak Ave. with Ana", "Free on Tues. after noon", "Needs min. 3 days notice", "Lives in apt. 4 upstairs", "Asks \"ready?\" 5 times a day", "\"元気？\"と聞かれるのが好き", "Met Dr. Ng and J. Park at St. Ives", "1. Theo first",
+  ])("never cuts one sentence: %j", async (text) => {
+    await put(THEO, { kind: "trait", text })
+    const p = await picture()
+    expect(p.text).toContain(`: ${text}`)
+    expect(p.text).not.toContain("not shown in full")
+  })
+
+  it("keeps a norm about a person whole", async () => {
+    await put(THEO, { kind: "norm", text: "Write in the morning. Never on Sundays." }, "stated")
+    expect((await picture()).text).toContain("Write in the morning. Never on Sundays.")
+  })
+
+  it("keeps a limit whole beside a person's other impressions", async () => {
+    const words = "don't ring me before ten. Or after nine. I mean it"
+    for (let i = 0; i < 4; i++) await put(THEO, { kind: "trait", text: `Fact ${i}`, strength: 0.95 })
+    await put(THEO, { kind: "limit", text: words, saidBy: "theo", secret: false }, "stated")
+    expect((await picture()).text).toContain(words)
+  })
+
+  // Ari 2026-12-31: about 20k tokens in all before a person's first word; this is a busy 1:1's share; guess.
+  it("keeps a busy 1:1 with long messages and notes under 700 characters", async () => {
+    const long = (what: string) => `${what} is how it went the last few times the kiln was lit. `.repeat(3).trim()
+    await observe(friends, living, { room: { id: "r:busy", kind: "direct" }, now: T0, events: [{ type: "message", from: "theo", text: `${long("Glazing")} Can you check the cones?`, at: T0.toISOString() }] })
+    for (let i = 0; i < 3; i++) await put({ room: "r:busy" }, { kind: "trait", text: long(`Evening ${i}`) })
+    for (let i = 0; i < 6; i++) await put(THEO, { kind: "trait", text: long(`Habit ${i}`), strength: 0.9 })
+    const p = await perceive(friends, living, { room: "r:busy", self: "Fern", now: T0 })
+    if (!p.ok) throw new Error(p.message)
+    expect(p.text.length).toBeLessThan(700)
+  })
+
+  it("shows what is due within a day about someone before what is stronger", async () => {
+    for (let i = 0; i < 4; i++) await put(THEO, { kind: "trait", text: `Fact ${i}`, strength: 0.95 })
+    await put(THEO, { kind: "follow_up", text: "ask how the glaze test went", dueAt: T0.toISOString(), strength: 0.3 })
+    expect((await picture()).text).toMatch(/^Theo.*?: \w+: ask how the glaze test went \(/m)
+  })
+
   it("counts a promise once when the room knows someone by two handles", async () => {
     await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT }, "stated")
     await living.updateRoom(ROOM, (room) => ({ ...room!, observations: [{ ...room!.observations[0], id: "o0", from: "Theo" }, ...room!.observations] }))
