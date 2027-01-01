@@ -411,11 +411,20 @@ describe("a picture that stays short", () => {
     expect(text.match(/Loud on day/g)).toHaveLength(4)
   })
 
+  it("counts a promise once when the room knows someone by two handles", async () => {
+    await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT }, "stated")
+    await living.updateRoom(ROOM, (room) => ({ ...room!, observations: [{ ...room!.observations[0], id: "o0", from: "Theo" }, ...room!.observations] }))
+    const p = await picture()
+    expect(p.members.filter((m) => m.friendId === "theo")).toHaveLength(2)
+    expect(p.promises).toHaveLength(1)
+    expect(p.text).toContain(`1 more promise, none due within a day: call impressions with person "theo" (1).`)
+  })
+
   it("counts a promise due later or with no day, by whom it is for", async () => {
     await put(HERE, { kind: "follow_up", text: "Book the kiln", saidBy: AGENT, dueAt: "2026-12-24T00:00:00.000Z" }, "stated")
     await put(THEO, { kind: "follow_up", text: "Find his bowl", saidBy: AGENT }, "stated")
     const { text } = await picture()
     expect(text).not.toContain("You promised")
-    expect(text).toContain(`2 more promises, none due within a day: call impressions with room "${ROOM}" (1) or person "theo" (1).`)
+    expect(text).toContain(`2 more promises, none due within a day: call impressions with room "${ROOM}" (1) and person "theo" (1).`)
   })
 })

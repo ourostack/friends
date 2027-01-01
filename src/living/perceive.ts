@@ -120,7 +120,7 @@ export async function perceive(
   const observations = log?.observations ?? []
 
   const members: PerceivedMember[] = []
-  const promises: (PerceivedPromise & { zone?: string; about: string })[] = []
+  let promises: (PerceivedPromise & { zone?: string; about: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
   // saying that whoever holds the handle now has been quiet.
   const wroteByHandle = new Set<PartyRef>()
@@ -135,7 +135,7 @@ export async function perceive(
       ? clockOf({ timeZone: rhythm.timeZone, basis: rhythm.timeZoneBasis!, now })
       : undefined
     const name = friend?.name ?? member?.displayName ?? member?.externalId ?? party
-    promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone, about: `person "${friend!.id}"` })))
+    promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone, about: `person ${JSON.stringify(friend!.id)}` })))
     members.push({
       party,
       name,
@@ -162,7 +162,9 @@ export async function perceive(
   const landing = agentLanding(observations, input.self, log?.kind)
   const roomClock = clockForRoom(log?.timeZone, members, observations, now)
   const room = { id: roomId, ...(log?.name ? { name: log.name } : {}), kind: log?.kind ?? "group", ...(roomClock ? { clock: roomClock } : {}) }
-  promises.push(...roomViews.filter(promised).map((v) => ({ ...brief(v), to: room.kind === "group" ? "this room" : room.name ?? "this chat", zone: roomClock?.timeZone, about: `room "${roomId}"` })))
+  promises.push(...roomViews.filter(promised).map((v) => ({ ...brief(v), to: room.kind === "group" ? "this room" : room.name ?? "this chat", zone: roomClock?.timeZone, about: `room ${JSON.stringify(roomId)}` })))
+  // Someone the room knows by two handles is there twice, with the same promises.
+  promises = [...new Map(promises.map((promise) => [promise.id, promise])).values()]
   promises.sort((a, b) => (a.dueAt ?? "\uffff").localeCompare(b.dueAt ?? "\uffff"))
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
@@ -185,7 +187,7 @@ export async function perceive(
   const moreNorms = norms.filter((norm) => !shownNorms.includes(norm))
   if (moreNorms.length > 0) {
     const bands = tally(moreNorms.map((norm) => norm.band)).map(([band, n]) => `${n} ${band}`)
-    text.push(`${count(moreNorms.length, "more norm")} (${bands.join(", ")}): call impressions with room "${roomId}".`)
+    text.push(`${count(moreNorms.length, "more norm")} (${bands.join(", ")}): call impressions with room ${JSON.stringify(roomId)}.`)
   }
   for (const item of roomImpressions) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
   const duePromises = promises.filter(soon)
@@ -198,7 +200,7 @@ export async function perceive(
   if (morePromises.length > 0) {
     const due = duePromises.length - shownPromises.length
     const calls = tally(morePromises.map(({ about }) => about)).map(([about, n]) => `${about} (${n})`)
-    text.push(`${count(morePromises.length, "more promise")}, ${due > 0 ? `${due} of them due` : "none due within a day"}: call impressions with ${calls.join(" or ")}.`)
+    text.push(`${count(morePromises.length, "more promise")}, ${due > 0 ? `${due} of them due` : "none due within a day"}: call impressions with ${calls.join(" and ")}.`)
   }
   const nowLine = describeNow(current, nameOf, now, room.kind)
   if (nowLine) text.push(nowLine)
