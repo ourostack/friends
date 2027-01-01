@@ -888,7 +888,7 @@ describe("what rested on something temporary ends with it (#1059)", () => {
   const shown = async () => {
     const r = await perceive(friends, living, { room: ROOM, now: later })
     if (!r.ok) throw new Error(r.message)
-    return r.text
+    return [r.text, ...r.norms.map((item) => item.text)].join("\n")
   }
 
   it("ends everything that rested on it at once, keeps the rest, and shows only what still holds", async () => {

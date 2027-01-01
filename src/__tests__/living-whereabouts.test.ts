@@ -159,7 +159,7 @@ describe("the stopped heater: who can physically get to it", () => {
     await correctImpression(friends, living, { about: { person: "theo" }, kind: "whereabouts", text: "in Dublin", from: "2027-01-10", until: "2027-01-14", askedBy: "theo", now: NOW })
     await say(DM, "direct", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
     const p = await picture(DM)
-    expect(p.text).toContain("- Theo: where they are isn't known; ask; next: in Dublin, Jan 10 to Jan 14 (Theo said, just now).")
+    expect(p.text).toContain("- Theo: next: in Dublin, Jan 10 to Jan 14 (Theo said, just now).")
     await correctImpression(friends, living, { about: { person: "theo" }, kind: "whereabouts", text: "in Cork", from: "2027-01-05", askedBy: "theo", now: NOW })
     expect((await picture(DM)).text).toContain("next: in Cork, from Jan 5 (Theo said, just now).")
     await living.updateImpressions({ person: "theo" }, (list) => list.filter((i) => i.text !== "in Cork"))
@@ -214,6 +214,19 @@ describe("who is where: when it shows, and to whom", () => {
     await correctImpression(friends, living, { about: { person: "walt" }, kind: "relation", with: "juno", text: "Juno's dad", now: NOW })
     await say("imessage:juno", "direct", [{ type: "message", from: "juno", text: "hi", at: NOW.toISOString() }])
     expect((await picture("imessage:juno")).whereabouts.map((w) => w.name)).toEqual(["Juno", "Walt"])
+  })
+
+  it("leaves out whoever's place isn't known until the talk turns physical", async () => {
+    await seedFamily()
+    await correctImpression(friends, living, { about: { person: "walt" }, kind: "relation", with: "theo", text: "Theo's dad", askedBy: "theo", now: NOW })
+    await say(DM, "direct", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
+    const { text } = await picture(DM)
+    expect(text).toContain("- Theo")
+    expect(text).not.toContain("isn't known")
+    expect(text).not.toContain("- Walt")
+    expect(text).toContain(`"don't call Vera at work"`)
+    await say(DM, "direct", [{ type: "message", from: "theo", text: "can you drop off the ladder?", at: after(NOW, 0.01).toISOString() }])
+    expect((await picture(DM, after(NOW, 0.02))).text).toMatch(/- Walt.*: where they are isn't known; ask/)
   })
 
   it("works with a store that can't list everyone: no one is found by name", async () => {
