@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.81",
+      "changes": [
+        "Release preflight accepts a branch's new changelog entry after follow-up fixes. It still rejects releasable changes without a new entry, and release metadata tests allow version and wording updates without copied expectations."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.80",
       "changes": [
         "perceive quotes each room limit with who set it and its span, and roomImpressions retains saidBy, validFrom and validUntil. Room limits preserve named days and show timestamped spans in the room's local date and time, including midnight. A limit announced ahead of time, for a person or room, shows as next with holds later until it starts; expired limits stay out (#1132). The new named-day fields update the record format, so this release requires Ouro v2.0.874 or later."

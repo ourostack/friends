@@ -852,6 +852,17 @@ transport-free) (plus the `A2ATransport`, `DidResolution`, `SealedEnvelope`, `St
 `ReachabilityPlan`, `FriendsAgentCard`, `DidKeyIdentity`, `DidDocument` types). The transports
 (direct A2A / relay / git op) are injected by the host — this module does no network or git itself.
 
+## Contributing releases
+
+For releasable `src/` or `scripts/` changes, add a release entry and check it before pushing:
+
+```bash
+npm run release:bump -- --version <next-version> --change "Describe this release."
+npm run release:preflight -- --base-ref origin/main
+```
+
+The current version's entry must be first in `changelog.json`, contain non-blank descriptions, and be new since the branch's merge base. Later implementation fixes and wording changes keep that entry valid. A version already documented at the base needs a new version, even if its npm publication is still pending.
+
 ## License
 
 [Apache-2.0](./LICENSE)

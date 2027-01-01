@@ -32,6 +32,13 @@ function validateChangelog(version, changelog) {
     }
   }
 
+  if (entry.changes.some((change) => typeof change !== "string" || change.trim() === "")) {
+    return {
+      ok: false,
+      error: `changelog entry for version ${version} must contain only non-empty change descriptions.`,
+    }
+  }
+
   return { ok: true }
 }
 
