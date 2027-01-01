@@ -30,7 +30,7 @@ export interface ImpressionView {
   kind: ImpressionKind
   text: string
   topic?: string
-  /** Whether it holds, when a topic was asked about. */
+  /** Whether it holds, when a topic was asked about, or a limit starts later. */
   holds?: Holds
   basis: ImpressionBasis
   band: StrengthBand
@@ -107,6 +107,7 @@ export function view(impression: Impression, now: Date, zone?: string): Impressi
     version: versionOf(impression),
     kind: impression.kind,
     text: impression.text,
+    ...(impression.kind === "limit" && upcoming(impression, now) ? { holds: "later" as const } : {}),
     ...pick(impression, ["topic"]),
     // A plan is the agent's idea, whoever's words it came from. Older versions saved some as said outright.
     basis: impression.kind === "follow_up" && !promised(impression) ? "inferred" : impression.basis,
@@ -144,7 +145,7 @@ function holds(item: ImpressionView, now: Date): Holds {
   return item.validUntil || item.source === "shared_location" || isTransit(item) ? "for_now" : "always"
 }
 
-/** Live impressions about a subject, strongest first: faded ones and done follow-ups are left out. Stated
+/** Live impressions about a subject, strongest first: future limits stay; faded ones and done follow-ups are left out. Stated
  * relationship preferences already on the friend record appear as stated lines, so there is one picture.
  * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
 export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
@@ -153,7 +154,7 @@ export async function liveImpressions(friends: FriendStore, living: LivingStore,
   const views = saved
     .filter((impression) => !impression.doneAt && !lapsed(impression, now))
     .map((impression) => view(impression, now, zone))
-    .filter((item) => item.band !== "faded" || (outside && (upcoming(item, now) || ranOut(item, now))))
+    .filter((item) => item.band !== "faded" || (item.kind === "limit" && upcoming(item, now)) || (outside && (upcoming(item, now) || ranOut(item, now))))
   if ("person" in subject) {
     const friend = await friends.get(subject.person)
     for (const [key, preference] of Object.entries(friend?.relationshipPolicy?.preferences ?? {})) {
@@ -627,19 +628,21 @@ export function ago(seconds: number): string {
 }
 
 /** One impression as a line: what, its span, and who said it when; where someone is says how long ago for the first
- * day, and reads as last known once they have likely moved on. A limit is always the quote, never a conclusion. */
-export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string): Promise<string> {
+ * day, and reads as last known once they have likely moved on. A limit is always the quote, never a conclusion.
+ * `time` keeps clock times in a room limit's span; whole days keep their day-only wording. */
+export async function describeImpression(item: ImpressionView, names: (id: string) => Promise<string>, now: Date, zone?: string, spanPrecision: "day" | "time" = "day"): Promise<string> {
   // Everything said here was said outright: by someone, or to you directly.
   const said = item.saidBy ? `${await names(item.saidBy)} said` : "said outright"
   const age = secondsSince(item.lastConfirmedAt, now)
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
-  const last = item.validUntil && (ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
+  const from = item.validFrom && (spanPrecision === "time" ? spanDate(item.validFrom, zone, false) : shortDate(item.validFrom))
+  const last = item.validUntil && (spanPrecision === "time" ? spanDate(item.validUntil, zone, true) : ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
   const span =
-    item.validFrom && last ? `, ${shortDate(item.validFrom)} to ${last}`
+    from && last ? `, ${from} to ${last}`
     : last ? `, until ${last}`
-    : item.validFrom ? `, from ${shortDate(item.validFrom)}`
+    : from ? `, from ${from}`
     : ""
   // "Don't do it again" doesn't say what it is about.
   const unsaid = item.topic && !onTopic({ text: item.text }, item.topic) ? ` on ${item.topic}` : ""
@@ -647,6 +650,16 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   if (item.kind === "relation") return `${item.text}${item.with ? ` (with ${await names(item.with)})` : ""} (${by})`
   if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${when}`
   return `${item.text}${span} (${by})`
+}
+
+function spanDate(at: string, zone = "UTC", end: boolean): string {
+  if (!end && at.endsWith("T00:00:00.000Z")) return shortDate(at)
+  const date = new Date(at)
+  const previous = new Date(date.getTime() - 1)
+  if (end && dayIn(date, zone) !== dayIn(previous, zone)) return shortDate(dayIn(previous, zone))
+  const day = date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone })
+  const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...(date.getUTCSeconds() ? { second: "2-digit" as const } : {}), timeZone: zone }).toLowerCase().replace(/\s/g, "")
+  return `${day} at ${time} ${zone}`
 }
 
 async function correctClock(living: LivingStore, about: Subject, text: string, now: Date): Promise<CorrectResult> {

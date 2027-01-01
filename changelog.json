@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.80",
+      "changes": [
+        "perceive quotes each room limit with who set it and its span, and roomImpressions retains saidBy, validFrom and validUntil. A limit announced ahead of time, for a person or room, shows as next with holds later until it starts; expired limits stay out (#1132)."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.79",
       "changes": [
         "perceive's text no longer grows with every norm and promise. It shows the four norms that matter most now (those that come round within a day, then the strongest that are strong or were said outright) and up to eight promises due within a day or overdue, each with when it is due, and counts the rest in one line each with the impressions call that lists them. norms and promises in the result still hold every one.",
