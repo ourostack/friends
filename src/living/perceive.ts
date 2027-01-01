@@ -193,8 +193,7 @@ export async function perceive(
   const duePromises = promises.filter(soon)
   const shownPromises = duePromises.slice(0, DUE_SHOWN)
   for (const { id, to, text: what, zone, ...item } of shownPromises) {
-    const due = describeDue(item, now, zone)
-    text.push(`You promised ${to}${due ? ` (${due})` : ""}: ${what} (observe followed_up with impressionId ${id} when done)`)
+    text.push(`You promised ${to} (${describeDue(item, now, zone)}): ${what} (observe followed_up with impressionId ${id} when done)`)
   }
   const morePromises = promises.filter((promise) => !shownPromises.includes(promise))
   if (morePromises.length > 0) {
