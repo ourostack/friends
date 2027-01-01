@@ -783,7 +783,9 @@
           "text": "string",
           "topic?": "string",
           "validFrom?": "string",
+          "validFromDay?": "string",
           "validUntil?": "string",
+          "validUntilDay?": "string",
           "with?": "string"
         },
         {

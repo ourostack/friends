@@ -14,7 +14,7 @@ import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
-import { ago, describeDue, nameLookup, promised, secondsSince } from "./impressions"
+import { ago, describeDue, describeImpression, nameLookup, promised, secondsSince, zoneOf } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
 import { busyZone, roomParties, sharedZone } from "./room-clock"
@@ -38,6 +38,12 @@ export interface PerceivedImpression {
   /** When a follow-up is due, or something that repeats next happens. */
   dueAt?: string
   everyDays?: number
+  /** On a limit, who set it and the span it applies to. */
+  saidBy?: PartyRef
+  validFrom?: string
+  validUntil?: string
+  /** A limit announced ahead of time; its current strength is still zero. */
+  holds?: "later"
 }
 
 /** Something you said you would do, for this room or someone in it. */
@@ -96,10 +102,20 @@ export interface PerceiveInput {
 }
 
 function brief(view: ImpressionView): PerceivedImpression {
-  return { id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text, ...(view.dueAt ? { dueAt: view.dueAt } : {}), ...(view.everyDays ? { everyDays: view.everyDays } : {}) }
+  return {
+    id: view.id, version: view.version, band: view.band, basis: view.basis, kind: view.kind, text: view.text,
+    ...(view.dueAt ? { dueAt: view.dueAt } : {}),
+    ...(view.everyDays ? { everyDays: view.everyDays } : {}),
+    ...(view.kind === "limit" ? {
+      ...(view.saidBy ? { saidBy: view.saidBy } : {}),
+      ...(view.validFrom ? { validFrom: view.validFrom } : {}),
+      ...(view.validUntil ? { validUntil: view.validUntil } : {}),
+      ...(view.holds === "later" ? { holds: view.holds } : {}),
+    } : {}),
+  }
 }
 
-function line(item: PerceivedImpression, now: Date, zone?: string): string {
+function line(item: Pick<ImpressionView, "kind" | "band" | "basis" | "text" | "dueAt" | "everyDays">, now: Date, zone?: string): string {
   const due = describeDue(item, now, zone)
   return `${item.band}${item.basis === "stated" ? ", said outright" : ""}: ${WORLD[item.kind] ?? ""}${item.text}${due ? ` (${due})` : ""}`
 }
@@ -156,7 +172,8 @@ export async function perceive(
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
   const otherViews = roomViews.filter((v) => v.kind !== "norm" && v.kind !== "limit" && !promised(v)).slice(0, SHOWN)
-  const roomImpressions = [...roomViews.filter((v) => v.kind === "limit"), ...otherViews].map(brief)
+  const roomDetails = [...roomViews.filter((v) => v.kind === "limit"), ...otherViews]
+  const roomImpressions = roomDetails.map(brief)
   const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
   const landing = agentLanding(observations, input.self, log?.kind)
@@ -169,7 +186,8 @@ export async function perceive(
 
   const around = await whereaboutsAround(friends, living, { memberIds: members.flatMap((m) => (m.friendId ? [m.friendId] : [])), observations, now, direct: room.kind === "direct", ...(log?.roster ? { rosterRoom: roomId } : {}) })
   const physical = touchesPhysical(observations)
-  const said = await describeWhereabouts(living, around, await nameLookup(friends), physical, now)
+  const names = await nameLookup(friends)
+  const said = await describeWhereabouts(living, around, names, physical, now)
 
   const text: string[] = []
   text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}${log?.roster ? "" : " known from messages or links, membership is unknown"}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. People concerned can ask to see impressions.`)
@@ -189,7 +207,12 @@ export async function perceive(
     const bands = tally(moreNorms.map((norm) => norm.band)).map(([band, n]) => `${n} ${band}`)
     text.push(`${count(moreNorms.length, "more norm")} (${bands.join(", ")}): call impressions with room ${JSON.stringify(roomId)}.`)
   }
-  for (const item of roomImpressions) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  for (const item of roomDetails) {
+    if (item.kind === "limit") {
+      const zone = roomClock?.timeZone ?? await zoneOf(living, { room: roomId }, item.saidBy)
+      text.push(`About the room, ${item.saidBy ? "" : "setter unknown; "}${item.holds === "later" ? "next: " : ""}${await describeImpression(item, names, now, zone, "time")}.`)
+    } else text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  }
   const duePromises = promises.filter(soon)
   const shownPromises = duePromises.slice(0, DUE_SHOWN)
   for (const { id, to, text: what, zone, ...item } of shownPromises) {
