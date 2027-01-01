@@ -21,6 +21,8 @@ import { busyZone, roomParties, sharedZone } from "./room-clock"
 
 /** Impressions, and apart from them norms, shown per person or room; the rest are a call to `impressions` away. */
 const SHOWN = 4
+/** Things about each person in the text, a sentence each. Ari 2026-12-31: about 20k tokens in all before a person's first word; this is the picture's share; guess. */
+const TOLD = 3
 /** Promises due within a day that are shown; the rest are counted. */
 const DUE_SHOWN = 8
 const DAY_MS = 86_400_000
@@ -135,7 +137,10 @@ export async function perceive(
   }
   const observations = log?.observations ?? []
 
+  const soon = ({ dueAt }: { dueAt?: string }) => dueAt !== undefined && Date.parse(dueAt) <= now.getTime() + DAY_MS
   const members: PerceivedMember[] = []
+  const about = new Map<PerceivedMember, string>()
+  const untold = new Map<string, number>()
   let promises: (PerceivedPromise & { zone?: string; about: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
   // saying that whoever holds the handle now has been quiet.
@@ -152,15 +157,21 @@ export async function perceive(
       : undefined
     const name = friend?.name ?? member?.displayName ?? member?.externalId ?? party
     promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone, about: `person ${JSON.stringify(friend!.id)}` })))
-    members.push({
+    const known = views.filter((v) => !promised(v))
+    const shown = [...known.filter(soon), ...known.filter((v) => !soon(v))].slice(0, TOLD)
+    const left = known.length - shown.filter((v) => told(v) === v.text).length
+    if (left > 0) untold.set(friend!.id, left)
+    const entry: PerceivedMember = {
       party,
       name,
       ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
       ...(!friend && member ? { trust: "stranger" as const, kind: member.kind ?? (member.provider === "a2a-agent" ? "agent" : "human") } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
-      impressions: views.filter((v) => !promised(v)).slice(0, SHOWN).map(brief),
-    })
+      impressions: known.slice(0, SHOWN).map(brief),
+    }
+    members.push(entry)
+    about.set(entry, shown.map((v) => line({ ...v, text: told(v) }, now, clock?.timeZone)).join("; "))
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
   const namesByParty = new Map<string, string>(members.map((m) => [m.party, m.name]))
@@ -171,9 +182,9 @@ export async function perceive(
 
   const roomViews = await liveImpressions(friends, living, { room: roomId }, now)
   const norms = roomViews.filter((v) => v.kind === "norm").map(brief)
-  const otherViews = roomViews.filter((v) => v.kind !== "norm" && v.kind !== "limit" && !promised(v)).slice(0, SHOWN)
-  const roomDetails = [...roomViews.filter((v) => v.kind === "limit"), ...otherViews]
-  const roomImpressions = roomDetails.map(brief)
+  const otherViews = roomViews.filter((v) => v.kind !== "norm" && v.kind !== "limit" && !promised(v))
+  const roomLimits = roomViews.filter((v) => v.kind === "limit")
+  const roomImpressions = [...roomLimits, ...otherViews.slice(0, SHOWN)].map(brief)
   const current = turn(observations, input.self, log?.kind, now)
   const pace = tempo(observations, now)
   const landing = agentLanding(observations, input.self, log?.kind)
@@ -197,22 +208,19 @@ export async function perceive(
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
-  const soon = ({ dueAt }: PerceivedImpression) => dueAt !== undefined && Date.parse(dueAt) <= now.getTime() + DAY_MS
   const comingUp = norms.filter((norm) => norm.everyDays && soon(norm))
   const settled = norms.filter((norm) => !comingUp.includes(norm) && (norm.band === "strong" || norm.basis === "stated"))
   const shownNorms = [...comingUp, ...settled].slice(0, SHOWN)
   for (const norm of shownNorms) text.push(`Norm (${line(norm, now, roomClock?.timeZone)})`)
   const moreNorms = norms.filter((norm) => !shownNorms.includes(norm))
-  if (moreNorms.length > 0) {
-    const bands = tally(moreNorms.map((norm) => norm.band)).map(([band, n]) => `${n} ${band}`)
-    text.push(`${count(moreNorms.length, "more norm")} (${bands.join(", ")}): call impressions with room ${JSON.stringify(roomId)}.`)
+  for (const item of roomLimits) {
+    const zone = roomClock?.timeZone ?? await zoneOf(living, { room: roomId }, item.saidBy)
+    text.push(`About the room, ${item.saidBy ? "" : "setter unknown; "}${item.holds === "later" ? "next: " : ""}${await describeImpression(item, names, now, zone, "time")}.`)
   }
-  for (const item of roomDetails) {
-    if (item.kind === "limit") {
-      const zone = roomClock?.timeZone ?? await zoneOf(living, { room: roomId }, item.saidBy)
-      text.push(`About the room, ${item.saidBy ? "" : "setter unknown; "}${item.holds === "later" ? "next: " : ""}${await describeImpression(item, names, now, zone, "time")}.`)
-    } else text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
-  }
+  const shownOther = otherViews.filter((v) => v.band !== "faint" || v.basis === "stated" || soon(v)).slice(0, SHOWN)
+  for (const item of shownOther) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  const more = [countMore("norm", moreNorms), countMore("impression", otherViews.filter((v) => !shownOther.includes(v)))].filter((part) => part !== "")
+  if (more.length > 0) text.push(`${more.join(" and ")}: call impressions with room ${JSON.stringify(roomId)}.`)
   const duePromises = promises.filter(soon)
   const shownPromises = duePromises.slice(0, DUE_SHOWN)
   for (const { id, to, text: what, zone, ...item } of shownPromises) {
@@ -224,12 +232,16 @@ export async function perceive(
     const calls = tally(morePromises.map(({ about }) => about)).map(([about, n]) => `${about} (${n})`)
     text.push(`${count(morePromises.length, "more promise")}, ${due > 0 ? `${due} of them due` : "none due within a day"}: call impressions with ${calls.join(" and ")}.`)
   }
-  const nowLine = describeNow(current, nameOf, now, room.kind)
+  const nowLine = describeNow(current, nameOf, now, room.kind, observations.filter((o) => o.type === "message").at(-1)?.id)
   if (nowLine) text.push(nowLine)
   for (const member of members) {
-    const about = member.impressions.map((item) => line(item, now, member.clock?.timeZone)).join("; ")
+    const known = about.get(member)
     const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
-    text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${about ? `: ${about}` : ""}`)
+    text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${known ? `: ${known}` : ""}`)
+  }
+  if (untold.size > 0) {
+    const calls = [...untold].map(([id, n]) => `person ${JSON.stringify(id)} (${n})`)
+    text.push(`${count([...untold.values()].reduce((sum, n) => sum + n, 0), "thing")} about people not shown in full: call impressions with ${calls.join(" and ")}.`)
   }
 
   if (said.where.length > 0) text.push("Who is where now (for anything physical):", ...said.where)
@@ -261,15 +273,15 @@ export async function perceive(
   }
 }
 
-/** The "Now:" line: what just happened and what to do about it. Every case ends in an action. */
-function describeNow(current: Turn, nameOf: (party: string) => string, now: Date, kind: RoomKind): string | undefined {
+/** The "Now:" line: what just happened and what to do about it. Every case ends in an action. The newest message isn't quoted, because the turn has it. */
+function describeNow(current: Turn, nameOf: (party: string) => string, now: Date, kind: RoomKind, newest?: string): string | undefined {
   const speak = current.speak
   if (!speak) return undefined
   const speaker = nameOf(current.lastSpeaker!)
   const to = current.addressedTo.filter((party) => party !== AGENT).map(nameOf)
   switch (speak.verdict) {
     case "answer": {
-      const owed = current.owed.map((o) => `${nameOf(o.from)} ${o.text?.includes("?") ? "asked" : "wrote to"} you ${ago(secondsSince(o.at, now))}${o.text?.trim() ? ` ("${o.text}")` : ""}`)
+      const owed = current.owed.map((o) => `${nameOf(o.from)} ${o.text?.includes("?") ? "asked" : "wrote to"} you ${ago(secondsSince(o.at, now))}${o.id !== newest && o.text?.trim() ? ` ("${o.text}")` : ""}`)
       return `Now: owed by you: ${owed.join("; ")}. Answer, or rest with a reason.`
     }
     case "wait":
@@ -292,6 +304,26 @@ function describeNow(current: Turn, nameOf: (party: string) => string, now: Date
 
 /** "1 message", "2 messages", "1 person", "3 people". */
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+
+/** "3 more norms (1 strong, 2 faint)", or nothing. */
+function countMore(one: string, items: readonly Pick<ImpressionView, "band">[]): string {
+  if (items.length === 0) return ""
+  return `${count(items.length, `more ${one}`)} (${tally(items.map(({ band }) => band)).map(([band, n]) => `${n} ${band}`).join(", ")})`
+}
+
+/** A full stop after one of these, or after a number that starts a list, doesn't end a sentence. */
+const SHORT_FORM = /(?:^\d+|(?<![\p{L}\p{N}])(?:\p{L}|dr|mrs?|ms|st|prof|gen|rev|jr|sr|mt|vs|etc|approx|no|ext|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thurs?|fri|sat|sun|hrs?|mins?|max|incl|excl|dept|apt|ave|rd|inc|ltd|co))$/iu
+
+/** What the text says of an impression: its first sentence, marked when there is more. A norm is always whole. */
+function told({ kind, text }: Pick<ImpressionView, "kind" | "text">): string {
+  if (kind === "norm") return text
+  const all = text.trim()
+  for (const end of all.matchAll(/(?<!\.)\.(?=\s+\p{Ll})|\.["'”’)\]]*(?=\s+[^\s\p{Ll}\p{P}\p{S}])|[!?]["'”’)\]]*(?=\s+[^\s\p{Ll}\p{N}\p{P}\p{S}])|[。！？।](?!["'”’」』（）。！？।])(?=.)|(?=\n)/gsu)) {
+    if (end[0].startsWith(".") && SHORT_FORM.test(all.slice(0, end.index))) continue
+    return `${all.slice(0, end.index)}${end[0]}…`
+  }
+  return text
+}
 
 /** How many there are of each, in the order first met. */
 function tally(items: readonly string[]): [string, number][] {

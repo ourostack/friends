@@ -612,7 +612,7 @@ describe("perceive", () => {
     expect(p.now).toMatchObject({ yourTurn: true, addressing: "you", speak: { verdict: "answer" } })
     expect(p.room.clock).toMatchObject({ timeZone: "America/Los_Angeles" })
     expect(p.text).toContain("Norm (strong, said outright: here you're a regular participant")
-    expect(p.text).toContain("Now: owed by you: Theo wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago (\"who are you?\"). Answer, or rest with a reason.")
+    expect(p.text).toContain("Now: owed by you: Theo wrote to you 2m ago (\"hey\"); imessage-handle:+1stranger asked you 1m ago. Answer, or rest with a reason.")
     expect(p.text).toContain("Theo (family), 8:03am Sun: strong, said outright: short replies; faint: may be tired this week")
     expect(p.text).toContain("8:03am Sun there")
     expect(p.text).toContain("Juno (acquaintance)")
@@ -824,7 +824,7 @@ describe("perceive: the rest of the picture", () => {
     expect(ignored.text).toContain("2 of your recent messages got no direct reply.")
     expect(ignored.text).toContain("Now: Theo spoke to the room, and your recent messages have had no direct reply. Speak less until someone brings you in.")
 
-    expect((await picture("r:now", [{ from: "theo", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Theo asked you just now ("Slugger?").')
+    expect((await picture("r:now", [{ from: "theo", text: "Slugger?" }], 0)).text).toContain('Now: owed by you: Theo asked you just now. Answer')
     expect((await picture("r:hours", [{ from: "theo", text: "Slugger, ping" }], 150)).text).toContain("Theo wrote to you 2h30m ago")
     expect((await picture("r:days", [{ from: "theo", text: "Slugger, ping" }], 60 * 50)).text).toContain("Theo wrote to you 2d ago")
   })
@@ -880,7 +880,7 @@ describe("perceive: another agent", () => {
     await add("works_on", "the v2 engine", "inferred")
     await add("matters", "that agents keep their word", "inferred")
     const line = (await meet(1)).split("\n").find((l) => l.startsWith("Ouroboros ("))!
-    expect(line).toMatch(/^Ouroboros \(\w+\): \w+: works on the v2 engine; \w+: cares about: that agents keep their word; \w+, said outright: precise; /)
+    expect(line).toMatch(/^Ouroboros \(\w+\): \w+: works on the v2 engine; \w+: cares about: that agents keep their word; \w+, said outright: precise$/)
     expect(line).not.toContain("patient")
   })
 
