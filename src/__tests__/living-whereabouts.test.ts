@@ -318,11 +318,51 @@ describe("room limits and limits announced ahead of time", () => {
   it.each([
     ["Asia/Tokyo", "2026-12-21T23:00:00Z", "2026-12-22T00:00:00Z", "Dec 22 at 8:00am Asia/Tokyo to Dec 22 at 9:00am Asia/Tokyo"],
     ["UTC", "2026-12-22T12:00:00Z", "2026-12-22T18:00:00Z", "Dec 22 at 12:00pm UTC to Dec 22 at 6:00pm UTC"],
+    ["America/Los_Angeles", "2026-12-22T00:00:00Z", "2026-12-22T01:00:00Z", "Dec 21 at 4:00pm America/Los_Angeles to Dec 21 at 5:00pm America/Los_Angeles"],
+    ["Asia/Tokyo", "2026-12-22T00:00:00Z", "2026-12-22T01:00:00Z", "Dec 22 at 9:00am Asia/Tokyo to Dec 22 at 10:00am Asia/Tokyo"],
+    ["UTC", "2026-12-22T00:00:00Z", "2026-12-23T00:00:00Z", "Dec 22 at 12:00am UTC to Dec 23 at 12:00am UTC"],
+    ["UTC", "2026-12-22T12:00:03Z", "2026-12-22T18:00:05Z", "Dec 22 at 12:00:03pm UTC to Dec 22 at 6:00:05pm UTC"],
+    ["UTC", "2026-12-22T12:00:00Z", "2026-12-22T23:59Z", "Dec 22 at 12:00pm UTC to Dec 23 at 12:00am UTC"],
+    ["UTC", "2026-12-22T12:00:00Z", "2026-12-22T23:59:59Z", "Dec 22 at 12:00pm UTC to Dec 23 at 12:00am UTC"],
   ])("shows a room limit's exact times in %s", async (zone, from, until, span) => {
     await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
     await correctImpression(friends, living, { about: { room: GROUP }, kind: "time_zone", text: zone, askedBy: "theo", now: NOW })
     await correctImpression(friends, living, { about: { room: GROUP }, kind: "limit", text: "don't post photos", from, until, askedBy: "theo", now: NOW })
     expect((await picture(GROUP)).text).toContain(`next: limit, in Theo's words, ${span}: "don't post photos"`)
+  })
+
+  it("keeps named days but does not mistake a timestamp correction for a day", async () => {
+    await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
+    await correctImpression(friends, living, { about: { room: GROUP }, kind: "time_zone", text: "America/Los_Angeles", askedBy: "theo", now: NOW })
+    await correctImpression(friends, living, { about: { room: GROUP }, kind: "limit", text: "don't post photos", from: "2026-12-22", until: "2026-12-22", askedBy: "theo", now: NOW })
+    expect((await picture(GROUP)).text).toContain(`Dec 22 to Dec 22: "don't post photos"`)
+    await correctImpression(friends, living, { about: { room: GROUP }, kind: "limit", text: "don't post photos", from: "2026-12-22T00:00:00Z", until: "2026-12-23T08:00:00Z", askedBy: "theo", now: NOW })
+    expect((await picture(GROUP)).text).toContain(`Dec 21 at 4:00pm America/Los_Angeles to Dec 23 at 12:00am America/Los_Angeles: "don't post photos"`)
+    for (const until of ["2026-12-22T23:59Z", "2026-12-22T23:59:59Z"]) {
+      await correctImpression(friends, living, { about: { room: GROUP }, kind: "limit", text: "don't post photos", from: "2026-12-22T00:00:00Z", until, askedBy: "theo", now: NOW })
+      expect((await picture(GROUP)).text).toContain(`Dec 21 at 4:00pm America/Los_Angeles to Dec 23 at 12:00am America/Los_Angeles: "don't post photos"`)
+    }
+  })
+
+  it.each([
+    ["2026-12-22", undefined, "from Dec 22"],
+    [undefined, "2026-12-22", "until Dec 22"],
+    ["2026-12-22T00:00:00Z", undefined, "from Dec 22 at 12:00am UTC"],
+    [undefined, "2026-12-23T00:00:00Z", "until Dec 23 at 12:00am UTC"],
+  ])("shows a room limit with just one end of its span (%s, %s)", async (from, until, span) => {
+    await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
+    await correctImpression(friends, living, { about: { room: GROUP }, kind: "limit", text: "don't post photos", from, until, askedBy: "theo", now: NOW })
+    expect((await picture(GROUP)).text).toContain(`${span}: "don't post photos"`)
+  })
+
+  it("reads an older room limit's timestamps without guessing that midnight meant a whole day", async () => {
+    await say(GROUP, "group", [{ type: "message", from: "theo", text: "hi", at: NOW.toISOString() }])
+    const old = newImpression({
+      about: { room: GROUP }, kind: "limit", text: "don't post photos", basis: "stated", evidence: [], now: NOW,
+      extra: { validFrom: "2026-12-22T00:00:00.000Z", validUntil: "2026-12-23T00:00:00.000Z" },
+    })
+    await living.updateImpressions({ room: GROUP }, () => [old])
+    expect((await picture(GROUP)).text).toContain(`setter unknown; next: limit, in their words, Dec 22 at 12:00am UTC to Dec 23 at 12:00am UTC: "don't post photos"`)
   })
 })
 

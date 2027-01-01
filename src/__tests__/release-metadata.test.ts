@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const expectedVersion = "0.1.0-alpha.80"
 const expectedChanges = [
-  "perceive quotes each room limit with who set it and its span, and roomImpressions retains saidBy, validFrom and validUntil. A limit announced ahead of time, for a person or room, shows as next with holds later until it starts; expired limits stay out (#1132).",
+  "perceive quotes each room limit with who set it and its span, and roomImpressions retains saidBy, validFrom and validUntil. Room limits preserve named days and show timestamped spans in the room's local date and time, including midnight. A limit announced ahead of time, for a person or room, shows as next with holds later until it starts; expired limits stay out (#1132).",
 ]
 
 describe("release metadata", () => {

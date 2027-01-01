@@ -608,7 +608,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
           const setter = saysUntil(target) ? setterOf(target) : undefined
           const theirs = setter ? evidence.filter((e) => e.quote && e.at > lastSaid(target) && speakerOf.get(e) === setter).at(-1) : undefined
           if (!theirs) { reject(LIMIT_STAYS); continue }
-          await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validUntil: theirs.at, over: theirs.at }, [theirs]) : item)))
+          await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validFromDay: undefined, validUntil: theirs.at, validUntilDay: undefined, over: theirs.at }, [theirs]) : item)))
           justEnded.add(target.id)
           applied.ended += 1
           continue

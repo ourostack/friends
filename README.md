@@ -114,7 +114,7 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   with a line for everyone around whose place is known, and when the talk is physical the
   unknowns too ("isn't known; ask"). Something one person
   said about another shows only in rooms where one of them is present.
-- **Room limits name their setter and span too.** `perceive` quotes every room limit with who set it and when it applies, including clock times in the room's time zone; `roomImpressions` retains `saidBy`, `validFrom` and `validUntil`. A limit announced ahead of time, for a person or a room, shows as `next:` and carries `holds: "later"` while its current strength is zero. It becomes current when it starts and leaves the picture when it ends. Other future impressions still need a topic ask; future trips keep their existing `next:` line.
+- **Room limits name their setter and span too.** `perceive` quotes every room limit with who set it and when it applies. Named whole days stay dates; timestamped spans include clock times in the room's time zone, including midnight. `roomImpressions` retains `saidBy`, `validFrom` and `validUntil`. A limit announced ahead of time, for a person or a room, shows as `next:` and carries `holds: "later"` while its current strength is zero. It becomes current when it starts and leaves the picture when it ends. Other future impressions still need a topic ask; future trips keep their existing `next:` line.
 - **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
   conversation goes quiet, on a cheap model; `depth: "quick"` with no room runs it on every room
   with new observations, for a harness habit that doesn't know which room settled. With no room

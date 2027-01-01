@@ -45,6 +45,8 @@ export interface ImpressionView {
   saidBy?: PartyRef
   validFrom?: string
   validUntil?: string
+  validFromDay?: string
+  validUntilDay?: string
   source?: WhereaboutsSource
   place?: Impression["place"]
   with?: string
@@ -117,7 +119,7 @@ export function view(impression: Impression, now: Date, zone?: string): Impressi
     // A location is as old as it says, not as the message that carried it.
     lastConfirmedAt: impression.source === "shared_location" ? impression.lastConfirmedAt : lastSaid(impression),
     ...(dueAt ? { dueAt } : {}),
-    ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "source", "place", "with", "secret"]),
+    ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "validFromDay", "validUntilDay", "source", "place", "with", "secret"]),
     ...(movedOn(impression, now) ? { movedOn: true as const } : {}),
     why: impression.evidence,
   }
@@ -400,7 +402,7 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "validFromDay" | "validUntilDay" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
     id: impressionId(input),
@@ -548,6 +550,10 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     ...(who.saidBy ? { saidBy: who.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
     ...(until ? { validUntil: until } : {}),
+    ...(kind === "limit" && "room" in input.about ? {
+      validFromDay: isDay(input.from) ? input.from.trim() : undefined,
+      validUntilDay: isDay(input.until) && until ? dayIn(new Date(Date.parse(until) - 1), zone ?? "UTC") : undefined,
+    } : {}),
     ...(kind === "whereabouts" ? { source: "said" as const } : {}),
     ...(withId ? { with: withId } : {}),
     // A follow-up in new words is due when it was, and still promised.
@@ -575,10 +581,10 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   let status: "corrected" | "confirmed" | "added"
   if (same) {
     // The span is what they said this time.
-    const { validFrom: _from, validUntil: _until, ...confirmed } = confirm(same, "stated", now)
+    const { validFrom: _from, validUntil: _until, validFromDay: _fromDay, validUntilDay: _untilDay, ...confirmed } = confirm(same, "stated", now)
     // Something asked for once doesn't end what they always want; replaces does.
     const lasting = ofTheirs(same.kind) && same.basis === "stated" && !same.validUntil && until && until > now.toISOString()
-    after = { ...confirmed, ...extra, ...(lasting ? { validFrom: undefined, validUntil: undefined } : {}), secret, evidence: latest([...same.evidence, ...evidence]) }
+    after = { ...confirmed, ...extra, ...(lasting ? { validFrom: undefined, validUntil: undefined, validFromDay: undefined, validUntilDay: undefined } : {}), secret, evidence: latest([...same.evidence, ...evidence]) }
     status = replaced ? "corrected" : "confirmed"
   } else {
     after = newImpression({ about: input.about, kind, text, basis: "stated", evidence, now, extra: { ...extra, secret } })
@@ -637,8 +643,8 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   if (item.movedOn) return `last known, ${said} ${ago(age)}: ${item.text}; likely moved on since; ask or read their messages`
   const when = item.kind === "whereabouts" && age < 86400 ? ago(age) : shortDate(item.lastConfirmedAt)
   const by = `${said}, ${when}`
-  const from = item.validFrom && (spanPrecision === "time" ? spanDate(item.validFrom, zone, false) : shortDate(item.validFrom))
-  const last = item.validUntil && (spanPrecision === "time" ? spanDate(item.validUntil, zone, true) : ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
+  const from = item.validFrom && (spanPrecision === "time" ? item.validFromDay ? shortDate(item.validFromDay) : spanDate(item.validFrom, zone) : shortDate(item.validFrom))
+  const last = item.validUntil && (spanPrecision === "time" ? item.validUntilDay ? shortDate(item.validUntilDay) : spanDate(item.validUntil, zone) : ofTheirs(item.kind) || zone ? lastDayHeld(item.validUntil, zone) : shortDate(lastDay(item.validUntil)))
   const span =
     from && last ? `, ${from} to ${last}`
     : last ? `, until ${last}`
@@ -652,11 +658,8 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
   return `${item.text}${span} (${by})`
 }
 
-function spanDate(at: string, zone = "UTC", end: boolean): string {
-  if (!end && at.endsWith("T00:00:00.000Z")) return shortDate(at)
+function spanDate(at: string, zone = "UTC"): string {
   const date = new Date(at)
-  const previous = new Date(date.getTime() - 1)
-  if (end && dayIn(date, zone) !== dayIn(previous, zone)) return shortDate(dayIn(previous, zone))
   const day = date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone })
   const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...(date.getUTCSeconds() ? { second: "2-digit" as const } : {}), timeZone: zone }).toLowerCase().replace(/\s/g, "")
   return `${day} at ${time} ${zone}`
