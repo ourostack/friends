@@ -109,9 +109,9 @@ export function latest(evidence: Evidence[]): Evidence[] {
 const overSince = (item: Impression) => item.over ?? (item.kind !== "limit" && item.evidence.some((e) => e.at === item.validUntil) ? item.validUntil : undefined)
 
 /** What an impression says, apart from how sure it is and why. A change to any of it makes a new version. */
-const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, with: other, everyDays }: Impression) =>
+const said = ({ about, kind, text, dueAt, saidBy, validFrom, validUntil, validFromDay, validUntilDay, source, place, with: other, everyDays }: Impression) =>
   // Only when set, so what was saved before it existed keeps its version.
-  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other, ...(everyDays ? [everyDays] : [])])
+  JSON.stringify([about, kind, text, dueAt, saidBy, validFrom, validUntil, source, place, other, ...(everyDays ? [everyDays] : []), ...(validFromDay || validUntilDay ? [validFromDay, validUntilDay] : [])])
 
 /** Whether `after` is `before` on another date, with nothing said about it since `before` was called off. */
 const onlyMoved = (before: Impression, after: Impression) =>

@@ -166,7 +166,7 @@ export async function describeWhereabouts(living: LivingStore, people: readonly 
   const limits: string[] = []
   for (const person of people) {
     const line = async (item: ImpressionView) => describeImpression(item, names, now, await zoneOf(living, { person: person.friendId }, item.saidBy))
-    for (const limit of person.limits) limits.push(`About ${person.name}, ${await line(limit)}.`)
+    for (const limit of person.limits) limits.push(`About ${person.name}, ${limit.holds === "later" ? "next: " : ""}${await line(limit)}.`)
     const place = person.where ?? person.lastKnown
     if (person.hidden || !(place || person.next || physical)) continue
     const parts: string[] = []
