@@ -108,6 +108,11 @@ describe("limits end with the event the person named (#1027)", () => {
     }
     expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "preference", text, endsWhen })).toMatchObject({ ok: false, status: "invalid" })
     expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Europe/Dublin", endsWhen })).toMatchObject({ ok: false, status: "invalid" })
+    const roomLimit = await correctImpression(friends, living, { about: { room: ROOM }, kind: "limit", text, endsWhen, askedBy: "theo", secret: false, now: T0 })
+    if (!roomLimit.ok || !("after" in roomLimit)) throw new Error(JSON.stringify(roomLimit))
+    expect(await perceive(friends, living, { room: ROOM, now: T0 })).toMatchObject({
+      roomImpressions: expect.arrayContaining([expect.objectContaining({ id: roomLimit.after.id, kind: "limit", text, endsWhen })]),
+    })
   })
 
   it("requires a matched event and real later evidence, and cites the agent's delivered draft", async () => {
@@ -184,6 +189,42 @@ describe("limits end with the event the person named (#1027)", () => {
     const repaired = await correctImpression(friends, living, { ...input, replaces: first.after.id, kind: "preference", text: "Let me know your plan", now: new Date(at(30)) })
     expect(repaired).toMatchObject({ ok: true, after: { kind: "preference" } })
     expect((await living.getImpressions(input.about))[0]).not.toHaveProperty("endsWhen")
+  })
+
+  it("rejects malformed event fields and event endings on other kinds without changing them", async () => {
+    await say([{ type: "message", from: "theo", text, at: at(10) }])
+    const proposal = { op: "add", about: { person: "theo" }, kind: "limit", text, evidence: ev("o5") }
+    for (const change of [{ endsWhen: "" }, { endsWhen: 7 }, { kind: "preference", endsWhen }]) {
+      expect(await reflect(friends, living, { room: ROOM, now: new Date(at(15)), proposals: [{ ...proposal, ...change }] })).toMatchObject({ applied: { added: 0 }, rejected: [expect.objectContaining({ reason: expect.stringContaining("endsWhen") })] })
+    }
+    const preference = await correctImpression(friends, living, { about: { person: "theo" }, kind: "preference", text: "Tell me the rough plan", now: T0 })
+    if (!preference.ok || !("after" in preference)) throw new Error(JSON.stringify(preference))
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, replaces: preference.after.id, text: "Tell me the rough plan", endsWhen, now: new Date(at(15)) })).toMatchObject({ ok: false, status: "invalid", message: expect.stringContaining("only for a limit") })
+    for (const met of ["", 7, endsWhen]) {
+      const result = await reflect(friends, living, { room: ROOM, now: new Date(at(15)), proposals: [{ op: "end", impressions: [preference.after.id], met, evidence: ev("o5") }] })
+      expect(result).toMatchObject({ applied: { ended: 0 }, rejected: [expect.objectContaining({ reason: expect.stringContaining("met") })] })
+    }
+    expect((await living.getImpressions({ person: "theo" }))[0]).toMatchObject({ kind: "preference", text: "Tell me the rough plan" })
+  })
+
+  it("changes an event on newer reflection evidence and keeps different endings from the same words distinct", async () => {
+    const words = "No progress updates before the first draft arrives or the review is done"
+    const other = "the review is done"
+    const about = { person: "theo" }
+    await say([{ type: "message", from: "theo", text: words, at: at(10) }])
+    const proposal = { op: "add", about, kind: "limit", text: words, endsWhen, secret: false, evidence: ev("o5") }
+    await reflect(friends, living, { room: ROOM, now: new Date(at(15)), proposals: [proposal] })
+    const [first] = await living.getImpressions(about)
+    await say([{ type: "message", from: "theo", text: words, at: at(20) }])
+    await reflect(friends, living, { room: ROOM, now: new Date(at(25)), proposals: [{ ...proposal, endsWhen: other, evidence: ev("o6") }] })
+    expect(await living.getImpressions(about)).toMatchObject([{ id: first.id, endsWhen: other }])
+    await say([{ type: "message", from: "theo", text: words, at: at(30) }])
+    await reflect(friends, living, { room: ROOM, now: new Date(at(35)), proposals: [{ ...proposal, endsWhen: undefined, evidence: ev("o7") }] })
+    expect((await living.getImpressions(about))[0]).not.toHaveProperty("endsWhen")
+    await reflect(friends, living, { room: ROOM, now: new Date(at(35)), proposals: [{ ...proposal, evidence: ev("o7") }] })
+    const separate = await living.getImpressions(about)
+    expect(separate).toHaveLength(2)
+    expect(separate.find((item) => item.id !== first.id)).toMatchObject({ endsWhen })
   })
 })
 

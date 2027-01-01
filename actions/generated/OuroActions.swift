@@ -2926,7 +2926,7 @@ public struct CorrectIntent: AppIntent {
     public var from: String?
     @Parameter(title: "Until", description: "when it stops holding, ISO (a trip's end, a limit for a while)")
     public var until: String?
-    @Parameter(title: "Ends when", description: "limit only: the ending event in their words, at most 280 characters; never guess a date for it")
+    @Parameter(title: "Ends when", description: "limit only: the ending event in their words, at most 280 characters; an event has no guessed date")
     public var endsWhen: String?
 
     public init() {}
