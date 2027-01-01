@@ -44,6 +44,7 @@ export interface PerceivedImpression {
   saidBy?: PartyRef
   validFrom?: string
   validUntil?: string
+  endsWhen?: string
   /** A limit announced ahead of time; its current strength is still zero. */
   holds?: "later"
 }
@@ -112,6 +113,7 @@ function brief(view: ImpressionView): PerceivedImpression {
       ...(view.saidBy ? { saidBy: view.saidBy } : {}),
       ...(view.validFrom ? { validFrom: view.validFrom } : {}),
       ...(view.validUntil ? { validUntil: view.validUntil } : {}),
+      ...(view.endsWhen ? { endsWhen: view.endsWhen } : {}),
       ...(view.holds === "later" ? { holds: view.holds } : {}),
     } : {}),
   }

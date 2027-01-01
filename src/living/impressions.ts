@@ -15,7 +15,7 @@ import { dueZone } from "./room-clock"
 import type { LivingStore } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
-import { isTransit, isWhereKind, onTopic, topicOf } from "./kinds"
+import { endingOf, isTransit, isWhereKind, onTopic, topicOf } from "./kinds"
 
 /** always: said outright, with no end; for_now: only until a time; guess: worked out from what was said, or from what someone
  * said about a room or somebody else; later: not yet; past: it held for a while and has run out. */
@@ -45,6 +45,7 @@ export interface ImpressionView {
   saidBy?: PartyRef
   validFrom?: string
   validUntil?: string
+  endsWhen?: string
   validFromDay?: string
   validUntilDay?: string
   source?: WhereaboutsSource
@@ -63,7 +64,7 @@ type Stale = {
   ok: false
   status: "stale"
   message: string
-  choices: (Pick<Impression, "id" | "text" | "saidBy" | "validFrom" | "validUntil"> & { version: string })[]
+  choices: (Pick<Impression, "id" | "text" | "saidBy" | "validFrom" | "validUntil" | "endsWhen"> & { version: string })[]
 }
 
 export const IMPRESSION_KINDS: readonly ImpressionKind[] = ["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit"]
@@ -119,7 +120,7 @@ export function view(impression: Impression, now: Date, zone?: string): Impressi
     // A location is as old as it says, not as the message that carried it.
     lastConfirmedAt: impression.source === "shared_location" ? impression.lastConfirmedAt : lastSaid(impression),
     ...(dueAt ? { dueAt } : {}),
-    ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "validFromDay", "validUntilDay", "source", "place", "with", "secret"]),
+    ...pick(impression, ["everyDays", "saidBy", "validFrom", "validUntil", "validFromDay", "validUntilDay", "endsWhen", "source", "place", "with", "secret"]),
     ...(movedOn(impression, now) ? { movedOn: true as const } : {}),
     why: impression.evidence,
   }
@@ -330,7 +331,7 @@ function stale(list: Impression[], held: Impression[], root: string, action: "co
   const family = list.filter((item) => rootOf(item) === root && (item.kind !== "limit" || limitHolds(item, now)))
   if (!family.length) return { ok: false, status: "not_found", message: `no impression '${root}' about this subject; call impressions to see their ids` }
   const choices = family.filter((item) => !held.includes(item)).map((item) => ({
-    id: item.id, version: versionOf(item), text: item.text, ...pick(item, ["saidBy", "validFrom", "validUntil"]),
+    id: item.id, version: versionOf(item), text: item.text, ...pick(item, ["saidBy", "validFrom", "validUntil", "endsWhen"]),
   }))
   if (!choices.length) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
   const field = action === "correct" ? "replaces" : "impression"
@@ -376,11 +377,11 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
 }
 
 /** The same for the same words out of the same message, so what two copies of the agent both learned is one impression. */
-function impressionId({ about, kind, text, evidence }: { about: Subject; kind: ImpressionKind; text: string; evidence: Evidence[] }): string {
+function impressionId({ about, kind, text, evidence, endsWhen }: { about: Subject; kind: ImpressionKind; text: string; evidence: Evidence[]; endsWhen?: string }): string {
   if (evidence.length === 0) return `i-${randomUUID()}`
   const quoted = evidence.filter((e) => e.quote?.includes(text))
   const from = (quoted.length > 0 ? quoted : evidence).map((e) => `${e.room} ${e.observationId}`).sort()
-  return `i-${shortHash(JSON.stringify([subjectKey(about), kind, text, from]), 32)}`
+  return `i-${shortHash(JSON.stringify([subjectKey(about), kind, text, from, ...(endsWhen ? [{ endsWhen }] : [])]), 32)}`
 }
 
 /** An observation as the reason for an impression. */
@@ -402,10 +403,10 @@ export function newImpression(input: {
   evidence: Evidence[]
   dueAt?: string
   now: Date
-  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "validFromDay" | "validUntilDay" | "source" | "place" | "with" | "secret">>
+  extra?: Partial<Pick<Impression, "topic" | "dueAt" | "everyDays" | "lastDueAt" | "saidBy" | "validFrom" | "validUntil" | "validFromDay" | "validUntilDay" | "endsWhen" | "source" | "place" | "with" | "secret">>
 }): Impression {
   return {
-    id: impressionId(input),
+    id: impressionId({ ...input, endsWhen: input.extra?.endsWhen }),
     about: input.about,
     kind: input.kind,
     text: input.text,
@@ -445,6 +446,8 @@ export interface CorrectInput {
   /** The span it holds for, ISO times: a trip, or a limit for a while. */
   from?: string
   until?: string
+  /** A limit's ending event, in the person's words; no date is guessed for it. */
+  endsWhen?: string
   /** Where they said it, so the stated impression can say why. */
   evidence?: { room: string; observationId: string }
   now?: Date
@@ -502,6 +505,9 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   }
   const topic = topicOf(input.topic)
   if (input.topic !== undefined && !topic) return { ok: false, status: "invalid", message: "topic must be a word or two for what it is about, such as email" }
+  const endsWhen = endingOf(input.endsWhen)
+  if (input.endsWhen !== undefined && !endsWhen) return { ok: false, status: "invalid", message: `endsWhen must be the ending event in their words, 1 to ${QUOTE_LIMIT} characters` }
+  if (endsWhen !== undefined && input.kind !== undefined && input.kind !== "limit") return { ok: false, status: "invalid", message: "endsWhen is only for a limit; omit it for other kinds" }
   const validFrom = isoOrUndefined(input.from)
   const validUntil = isoOrUndefined(input.until, true)
   if (validFrom === null || validUntil === null) return { ok: false, status: "invalid", message: "from and until must be ISO times, such as 2026-12-22 or 2026-12-22T18:00:00Z" }
@@ -520,7 +526,8 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if ("ok" in edit) return edit
   const { current, named: replaced, held } = edit
   const heldIds = new Set(held.map((impression) => impression.id))
-  const kind = input.kind ?? replaced?.kind ?? (input.secret === undefined ? "trait" : "limit")
+  const kind = input.kind ?? replaced?.kind ?? (input.secret === undefined && endsWhen === undefined ? "trait" : "limit")
+  if (endsWhen !== undefined && kind !== "limit") return { ok: false, status: "invalid", message: "endsWhen is only for a limit; omit it for other kinds" }
   let withId: string | undefined
   if (kind === "relation") {
     withId = input.with ? await resolveParty(friends, input.with) : replaced?.with
@@ -550,6 +557,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     ...(who.saidBy ? { saidBy: who.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
     ...(until ? { validUntil: until } : {}),
+    ...(endsWhen ? { endsWhen } : {}),
     ...(kind === "limit" && "room" in input.about ? {
       validFromDay: isDay(input.from) ? input.from.trim() : undefined,
       validUntilDay: isDay(input.until) && until ? dayIn(new Date(Date.parse(until) - 1), zone ?? "UTC") : undefined,
@@ -581,7 +589,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   let status: "corrected" | "confirmed" | "added"
   if (same) {
     // The span is what they said this time.
-    const { validFrom: _from, validUntil: _until, validFromDay: _fromDay, validUntilDay: _untilDay, ...confirmed } = confirm(same, "stated", now)
+    const { validFrom: _from, validUntil: _until, validFromDay: _fromDay, validUntilDay: _untilDay, endsWhen: _endsWhen, ...confirmed } = confirm(same, "stated", now)
     // Something asked for once doesn't end what they always want; replaces does.
     const lasting = ofTheirs(same.kind) && same.basis === "stated" && !same.validUntil && until && until > now.toISOString()
     after = { ...confirmed, ...extra, ...(lasting ? { validFrom: undefined, validUntil: undefined, validFromDay: undefined, validUntilDay: undefined } : {}), secret, evidence: latest([...same.evidence, ...evidence]) }
@@ -652,7 +660,7 @@ export async function describeImpression(item: ImpressionView, names: (id: strin
     : ""
   // "Don't do it again" doesn't say what it is about.
   const unsaid = item.topic && !onTopic({ text: item.text }, item.topic) ? ` on ${item.topic}` : ""
-  if (item.kind === "limit") return `limit${unsaid}, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}: "${item.text}" (${by})`
+  if (item.kind === "limit") return `limit${unsaid}, in ${item.saidBy ? `${await names(item.saidBy)}'s` : "their"} words${span}${item.endsWhen ? `, ends when ${JSON.stringify(item.endsWhen)}` : ""}: "${item.text}" (${by})`
   if (item.kind === "relation") return `${item.text}${item.with ? ` (with ${await names(item.with)})` : ""} (${by})`
   if (item.source === "shared_location") return `shared their location near ${item.place!.lat.toFixed(1)},${item.place!.lon.toFixed(1)}, ${when}`
   return `${item.text}${span} (${by})`

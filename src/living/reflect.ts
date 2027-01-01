@@ -12,7 +12,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import { evidenceOf, IMPRESSION_KINDS, apart, ofTheirs, ranOut, speakerZone, wholeDay, zoneOf, isImpressionKind, newImpression, sameText, TELLS_ABOUT_OTHERS, promised, view, withEvidence } from "./impressions"
-import { secretOf, topicOf } from "./kinds"
+import { endingOf, secretOf, topicOf } from "./kinds"
 import { dayIn, endOfDay } from "./clock"
 import { latest } from "./join"
 import { isWhereKind, namesFriend } from "./whereabouts"
@@ -38,13 +38,13 @@ export interface ThinkRequest {
 export type Think = (request: ThinkRequest) => Promise<string | null>
 
 export type Proposal =
-  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; topic?: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; everyDays?: number; promised?: boolean; from?: string; until?: string; with?: string; secret?: boolean }
+  | { op: "add"; about: Subject; kind: ImpressionKind; text: string; topic?: string; evidence: Array<{ room: string; observationId: string }>; dueAt?: string; everyDays?: number; promised?: boolean; from?: string; until?: string; endsWhen?: string; with?: string; secret?: boolean }
   | { op: "mark"; impression: string; secret: boolean }
   | { op: "confirm" | "contradict"; impression: string; evidence: Array<{ room: string; observationId: string }> }
   | { op: "merge"; impressions: string[]; text?: string }
   | { op: "drop"; impression: string }
   | { op: "rule_out"; impression: string; limit: string }
-  | { op: "end"; impressions: string[]; evidence: Array<{ room: string; observationId: string }> }
+  | { op: "end"; impressions: string[]; evidence: Array<{ room: string; observationId: string }>; met?: string }
 
 export interface ReflectInput {
   /** The room that just went quiet. Omit for every room with new observations: a quick pass (depth quick) or dreaming. */
@@ -91,8 +91,8 @@ const MAX_TOKENS = 32_000
 const SYSTEM = [
   "You keep an agent's impressions of the people and rooms it knows, the way a thoughtful friend remembers.",
   "Read the observations and the current impressions, then propose changes as a JSON array, and nothing else.",
-  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","topic":"a word or two","evidence":[{"room":id,"observationId":id}],"dueAt":"day or ISO time","everyDays":number,"promised":true (follow_up only),"from":"ISO","until":"ISO","with":"friend id, relation only","secret":true|false (limit only)}',
-  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}, {"op":"rule_out","impression":follow_up id,"limit":limit id}, {"op":"end","impressions":[ids],"evidence":[...]}.',
+  'Each item is one of: {"op":"add","about":{"person":id}|{"room":id},"kind":"trait|preference|norm|matters|works_on|follow_up|whereabouts|relation|limit","text":"...","topic":"a word or two","evidence":[{"room":id,"observationId":id}],"dueAt":"day or ISO time","everyDays":number,"promised":true (follow_up only),"from":"ISO","until":"ISO","endsWhen":"ending event in their words, limit only","with":"friend id, relation only","secret":true|false (limit only)}',
+  '{"op":"confirm","impression":id,"evidence":[...]}, {"op":"contradict","impression":id,"evidence":[...]}, {"op":"merge","impressions":[ids],"text":"..."}, {"op":"drop","impression":id}, {"op":"mark","impression":id,"secret":true|false}, {"op":"rule_out","impression":follow_up id,"limit":limit id}, {"op":"end","impressions":[ids],"evidence":[...],"met":"the exact endsWhen that happened, only for limits with endsWhen"}.',
   "Propose only what the observations support, and cite them. Short, concrete, kind. A norm is how a room works; matters is what someone cares about; works_on is what they said they are working on now (a project, a trip, a paper), and for another agent these two are its world, so keep them current;",
   "Give a preference or a norm a topic: what it is about, in the plain word people would ask for it by (email, food, meetings). Use a topic a current impression already has when it fits. A trait or a preference is about whoever said it: never put what one person likes on another, and when someone tells you about another person, cite words that name them. A norm is only how things are done in that room (\"releases go in a thread here\"), even when one person said it once. What someone says they themselves like, such as in an email or a meal, is their preference, also when they say it in a group.",
   "Tell a rule from a remark. Something asked for once (\"skip the greeting this time\", \"not today\") is not how they always want it: add it, never confirm with it, and give until: the day it was for (2026-12-20, which lasts to the end of that day where they are; go by the day it says it was said there) or an ISO time. With no until, it holds from now on.",
@@ -106,6 +106,8 @@ const SYSTEM = [
   "whereabouts is where someone said a person is (\"I'm in Ireland till the 9th\": from/until when they gave dates; \"home in Leeds\" with no until is their home base).",
   "relation is who a person is to another (about the person, with the other's friend id, in the teller's words: \"Theo's sister; has his spare key\").",
   "limit is a limit someone set, about the person it is to be kept to with, even when someone else said it (\"don't tell Sam, it's a surprise\", said by Pat, is about Sam), and its text must be that one whole sentence in their exact words, quoted from the evidence. When those words don't say what it is about (\"don't do it again\"), give the topic (reminders). If a current limit is about the wrong person, add it again about the right one, citing where it was said. Every limit you add says secret: true when it keeps something from that person (\"don't tell her\"), false when it is only how to treat them and nothing in it or its evidence is to be kept from them (\"don't text her\"), and true when you can't tell; mark every current limit that says secret unknown. Never turn a limit into where someone is or whether they can be reached. A limit whose own words say until something happens (\"until the hold is lifted\") is over once whoever set it says that has happened: end it, citing them. When it isn't clear that it has, leave it.",
+  "A limit asks you not to do or say something. A request to be told information (\"let me know your rough plan so I can relax\") is never a limit: keep it as a preference or follow_up when useful. A requirement that the next task message be the finished draft limits interim updates only until that draft arrives.",
+  "When they name an event ending a limit, give endsWhen in their exact words, quoted from the evidence, alongside or instead of until. Never guess a date for an event. For each current limit with endsWhen, check whether a newer observation shows that event actually happened. Only then end it, repeating its exact endsWhen as met and citing the completion. Your own delivered draft can meet an ending about delivering a draft; it needs no later permission from the setter. A prediction, plan, uncertain report or unrelated message does not meet an ending: if unclear, leave it. Limits with different endings need separate end items. With no endsWhen, omit met and keep the existing setter-only rule for until/till limits. A limit with no ending stays.",
   "Return [] when nothing is worth remembering and no limit says secret unknown.",
 ].join(" ")
 
@@ -214,7 +216,7 @@ function lookBack(impression: Impression, now: Date): boolean {
 }
 
 /** Whether a limit's own words say it lasts until something happens. */
-const saysUntil = (limit: Impression): boolean => limit.kind === "limit" && /\b(?:un)?till?\b/i.test(limit.text)
+const saysUntil = (limit: Impression): boolean => limit.kind === "limit" && (limit.endsWhen !== undefined || /\b(?:un)?till?\b/i.test(limit.text))
 
 /** Whose word a limit was. One about how to treat a person is theirs when nobody else is named; for one that may be a
  * secret from them, or about a room, it is nobody known. */
@@ -307,7 +309,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
       return log.observations.filter((o) => o.type === "message" && o.text && !unread.has(o.id)).map((o) => ({ log, o }))
     }).sort((a, b) => a.o.at.localeCompare(b.o.at))
     const settles = read.filter(({ log, o }) => followUps.some((item) => item.evidence.some((e) => e.room === log.id) && o.at > lastSaid(item))).slice(-DEEP_REREAD)
-    const lifts = read.filter(({ o }) => untils.some((item) => o.from === setterOf(item) && o.at > lastSaid(item))).slice(-DEEP_REREAD)
+    const lifts = read.filter(({ o }) => untils.some((item) => (item.endsWhen !== undefined || o.from === setterOf(item)) && o.at > lastSaid(item))).slice(-DEEP_REREAD)
     const again = new Set([...settles, ...lifts])
     for (const { log, o } of read.filter((item) => again.has(item))) history.push(`Room ${JSON.stringify(log.id)}: ${await describe(o, nameOf, stillOpen)}`)
   }
@@ -316,7 +318,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
   const limits: string[] = []
   // In the order they were said, so what came out of one talk stands together.
   for (const impression of impressions.sort((a, b) => began(a).localeCompare(began(b)))) {
-    const span = [impression.validFrom && `from ${impression.validFrom}`, impression.validUntil && `until ${impression.validUntil}`].filter(Boolean).join(" ")
+    const span = [impression.validFrom && `from ${impression.validFrom}`, impression.validUntil && `until ${impression.validUntil}`, impression.endsWhen && `ends when ${JSON.stringify(impression.endsWhen)}`].filter(Boolean).join(" ")
     const list = impression.kind === "limit" ? limits : known
     // Only the words it came from say what it rests on, so a pass can tell when that is over (#1059).
     // Words from a room this pass isn't reading stay there.
@@ -347,7 +349,7 @@ async function buildBrief(friends: FriendStore, living: LivingStore, depth: Thin
     ...(over.length > 0 ? ["# Already over: end any current impression that rested on the same thing, citing the same words", over.join("\n")] : []),
     "# Observations since the last reflection",
     lines.length > 0 ? lines.join("\n") : "(none)",
-    ...(history.length > 0 ? ["# Previously reflected observations for checking open follow-ups and limits only", "These are not new observations. Use them only to check whether a follow-up was settled, or whether what a limit says it lasts until has happened, not to add or confirm impressions.", history.join("\n")] : []),
+    ...(history.length > 0 ? ["# Previously reflected observations for checking open follow-ups and limits only", "These are not new observations. Use them only to check whether a follow-up was settled, or whether a limit's endsWhen or what it says it lasts until has happened, not to add or confirm impressions.", history.join("\n")] : []),
     // Last, where a cheap model still has them in mind, with who set each: "my plans" means nothing without it (#1052).
     ...(limits.length > 0 ? ["# Current limits, which every follow_up keeps to", limits.join("\n")] : []),
     // Last too, since a cheap model otherwise ends only what names the thing that is over (#1059).
@@ -462,6 +464,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       // A day copied back from the brief is still a day.
       const dueAt = due && !wholeDay(p.dueAt) && p.dueAt !== due ? dueTime(due) : due
       const kind = p.kind
+      const endsWhen = endingOf(p.endsWhen)
+      if (p.endsWhen !== undefined && (kind !== "limit" || !endsWhen)) { reject(`endsWhen is only for a limit and must be its ending event in their words, 1 to ${QUOTE_LIMIT} characters`); continue }
       const teller = speakers.size === 1 ? [...speakers][0] : undefined
       // Said outright only when the person themselves is the one speaking in every cited observation, or, for where
       // someone is, who they are to someone and their limits, when one person said it who may tell about others.
@@ -514,6 +518,10 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         const said = wholeSentence(text, evidence)
         if (!said) { reject("a limit must be a whole sentence someone said, in their exact words, quoted from the evidence"); continue }
         finalText = said
+        if (endsWhen) {
+          if (!evidence.some((e) => e.quote && e.quote.replace(/\s+/g, " ").toLowerCase().includes(endsWhen.toLowerCase()))) { reject("endsWhen must be in the person's exact words, quoted from the evidence"); continue }
+          extra.endsWhen = endsWhen
+        }
         const secret = secretOf(p.secret)
         if (secret !== undefined) extra.secret = secret
       }
@@ -522,8 +530,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       if (kind === "follow_up" && everything.some((item) => subjectKey(item.about) === subjectKey(subject) && sameText(item.text, finalText) && ruledOut(item, everything, now))) { reject("a limit that still holds rules this follow-up out"); continue }
       const shut = (item: Impression) => Boolean(item.doneAt) || lapsed(item, now) || ended(item, now) || limitOver(item, now)
       await update(subject, (list) => {
-        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !shut(item) && (kind === "follow_up" || item.saidBy === extra.saidBy) && !(ofTheirs(item.kind) && apart(item, extra)))
-        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
+        const same = list.find((item) => item.kind === kind && item.text.toLowerCase() === finalText.toLowerCase() && !shut(item) && (kind === "follow_up" || item.saidBy === extra.saidBy) && (kind !== "limit" || item.endsWhen === extra.endsWhen || evidence.some((e) => e.at > lastSaid(item))) && !(ofTheirs(item.kind) && apart(item, extra)))
+        if (same) return list.map((item) => (item === same ? withEvidence({ ...confirm(item, stated || own ? "stated" : "inferred", saidAt(kind, [item, ...evidence], now), evidence.at(-1)!.at), ...extra, ...(kind === "limit" ? { endsWhen: extra.endsWhen } : {}), ...laterDue(item, extra, evidence, zone), ...(canEnd(item) ? spanAgain(item, extra, stated, evidence) : {}), secret: secretAgain(item, extra.secret) }, evidence) : item))
         const made = newImpression({ about: subject, kind, text: finalText, basis: stated || own ? "stated" : "inferred", evidence, now: saidAt(kind, evidence, now), extra })
         // The same words from the same messages, already run out, are nothing new. Nor is a limit whoever said it has since lifted.
         const lifted = (item: Impression) => kind === "limit" && item.kind === kind && sameText(item.text, finalText) && item.over !== undefined && teller === setterOf(item) && evidence.at(-1)!.at <= item.over
@@ -595,6 +603,8 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
       await update(target.about, (list) => list.map((item) => (item.id === target.id ? { ...item, doneAt: now.toISOString(), ruledOutBy: limit.id } : item)))
       applied.ruledOut += 1
     } else if (p.op === "end") {
+      const met = endingOf(p.met)
+      if (p.met !== undefined && !met) { reject(`met must repeat the endsWhen that happened, 1 to ${QUOTE_LIMIT} characters`); continue }
       const ids = Array.isArray(p.impressions) ? [...new Set(p.impressions)] : []
       const { evidence, speakers, speakerOf } = await evidenceFor(p.evidence)
       if (ids.length === 0 || evidence.length === 0) { reject("end needs impression ids from the brief, and evidence: where someone said it is over"); continue }
@@ -605,6 +615,17 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
         if (!target || target.doneAt || ended(target, now)) { reject(`${String(id)} is not one of the ids in the brief`); continue }
         // They set the ending when they set the limit, so it takes their own later word that it has come.
         if (target.kind === "limit") {
+          if (target.endsWhen !== undefined) {
+            if (!met || !sameText(met, target.endsWhen)) { reject(`end needs met: ${JSON.stringify(target.endsWhen)} and evidence that this event happened; otherwise the limit stays`); continue }
+            const completion = evidence.filter((e) => e.quote?.trim() && e.at > lastSaid(target) && e.at <= now.toISOString()).at(-1)
+            if (!completion) { reject("the ending needs a quoted completion after the limit was set and no later than now"); continue }
+            const until = target.validUntil && target.validUntil < completion.at ? target.validUntil : completion.at
+            await update(target.about, (list) => list.map((item) => (item.id === id ? withEvidence({ ...item, validFrom: undefined, validFromDay: undefined, validUntil: until, validUntilDay: until === completion.at ? undefined : target.validUntilDay, over: until }, [completion]) : item)))
+            justEnded.add(target.id)
+            applied.ended += 1
+            continue
+          }
+          if (met !== undefined) { reject("met is only for a limit with endsWhen; this limit needs its setter's later words"); continue }
           const setter = saysUntil(target) ? setterOf(target) : undefined
           const theirs = setter ? evidence.filter((e) => e.quote && e.at > lastSaid(target) && speakerOf.get(e) === setter).at(-1) : undefined
           if (!theirs) { reject(LIMIT_STAYS); continue }
@@ -613,6 +634,7 @@ async function apply(friends: FriendStore, living: LivingStore, proposals: unkno
           applied.ended += 1
           continue
         }
+        if (met !== undefined) { reject("met is only for a limit with endsWhen"); continue }
         if (isWhereKind(target.kind)) { reject(`end is not for a ${target.kind}: ${id}`); continue }
         // What the agent meant to do is its own to close, whoever settled it, in words newer than any it came from.
         if (target.kind === "follow_up") {

@@ -155,7 +155,7 @@ export const cliInput: Readonly<Record<string, Readonly<Record<string, string>>>
   "connect-to": { "agent-id": "agentId", "trust-level": "trustLevel", "operator-confirmed": "operatorConfirmed" },
   "observe": { "room-name": "roomName", "room-kind": "roomKind" },
   "impressions": { "asked-by": "askedBy" },
-  "correct": { "asked-by": "askedBy" },
+  "correct": { "asked-by": "askedBy", "ends-when": "endsWhen" },
   "forget": { "asked-by": "askedBy" },
   "share-profile": { "friend-id": "friendId", "to-agent-id": "toAgentId" },
   "grant-share": { "subject-key": "subjectKey", "recipient-agent-id": "recipientAgentId", "expires-at": "expiresAt" },

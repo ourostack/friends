@@ -86,7 +86,7 @@ extension ImpressionsInput: ReinsInput {
 }
 
 extension CorrectInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit", "time_zone"]), "topic": .string, "replaces": .string, "version": .string, "askedBy": .string, "with": .string, "secret": .boolean, "from": .string, "until": .string], required: ["text"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["person": .string, "room": .string, "text": .string, "kind": .oneOf(["trait", "preference", "norm", "matters", "works_on", "follow_up", "whereabouts", "relation", "limit", "time_zone"]), "topic": .string, "replaces": .string, "version": .string, "askedBy": .string, "with": .string, "secret": .boolean, "from": .string, "until": .string, "endsWhen": .string], required: ["text"]) }
 }
 
 extension ForgetInput: ReinsInput {

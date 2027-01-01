@@ -135,6 +135,8 @@ export interface Impression {
    * rested on is over. Outside it, it has no strength. */
   validFrom?: string
   validUntil?: string
+  /** A limit's ending event, in the setter's words. It holds until evidence shows this happened, or its date ends. */
+  endsWhen?: string
   /** Named days before normalization, so room-limit text does not mistake a midnight timestamp for a whole day. */
   validFromDay?: string
   validUntilDay?: string

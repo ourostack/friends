@@ -1,4 +1,12 @@
 // Which impressions are about where people are and who they are to each other, rather than what you think of them.
+import { QUOTE_LIMIT } from "./types"
+
+/** An ending that fits beside the limit's quote; invalid values are left for the caller to report. */
+export function endingOf(value: unknown): string | undefined {
+  const text = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : ""
+  return text.length > 0 && text.length <= QUOTE_LIMIT ? text : undefined
+}
+
 const WHERE_KINDS: ReadonlySet<string> = new Set(["whereabouts", "relation", "limit"])
 
 /** Whether an impression kind belongs to where people are and who they are to each other, not to what you think of them. */
