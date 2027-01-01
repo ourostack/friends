@@ -54,44 +54,6 @@ function shellQuote(value) {
   return `'${value.replace(/'/g, "'\\''")}'`
 }
 
-function latestCommitForPath(baseRef, file, execSyncImpl) {
-  try {
-    return execSyncImpl(
-      `git log --format=%H --max-count=1 ${shellQuote(`${baseRef}..HEAD`)} -- ${shellQuote(file)}`,
-      { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] },
-    ).trim()
-  } catch {
-    return ""
-  }
-}
-
-function isAncestorCommit(ancestor, descendant, execSyncImpl) {
-  try {
-    execSyncImpl(`git merge-base --is-ancestor ${shellQuote(ancestor)} ${shellQuote(descendant)}`, {
-      stdio: ["ignore", "ignore", "ignore"],
-    })
-    return true
-  } catch {
-    return false
-  }
-}
-
-function collectUncommittedFiles(execSyncImpl) {
-  const workingTreeFiles = splitLines(
-    execSyncImpl("git diff --name-only HEAD", { encoding: "utf-8" }),
-  )
-  const untrackedFiles = splitLines(
-    execSyncImpl("git ls-files --others --exclude-standard", { encoding: "utf-8" }),
-  )
-
-  return new Set([...workingTreeFiles, ...untrackedFiles])
-}
-
-function formatPathList(files) {
-  const shown = files.slice(0, 8).join(", ")
-  return files.length > 8 ? `${shown}, and ${files.length - 8} more` : shown
-}
-
 function assessChangelogFreshness(input) {
   const freshnessFiles = input.changedFiles.filter(pathRequiresChangelogFreshness)
   if (freshnessFiles.length === 0) {
@@ -107,55 +69,20 @@ function assessChangelogFreshness(input) {
     }
   }
 
-  if (!input.changedFiles.includes("changelog.json")) {
+  const branchBase = input.execSyncImpl(`git merge-base ${shellQuote(input.baseRef)} HEAD`, {
+    encoding: "utf-8",
+  }).trim()
+  const baseChangelog = readJsonAt(branchBase, "changelog.json", input.execSyncImpl)
+  if (Array.isArray(baseChangelog?.versions) && baseChangelog.versions.some((entry) => entry?.version === input.currentVersion)) {
     return {
       ok: false,
       message:
-        `changelog.json must be updated alongside releasable implementation changes: ${formatPathList(freshnessFiles)}`,
+        `changelog entry for version ${input.currentVersion} already exists at the branch base. Releasable implementation changes need a new release entry.\n` +
+        'Run npm run release:bump -- --version <next-version> --change "Describe this release."',
     }
   }
 
-  const uncommittedFiles = collectUncommittedFiles(input.execSyncImpl)
-  const uncommittedFreshnessFiles = freshnessFiles.filter((file) => uncommittedFiles.has(file))
-  const changelogUncommitted = uncommittedFiles.has("changelog.json")
-  if (uncommittedFreshnessFiles.length > 0 && !changelogUncommitted) {
-    return {
-      ok: false,
-      message:
-        `changelog.json must be updated in the working tree after uncommitted releasable changes: ${formatPathList(uncommittedFreshnessFiles)}`,
-    }
-  }
-
-  if (changelogUncommitted) {
-    return { ok: true, message: "changelog freshness: pass" }
-  }
-
-  const changelogCommit = latestCommitForPath(input.baseRef, "changelog.json", input.execSyncImpl)
-  if (!changelogCommit) {
-    return {
-      ok: false,
-      message:
-        `changelog.json must be committed on this branch alongside releasable implementation changes: ${formatPathList(freshnessFiles)}`,
-    }
-  }
-
-  const staleFiles = freshnessFiles.filter((file) => {
-    if (uncommittedFiles.has(file)) {
-      return false
-    }
-    const fileCommit = latestCommitForPath(input.baseRef, file, input.execSyncImpl)
-    return fileCommit && !isAncestorCommit(fileCommit, changelogCommit, input.execSyncImpl)
-  })
-
-  if (staleFiles.length > 0) {
-    return {
-      ok: false,
-      message:
-        `changelog.json is older than releasable implementation changes; update it after touching: ${formatPathList(staleFiles)}`,
-    }
-  }
-
-  return { ok: true, message: "changelog freshness: pass" }
+  return { ok: true, message: `changelog freshness: pass (new entry for version ${input.currentVersion} on this branch)` }
 }
 
 function collectChangedFiles(baseRef, execSyncImpl) {

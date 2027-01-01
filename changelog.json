@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.80",
+      "changes": [
+        "Release preflight accepts a branch's new changelog entry after follow-up fixes. It still rejects releasable changes without a new entry, and release metadata tests allow version and wording updates without copied expectations."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.79",
       "changes": [
         "perceive's text no longer grows with every norm and promise. It shows the four norms that matter most now (those that come round within a day, then the strongest that are strong or were said outright) and up to eight promises due within a day or overdue, each with when it is due, and counts the rest in one line each with the impressions call that lists them. norms and promises in the result still hold every one.",
