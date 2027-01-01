@@ -114,7 +114,7 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   with a line for everyone around whose place is known, and when the talk is physical the
   unknowns too ("isn't known; ask"). Something one person
   said about another shows only in rooms where one of them is present.
-- **Room limits name their setter and span too.** `perceive` quotes every room limit with who set it and when it applies. Named whole days stay dates; timestamped spans include clock times in the room's time zone, including midnight. `roomImpressions` retains `saidBy`, `validFrom` and `validUntil`. A limit announced ahead of time, for a person or a room, shows as `next:` and carries `holds: "later"` while its current strength is zero. It becomes current when it starts and leaves the picture when it ends. Other future impressions still need a topic ask; future trips keep their existing `next:` line. This release needs [Ouro v2.0.874](https://github.com/ourostack/ouroboros/releases/tag/v2-2.0.874) or later, following the record-format contract for the new named-day fields.
+- **Room limits name their setter and span too.** `perceive` quotes every room limit with who set it and when it applies. Named whole days stay dates; timestamped spans include clock times in the room's time zone, including midnight. `roomImpressions` retains `saidBy`, `validFrom`, `validUntil` and `endsWhen`. A limit announced ahead of time, for a person or a room, shows as `next:` and carries `holds: "later"` while its current strength is zero. It becomes current when it starts and leaves the picture when it ends. Other future impressions still need a topic ask; future trips keep their existing `next:` line. This release needs [Ouro v2.0.980](https://github.com/ourostack/ouroboros/releases/tag/v2-2.0.980) or later, following the record-format contract for event endings.
 - **Reflection at two speeds.** `reflect` with a room is the quick pass, run right after a
   conversation goes quiet, on a cheap model; `depth: "quick"` with no room runs it on every room
   with new observations, for a harness habit that doesn't know which room settled. With no room
@@ -142,14 +142,15 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   `followed_up`, and isn't written again while the limit holds. One whose subject was called off or
   settled some other way is closed as `overtaken`, by the agent or by reflection, with the message
   that settled it. Deep reflection also revisits up to 100 previously read messages from the rooms
-  those open follow-ups came from, to find settlements an earlier pass missed, and up to 100 from
-  whoever set a limit that says "until" something, in any room. One nobody settled
+  those open follow-ups came from, to find settlements an earlier pass missed, and separately up to
+  100 that could meet a limit's ending event, in any room. One nobody settled
   leaves the list three days after it was due, 14 days after it was last heard of when it has no
   date, or moves on to its next time when it repeats; one the agent promised stays. `keep_up` shows
   20 at most, with places for each kind, and says how many more are open. With `closed` it also lists the follow-ups
   settled or past their time, and the limits that ended, in the last 30 days; `all` lists every
-  one. Reflection ends a limit whose words say "until" something once whoever set it says that has
-  happened.
+  one. Without `endsWhen`, reflection ends a limit whose words say "until" something once whoever
+  set it says that has happened.
+- **Limits with an event ending.** A limit is something someone asked the agent not to do or say; a request to be told a plan is never one. `correct` and reflection's `add` accept `endsWhen` in the person's words, beside or instead of a date: `{ "kind": "limit", "text": "No updates before the first draft arrives", "endsWhen": "the first draft arrives", "askedBy": "pat", "secret": false }`. The ending appears beside the limit, without a guessed date. A model decides whether an observation actually meets it; reflection's `end` repeats that exact ending as `met` and cites the completion. Friends checks the condition, real observation and time, then ends it with that evidence. A delivered draft can count; predictions and unclear reports leave the limit in force. A declared date ends it too, whichever comes first. With no `endsWhen`, the existing rule stays: an "until" or "till" limit ends on the setter's later words; one with no ending stays. Restating through `correct` uses the ending given this time, including removing it when omitted. To repair a request wrongly saved as a limit, read `impressions` and call `correct` with `replaces`, `version` and `kind: "preference"`; reflection cannot drop or contradict a stated limit.
 - **Two dials stay separate.** Familiarity is the relationship; trust is safety. Nothing this layer
   learns changes trust. People can ask what the agent thinks of them (`impressions` with
   `askedBy`), correct it (`correct`), or have it forgotten (`forget`), and first-party impressions

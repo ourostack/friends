@@ -2837,7 +2837,8 @@ public struct CorrectInput: Codable, Sendable, Hashable {
     public var secret: Bool?
     public var from: String?
     public var until: String?
-    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, topic: String? = nil, replaces: String? = nil, version: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil) {
+    public var endsWhen: String?
+    public init(person: String? = nil, room: String? = nil, text: String, kind: CorrectKindValue? = nil, topic: String? = nil, replaces: String? = nil, version: String? = nil, askedBy: String? = nil, with: String? = nil, secret: Bool? = nil, from: String? = nil, until: String? = nil, endsWhen: String? = nil) {
         self.person = person
         self.room = room
         self.text = text
@@ -2850,6 +2851,7 @@ public struct CorrectInput: Codable, Sendable, Hashable {
         self.secret = secret
         self.from = from
         self.until = until
+        self.endsWhen = endsWhen
     }
 }
 
@@ -2906,7 +2908,7 @@ public struct CorrectIntent: AppIntent {
     public var room: String?
     @Parameter(title: "Text", description: "what is true, in their words")
     public var text: String
-    @Parameter(title: "Kind", description: "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else trait)")
+    @Parameter(title: "Kind", description: "trait, preference, norm, matters, works_on, follow_up, whereabouts, relation, limit, or time_zone to set their time zone (default: the replaced one's, else limit with secret or endsWhen, else trait)")
     public var kind: CorrectKindValue?
     @Parameter(title: "Topic", description: "what it is about, in a word or two: email, food (default: the replaced one's)")
     public var topic: String?
@@ -2924,6 +2926,8 @@ public struct CorrectIntent: AppIntent {
     public var from: String?
     @Parameter(title: "Until", description: "when it stops holding, ISO (a trip's end, a limit for a while)")
     public var until: String?
+    @Parameter(title: "Ends when", description: "limit only: the ending event in their words, at most 280 characters; never guess a date for it")
+    public var endsWhen: String?
 
     public init() {}
 
@@ -2941,10 +2945,11 @@ public struct CorrectIntent: AppIntent {
         self.secret = input.secret
         self.from = input.from
         self.until = input.until
+        self.endsWhen = input.endsWhen
     }
 
     public var input: CorrectInput {
-        CorrectInput(person: person, room: room, text: text, kind: kind, topic: topic, replaces: replaces, version: version, askedBy: askedBy, with: with, secret: secret, from: from, until: until)
+        CorrectInput(person: person, room: room, text: text, kind: kind, topic: topic, replaces: replaces, version: version, askedBy: askedBy, with: with, secret: secret, from: from, until: until, endsWhen: endsWhen)
     }
 
     @MainActor

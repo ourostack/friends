@@ -704,6 +704,7 @@ export async function dispatchTool(
 
     case "correct": {
       if (!living) return NO_LIVING
+      if (args.endsWhen !== undefined && typeof args.endsWhen !== "string") return { result: { ok: false, status: "invalid", message: "endsWhen must be the ending event in their words" }, isError: true }
       const about = await subjectArg(store, args)
       if (isDispatchResult(about)) return about
       const evidence = parseMaybeJson<{ room: string; observationId: string }>(args.evidence) ?? (args.evidence as { room: string; observationId: string } | undefined)
@@ -723,6 +724,7 @@ export async function dispatchTool(
           secret: secretOf(args.secret),
           from: coerceOptionalString(args.from),
           until: coerceOptionalString(args.until),
+          endsWhen: coerceOptionalString(args.endsWhen),
           evidence,
         }),
       )

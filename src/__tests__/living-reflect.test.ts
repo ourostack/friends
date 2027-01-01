@@ -90,6 +90,103 @@ function lane(answer: unknown[] | string) {
 
 const ev = (observationId: string) => [{ room: ROOM, observationId }]
 
+describe("limits end with the event the person named (#1027)", () => {
+  const text = "No progress updates before the first draft arrives"
+  const endsWhen = "the first draft arrives"
+
+  it("saves and shows an event ending through correct's MCP door, without guessing a date", async () => {
+    const r = await dispatchTool(friends, "correct", { person: "theo", text, endsWhen, askedBy: "theo", secret: false }, undefined, undefined, undefined, undefined, { store: living })
+    expect(r.isError).toBeFalsy()
+    expect(r.result).toMatchObject({ after: { kind: "limit", endsWhen }, saved: expect.stringContaining(endsWhen) })
+    const shown = await askImpressions(friends, living, { about: { person: "theo" } })
+    expect(shown).toMatchObject({ impressions: [{ kind: "limit", endsWhen }] })
+    const [saved] = await living.getImpressions({ person: "theo" })
+    expect(saved).not.toHaveProperty("validUntil")
+    for (const value of ["", "   ", 7, null]) {
+      const invalid = await dispatchTool(friends, "correct", { person: "theo", text, endsWhen: value }, undefined, undefined, undefined, undefined, { store: living })
+      expect(invalid).toMatchObject({ isError: true, result: { status: "invalid" } })
+    }
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "preference", text, endsWhen })).toMatchObject({ ok: false, status: "invalid" })
+    expect(await correctImpression(friends, living, { about: { person: "theo" }, kind: "time_zone", text: "Europe/Dublin", endsWhen })).toMatchObject({ ok: false, status: "invalid" })
+  })
+
+  it("requires a matched event and real later evidence, and cites the agent's delivered draft", async () => {
+    const result = await correctImpression(friends, living, { about: { person: "theo" }, kind: "limit", text, endsWhen, askedBy: "theo", secret: false, until: days(3).toISOString(), now: T0 })
+    if (!result.ok || !("after" in result)) throw new Error(JSON.stringify(result))
+    const id = result.after.id
+    const lasting = await correctImpression(friends, living, { about: { person: "theo" }, kind: "limit", text: "No calls", askedBy: "theo", now: T0 })
+    if (!lasting.ok || !("after" in lasting)) throw new Error(JSON.stringify(lasting))
+    await say([
+      { type: "message", from: "agent", text: "First draft: here is the complete proposal.", at: at(20) },
+      { type: "message", from: "theo", text: "The draft may arrive tomorrow", at: at(30) },
+    ])
+    const pass = (evidence: ReturnType<typeof ev>, met?: string) => reflect(friends, living, { room: ROOM, now: new Date(at(25)), proposals: [{ op: "end", impressions: [id, lasting.after.id], evidence, ...(met === undefined ? {} : { met }) }] })
+    for (const [evidence, met] of [[ev("o5"), undefined], [ev("o5"), "another event"], [ev("o1"), endsWhen], [ev("o6"), endsWhen], [ev("missing"), endsWhen]] as const) {
+      expect(await pass(evidence, met)).toMatchObject({ applied: { ended: 0 } })
+      expect((await living.getImpressions({ person: "theo" })).find((i) => i.id === id)).not.toHaveProperty("over")
+    }
+    expect(await pass(ev("o5"), endsWhen)).toMatchObject({ applied: { ended: 1 } })
+    const ended = (await living.getImpressions({ person: "theo" })).find((i) => i.id === id)!
+    expect(ended).toMatchObject({ over: at(20), validUntil: at(20), evidence: [{ room: ROOM, observationId: "o5", at: at(20), quote: "First draft: here is the complete proposal." }] })
+    expect((await keepUp(friends, living, { now: new Date(at(25)), closed: true })).closed).toEqual([expect.objectContaining({ id, how: "ended", closedAt: at(20) })])
+    expect((await askImpressions(friends, living, { about: { person: "theo" }, now: new Date(at(25)) }))).toMatchObject({ impressions: [expect.objectContaining({ text: "No calls" })] })
+  })
+
+  it("keeps event endings in the person's words and separate from guessed deadlines", async () => {
+    await say([{ type: "message", from: "theo", text, at: at(10) }])
+    const proposal = { op: "add", about: { person: "theo" }, kind: "limit", text, endsWhen, secret: false, until: days(3).toISOString(), evidence: ev("o5") }
+    expect(await reflect(friends, living, { room: ROOM, now: days(1), proposals: [{ ...proposal, endsWhen: "the test passes" }] })).toMatchObject({ applied: { added: 0 }, rejected: [expect.objectContaining({ reason: expect.stringContaining("endsWhen") })] })
+    expect(await reflect(friends, living, { room: ROOM, now: days(1), proposals: [proposal] })).toMatchObject({ applied: { added: 1 }, rejected: [] })
+    const [saved] = await living.getImpressions({ person: "theo" })
+    expect(saved).toMatchObject({ endsWhen, validUntil: days(3).toISOString() })
+    const { asked, think } = lane([])
+    await reflect(friends, living, { room: ROOM, now: days(1) }, think)
+    expect(asked[0].prompt).toContain(`ends when ${JSON.stringify(endsWhen)}`)
+    // The event is still unresolved: the model made no completion proposal.
+    expect((await living.getImpressions({ person: "theo" }))[0]).not.toHaveProperty("over")
+  })
+
+  it.each([5, 30])("keeps the earlier ending when the date is minute %i and delivery is minute 20", async (minute) => {
+    const result = await correctImpression(friends, living, { about: { person: "theo" }, kind: "limit", text, endsWhen, askedBy: "theo", secret: false, until: at(minute), now: T0 })
+    if (!result.ok || !("after" in result)) throw new Error(JSON.stringify(result))
+    await say([{ type: "message", from: "agent", text: "First draft: the complete proposal.", at: at(20) }])
+    expect(await reflect(friends, living, { room: ROOM, now: new Date(at(25)), proposals: [{ op: "end", impressions: [result.after.id], met: endsWhen, evidence: ev("o5") }] })).toMatchObject({ applied: { ended: 1 }, rejected: [] })
+    const closedAt = at(Math.min(minute, 20))
+    const [saved] = await living.getImpressions({ person: "theo" })
+    expect(saved).toMatchObject({ validUntil: closedAt, over: closedAt, evidence: [{ observationId: "o5", at: at(20) }] })
+    expect((await keepUp(friends, living, { now: new Date(at(25)), closed: true })).closed).toEqual([expect.objectContaining({ id: result.after.id, closedAt })])
+  })
+
+  it("revisits a missed draft on the deep pass and does not revive its original restriction", async () => {
+    await say([{ type: "message", from: "theo", text, at: at(10) }])
+    const proposal = { op: "add", about: { person: "theo" }, kind: "limit", text, endsWhen, secret: false, evidence: ev("o5") }
+    await reflect(friends, living, { room: ROOM, now: new Date(at(15)), proposals: [proposal] })
+    const [saved] = await living.getImpressions({ person: "theo" })
+    await say([{ type: "message", from: "agent", text: "First draft: the complete proposal.", at: at(20) }])
+    await reflect(friends, living, { room: ROOM, now: new Date(at(25)) }, lane([]).think)
+    const { asked, think } = lane([{ op: "end", impressions: [saved.id], met: endsWhen, evidence: ev("o6") }])
+    expect(await reflect(friends, living, { depth: "deep", now: new Date(at(30)) }, think)).toMatchObject({ applied: { ended: 1 }, rejected: [] })
+    expect(asked[0].prompt.split("# Previously reflected observations")[1]).toContain("First draft: the complete proposal.")
+    await reflect(friends, living, { room: ROOM, now: new Date(at(35)), proposals: [proposal] })
+    expect((await askImpressions(friends, living, { about: { person: "theo" }, now: new Date(at(35)) }))).toMatchObject({ impressions: [] })
+  })
+
+  it("uses the newly stated ending, including removing it, and versions changed endings", async () => {
+    const input = { about: { person: "theo" }, kind: "limit" as const, text, askedBy: "theo", secret: false, now: T0 }
+    const first = await correctImpression(friends, living, { ...input, endsWhen })
+    if (!first.ok || !("after" in first)) throw new Error(JSON.stringify(first))
+    const next = await correctImpression(friends, living, { ...input, endsWhen: "the review is done", now: new Date(at(10)) })
+    if (!next.ok || !("after" in next)) throw new Error(JSON.stringify(next))
+    expect(next.after).toMatchObject({ endsWhen: "the review is done" })
+    expect(next.after.version).not.toBe(first.after.version)
+    await correctImpression(friends, living, { ...input, now: new Date(at(20)) })
+    expect((await living.getImpressions(input.about))[0]).not.toHaveProperty("endsWhen")
+    const repaired = await correctImpression(friends, living, { ...input, replaces: first.after.id, kind: "preference", text: "Let me know your plan", now: new Date(at(30)) })
+    expect(repaired).toMatchObject({ ok: true, after: { kind: "preference" } })
+    expect((await living.getImpressions(input.about))[0]).not.toHaveProperty("endsWhen")
+  })
+})
+
 describe("quick pass", () => {
   it("keeps an agent's follow-up as a plan, including when the same speaker confirms it", async () => {
     const about = { person: "theo" }

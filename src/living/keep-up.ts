@@ -29,7 +29,7 @@ const SHOWN = 20
 const PLACES = [8, 7, 5]
 
 /** A limit to keep to, and who or what it is about. */
-export type HeldLimit = Omit<ImpressionView, "text" | "why"> & Pick<Impression, "about"> & { why: Omit<ImpressionView["why"][number], "quote">[] }
+export type HeldLimit = Omit<ImpressionView, "text" | "endsWhen" | "why"> & Pick<Impression, "about"> & { why: Omit<ImpressionView["why"][number], "quote">[] }
 
 export interface Drifting {
   friendId: string
@@ -120,7 +120,7 @@ export async function keepUp(friends: FriendStore, living: LivingStore, input: {
     return held.filter((limit) => ("person" in limit.about ? people.has(limit.about.person) : subjectKey(limit.about) === subjectKey(about))).map((limit) => {
       if (!limits.has(limit.id)) {
         const shown = view(limit, now)
-        const { text: _text, why, ...details } = shown
+        const { text: _text, endsWhen: _endsWhen, why, ...details } = shown
         limits.set(limit.id, { ...details, about: limit.about, why: why.map(({ room, observationId, at }) => ({ room, observationId, at })) })
       }
       return limit.id

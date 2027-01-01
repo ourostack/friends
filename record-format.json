@@ -723,6 +723,7 @@
           "contradictions?": "number",
           "doneAt?": "string",
           "dueAt?": "string",
+          "endsWhen?": "string",
           "everyDays?": "number",
           "evidence": [
             {
