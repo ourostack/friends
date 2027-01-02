@@ -560,7 +560,7 @@
         },
         "asked-by": {
           "type": "string",
-          "description": "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own"
+          "description": "who said it, when it is a person (friend id or provider:externalId), always for a limit; only the setter can change a room limit; omit when it is your own, which keeps the agent's authority"
         },
         "with": {
           "type": "string",
@@ -590,7 +590,7 @@
     },
     {
       "name": "forget",
-      "summary": "To forget one impression and its observations, pass its id as impression and its version. If stale, choose the intended wording from choices and retry with its id and version. Omit both only to forget everything about the person (their impressions and the messages they sent once they had a friend record; stays names any earlier ones under the handles they have now) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
+      "summary": "To forget one impression and its observations, pass its id as impression and its version. If stale, choose the intended wording from choices and retry with its id and version. Omit both only to forget everything about the person (their impressions and the messages they sent once they had a friend record; stays names any earlier ones under the handles they have now) or the room (its impressions and its log). Other impressions lose any quote from what was forgotten. A limit someone else set about the person stays when the person asks, and stays says so; whoever set it can lift it. Room members may forget only their own room limits, even after expiry; ordinary room impressions remain editable. Forgetting the whole room is refused without changing anything while another setter's limit remains. Ask its setter to lift it first; if the setter is unknown, ask the agent's owner to review it. Omitting askedBy retains the agent's authority. Their friend record, notes and trust stay. Returns how many impressions and observations went, and what stays.",
       "effect": "private",
       "flags": {
         "person": {

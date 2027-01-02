@@ -38,7 +38,7 @@ const latestOf = (a: Record<string, string> = {}, b: Record<string, string> = {}
 // Everything about someone, or a room.
 
 /** Everything about a person or a room up to a time was forgotten, so what another copy had heard by then goes too.
- * `keepsLimits`: the person asked, so limits someone else set about them stay. */
+ * `keepsLimits`: a person asked, so other setters' person limits and room limits unseen on that copy stay. */
 export interface Wiped {
   id: string
   forgotten: string
@@ -208,7 +208,7 @@ function afterWiping(item: Impression, wiped: readonly Wiped[]): Impression | nu
   let left = item
   for (const { id, forgotten, keepsLimits } of newTo(item, wiped)) {
     const theirs = subjectKey(item.about) === id || (item.with !== undefined && `person:${item.with}` === id)
-    if (theirs && keepsLimits && item.kind === "limit" && item.saidBy && `person:${item.saidBy}` !== id) continue
+    if (theirs && keepsLimits && item.kind === "limit" && ("room" in item.about || (item.saidBy && `person:${item.saidBy}` !== id))) continue
     if (theirs) {
       if (lastSaid(item) <= forgotten || (item.formedAt <= forgotten && item.basis !== "stated")) return null
     }

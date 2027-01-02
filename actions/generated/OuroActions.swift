@@ -2877,7 +2877,7 @@ public struct CorrectOutput: Codable, Sendable, Hashable {
     }
 }
 
-/// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.
+/// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set. A room limit is only its setter's or the agent's to change.
 @MainActor
 public enum CorrectAction {
     public static let id = "correct"
@@ -2917,7 +2917,7 @@ public enum CorrectAction {
 
 public struct CorrectIntent: AppIntent {
     public static let title: LocalizedStringResource = "Correct impression"
-    public static let description = IntentDescription("Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.")
+    public static let description = IntentDescription("Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set. A room limit is only its setter's or the agent's to change.")
 
     @Parameter(title: "Person", description: "the friend id it is about")
     public var person: String?
@@ -2933,7 +2933,7 @@ public struct CorrectIntent: AppIntent {
     public var replaces: String?
     @Parameter(title: "Version", description: "the version read with replaces, required after two copies reword the same impression")
     public var version: String?
-    @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId), always for a limit; omit when it is your own")
+    @Parameter(title: "Said by", description: "who said it, when it is a person (friend id or provider:externalId), always for a limit; only the setter can change a room limit; omit when it is your own, which keeps the agent's authority")
     public var askedBy: String?
     @Parameter(title: "With", description: "relation only: the other person's friend id")
     public var with: String?
@@ -3000,7 +3000,7 @@ public struct CorrectButton<Label: View>: View {
             label
         }
         .accessibilityAction { Task { await press(.assistiveTechnology) } }
-        .accessibilityHint(Text(verbatim: "Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set."))
+        .accessibilityHint(Text(verbatim: "Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set. A room limit is only its setter's or the agent's to change."))
     }
 
     /// One press, from any origin, with this button's input. A failure goes to CorrectAction.failed.

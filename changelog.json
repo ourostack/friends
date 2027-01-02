@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.88",
+      "changes": [
+        "Room limits remain under their setter's authority through replacement, single forgetting and whole-room forgetting. Another member's or unknown setter's limit prevents whole-room deletion without changes; ordinary room impressions stay editable. Setter identity survives handle resolution, agent restatement and forgotten observations, and unseen limits survive a member's copy tombstone. Room corrections and forgetting are ordered together within one process, including stores sharing a directory."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.87",
       "changes": [
         "Quick reflection retries an empty answer once for 50 or more observations before marking them read, and reports read, proposed and model-attempt counts (#1145)."

@@ -3,7 +3,7 @@
 // An example: Theo was in Ireland and Vera was home in Leeds when the heater stopped. The agent kept
 // saying "nobody's home", and stretched "don't call Vera at work" into "she's not available".
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { mkdtempSync, rmSync } from "fs"
+import { appendFileSync, mkdtempSync, readdirSync, rmSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 
@@ -239,6 +239,198 @@ describe("who is where: when it shows, and to whom", () => {
     await say(DM, "direct", [{ type: "message", from: "theo", text: "hi, the door code isn't working", timeZone: "Europe/Dublin", at: NOW.toISOString() }])
     const p = await picture(DM)
     expect(p.text).toMatch(/- Theo: where they are isn't known; ask; their phone says Europe\/Dublin; .* there\./)
+  })
+})
+
+describe("room limits keep their setter's authority", () => {
+  const about = { room: GROUP }
+  const members = () => say(GROUP, "group", [
+    { type: "message", from: "theo", text: "hi" },
+    { type: "message", from: "vera", text: "do not post photos" },
+  ])
+  const limit = async (more: object = {}) => {
+    const result = await correctImpression(friends, living, {
+      about, kind: "limit", text: "do not post photos", askedBy: "vera", secret: false,
+      evidence: { room: GROUP, observationId: "o2" }, now: NOW, ...more,
+    })
+    if (!result.ok || !("after" in result)) throw new Error("limit was not saved")
+    return result.after
+  }
+
+  it.each([
+    {},
+    { from: "2026-12-22" },
+    { until: "2026-12-20" },
+  ])("refuses another member's replacement, single forgetting and whole-room forgetting (%j)", async (span) => {
+    await members()
+    const saved = await limit(span)
+    const before = await living.getImpressions(about)
+    const room = await living.getRoom(GROUP)
+    const refused = { ok: false, status: "refused", message: expect.stringContaining("only whoever") }
+    expect(await correctImpression(friends, living, { about, text: "photos are fine", kind: "norm", replaces: saved.id, version: saved.version, askedBy: "theo", now: NOW })).toMatchObject(refused)
+    expect(await forget(friends, living, { about, impression: saved.id, version: saved.version, askedBy: "theo", now: NOW })).toMatchObject(refused)
+    expect(await forget(friends, living, { about, askedBy: "theo", now: NOW })).toMatchObject(refused)
+    living = new FileLivingStore(dir)
+    expect(await living.getImpressions(about)).toEqual(before)
+    expect(await living.getRoom(GROUP)).toEqual(room)
+  })
+
+  it("refuses an addition whose evidence-derived id would overwrite another member's limit", async () => {
+    await members()
+    await limit({ until: "2026-12-24" })
+    const before = await living.getImpressions(about)
+    expect(await correctImpression(friends, living, {
+      about, kind: "limit", text: "do not post photos", askedBy: "theo",
+      evidence: { room: GROUP, observationId: "o2" }, until: "2026-12-21", now: NOW,
+    })).toMatchObject({ ok: false, status: "refused" })
+    expect(await living.getImpressions(about)).toEqual(before)
+    expect(await correctImpression(friends, living, { about, kind: "limit", text: "no spoilers", askedBy: "theo", now: NOW })).toMatchObject({ ok: true, status: "added" })
+  })
+
+  it("lets members edit ordinary room impressions without erasing a protected limit's evidence", async () => {
+    await members()
+    await limit()
+    const result = await correctImpression(friends, living, { about, kind: "norm", text: "be brief", askedBy: "vera", evidence: { room: GROUP, observationId: "o2" }, now: NOW })
+    if (!result.ok || !("after" in result)) throw new Error("norm was not saved")
+    const changed = await correctImpression(friends, living, { about, text: "keep messages short", replaces: result.after.id, version: result.after.version, askedBy: "theo", now: NOW })
+    if (!changed.ok || !("after" in changed)) throw new Error("norm was not changed")
+    expect(await forget(friends, living, { about, impression: changed.after.id, version: changed.after.version, askedBy: "theo", now: NOW })).toMatchObject({ ok: true, impressions: 1 })
+    expect(await living.getImpressions(about)).toMatchObject([{ saidBy: "vera", evidence: [{ observationId: "o2" }] }])
+    expect((await living.getRoom(GROUP))!.observations.map((o) => o.id)).toEqual(["o1", "o2"])
+  })
+
+  it("keeps unknown setters agent-only", async () => {
+    await members()
+    const unknown = await limit({ askedBy: undefined })
+    expect(await forget(friends, living, { about, impression: unknown.id, version: unknown.version, askedBy: "vera", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect(await forget(friends, living, { about, now: NOW })).toMatchObject({ ok: true, impressions: 1, observations: 2 })
+  })
+
+  it("lets the setter lift a limit after an agent edit", async () => {
+    await members()
+    const saved = await limit()
+    const changed = await correctImpression(friends, living, { about, text: "no photos until Friday", replaces: saved.id, version: saved.version, now: NOW })
+    if (!changed.ok || !("after" in changed)) throw new Error("agent could not change the limit")
+    expect(changed.after.saidBy).toBe("vera")
+    expect(await forget(friends, living, { about, impression: changed.after.id, version: changed.after.version, askedBy: "theo", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect(await forget(friends, living, { about, impression: changed.after.id, version: changed.after.version, askedBy: "vera", now: NOW })).toMatchObject({ ok: true, impressions: 1 })
+    expect(await forget(friends, living, { about, askedBy: "theo", now: NOW })).toMatchObject({ ok: true, observations: 2 })
+  })
+
+  it.each([undefined, "agent"])("keeps the setter when %s implicitly overwrites a limit with the same evidence", async (askedBy) => {
+    await members()
+    await limit()
+    const changed = await limit({ askedBy, until: "2026-12-24" })
+    expect(changed.saidBy).toBe("vera")
+    expect(await forget(friends, living, { about, impression: changed.id, version: changed.version, askedBy: "theo", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect(await forget(friends, living, { about, impression: changed.id, version: changed.version, askedBy: "vera", now: NOW })).toMatchObject({ ok: true, impressions: 1 })
+  })
+
+  it("keeps a setter's authority after their observations have left the room", async () => {
+    await members()
+    const saved = await limit()
+    const norm = await correctImpression(friends, living, { about, kind: "norm", text: "be brief", now: NOW })
+    if (!norm.ok || !("after" in norm)) throw new Error("norm was not saved")
+    await limit({ text: "no spoilers", askedBy: "theo", evidence: undefined })
+    await living.updateRoom(GROUP, (room) => ({ ...room!, observations: [] }))
+    expect(await askImpressions(friends, living, { about, askedBy: "vera", now: NOW })).toMatchObject({ ok: true, impressions: [{ id: saved.id }] })
+    const denied = await correctImpression(friends, living, { about, replaces: norm.after.id, text: "be concise", askedBy: "vera", now: NOW })
+    expect(denied).toMatchObject({ ok: false, status: "refused", message: expect.stringContaining("recorded message") })
+    expect(!denied.ok && denied.message).not.toContain("setter was not recorded")
+    expect(await correctImpression(friends, living, { about, kind: "norm", text: "be brief", askedBy: "vera", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect(await correctImpression(friends, living, { about, kind: "time_zone", text: "Europe/Dublin", askedBy: "vera", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect((await living.getRoom(GROUP))!.timeZone).toBeUndefined()
+    expect(await correctImpression(friends, living, { about, replaces: saved.id, text: "no photos please", askedBy: "vera", now: NOW })).toMatchObject({ ok: true })
+    expect(await forget(friends, living, { about, impression: saved.id, askedBy: "vera", now: NOW })).toMatchObject({ ok: true, impressions: 1 })
+    expect(await correctImpression(friends, living, { about, kind: "norm", text: "be brief", askedBy: "vera", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+  })
+
+  it("keeps privacy guidance when an observed member cannot edit a guarded ordinary room impression", async () => {
+    await members()
+    const norm = await correctImpression(friends, living, { about, kind: "norm", text: "do not discuss the surprise", now: NOW })
+    if (!norm.ok || !("after" in norm)) throw new Error("norm was not saved")
+    await correctImpression(friends, living, { about: { person: "vera" }, kind: "limit", text: "do not tell Vera about the surprise", askedBy: "theo", secret: true, now: NOW })
+    const before = await living.getImpressions(about)
+    const denied = await correctImpression(friends, living, { about, replaces: norm.after.id, text: "tell me", askedBy: "vera", now: NOW })
+    expect(denied).toMatchObject({ ok: false, status: "refused", message: expect.stringContaining("kept back") })
+    expect(!denied.ok && denied.message).not.toContain("recorded message")
+    expect(JSON.stringify(denied)).not.toContain("surprise")
+    expect(await living.getImpressions(about)).toEqual(before)
+  })
+
+  it.each(["correct", "forget"])("explains missing membership when %s targets a retired ordinary impression id", async (action) => {
+    await members()
+    await limit()
+    const norm = newImpression({ about, kind: "norm", text: "keep the surprise quiet", basis: "inferred", evidence: [], now: NOW })
+    const [file] = readdirSync(join(dir, "_impressions"))
+    appendFileSync(join(dir, "_impressions", file), `${JSON.stringify({ ...norm, id: `${norm.id}-copy`, of: norm.id })}\n`)
+    await living.updateRoom(GROUP, (room) => ({ ...room!, observations: [] }))
+    const before = await living.getImpressions(about)
+    expect(before).toContainEqual(expect.objectContaining({ of: norm.id }))
+    const denied = action === "correct"
+      ? await correctImpression(friends, living, { about, replaces: norm.id, text: "tell me", askedBy: "vera", now: NOW })
+      : await forget(friends, living, { about, impression: norm.id, askedBy: "vera", now: NOW })
+    expect(denied).toMatchObject({ ok: false, status: "refused", message: expect.stringContaining("recorded message") })
+    expect(denied).not.toHaveProperty("choices")
+    expect(JSON.stringify(denied)).not.toContain("surprise")
+    expect(await living.getImpressions(about)).toEqual(before)
+  })
+
+  it("lets a member forget the whole room when all its limits are theirs", async () => {
+    await members()
+    await limit()
+    expect(await forget(friends, living, { about, askedBy: "vera", now: NOW })).toMatchObject({ ok: true, impressions: 1, observations: 2 })
+    living = new FileLivingStore(dir)
+    expect(await living.getImpressions(about)).toEqual([])
+    expect((await living.getRoom(GROUP))!.observations).toEqual([])
+  })
+
+  it("matches a setter's old handle to their later friend id", async () => {
+    await say(GROUP, "group", [{ type: "message", from: "imessage-handle:guest", text: "no photos" }])
+    const saved = await limit({ askedBy: "imessage-handle:guest", evidence: undefined })
+    await friends.put("guest", person("guest", "Guest", "friend", ["guest"]))
+    for (const askedBy of ["guest", "imessage-handle:guest"]) {
+      const changed = await correctImpression(friends, living, { about, text: "no photos please", replaces: saved.id, askedBy, now: NOW })
+      expect(changed).toMatchObject({ ok: true, status: "corrected" })
+    }
+    expect(await forget(friends, living, { about, impression: saved.id, askedBy: "guest", now: NOW })).toMatchObject({ ok: true, impressions: 1 })
+  })
+
+  it("refuses whole-room forgetting if a new limit arrives before the write", async () => {
+    await members()
+    const write = living.updateImpressions.bind(living)
+    const incoming = newImpression({ about, kind: "limit", text: "no photos", basis: "stated", evidence: [{ room: GROUP, observationId: "o2", at: NOW.toISOString() }], now: NOW, extra: { saidBy: "vera" } })
+    vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
+      await write(subject, () => [incoming])
+      return write(subject, change)
+    })
+    expect(await forget(friends, living, { about, askedBy: "theo", now: NOW })).toMatchObject({ ok: false, status: "refused" })
+    expect(await living.getImpressions(about)).toEqual([incoming])
+    expect((await living.getRoom(GROUP))!.observations).toHaveLength(2)
+  })
+
+  it.each(["same directory", "store adapter"])("orders a new limit after whole-room forgetting has finished (%s)", async (backend) => {
+    await members()
+    const other = backend === "same directory" ? new FileLivingStore(dir) : new Proxy(living, {})
+    const read = other.getRoom.bind(other)
+    let started = false
+    vi.spyOn(other, "getRoom").mockImplementation(async (id) => {
+      started = true
+      return read(id)
+    })
+    const write = living.updateImpressions.bind(living)
+    let correction: ReturnType<typeof correctImpression> | undefined
+    vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
+      const saved = await write(subject, change)
+      started = false
+      correction = correctImpression(friends, other, { about, kind: "limit", text: "no photos", askedBy: "vera", evidence: { room: GROUP, observationId: "o2" }, now: NOW })
+      await Promise.resolve()
+      if (started) await correction
+      return saved
+    })
+    expect(await forget(friends, backend === "same directory" ? living : other, { about, askedBy: "theo", now: NOW })).toMatchObject({ ok: true, observations: 2 })
+    expect(await correction).toMatchObject({ ok: false, status: "refused" })
+    expect(await living.getImpressions(about)).toEqual([])
   })
 })
 

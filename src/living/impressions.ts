@@ -13,6 +13,7 @@ import { restate } from "./person-rhythm"
 import { latest, rootOf, shortHash, subjectKey, versionOf } from "./join"
 import { dueZone } from "./room-clock"
 import type { LivingStore } from "./store"
+import { withLivingEdit } from "./store"
 import type { PersonRhythm, Evidence, Impression, ImpressionBasis, ImpressionKind, Observation, PartyRef, StrengthBand, Subject, WhereaboutsSource } from "./types"
 import { AGENT, QUOTE_LIMIT } from "./types"
 import { endingOf, isTransit, isWhereKind, onTopic, topicOf } from "./kinds"
@@ -180,14 +181,15 @@ export async function liveImpressions(friends: FriendReader, living: LivingStore
 }
 
 /** What someone does with impressions: see them, change or forget one, or forget everything about the subject. */
-type Act = "see" | "change" | "forget_all"
+type Act = "see" | "change" | "forget_all" | "clock"
+type Access = ((item: { id: string; saidBy?: PartyRef }) => boolean) & { refusal?: Refusal }
 
-/** Which impressions of a subject someone may see or change. The agent: all of them. The person, or for a room someone
- * who has been in it: all, except that a limit someone else set about them stays when they change or forget. While one
+/** Which impressions of a subject someone may see or change. The agent: all of them. Room limits belong to their setter;
+ * forgetting a room is refused while any limit is protected. The person: all, except that a limit someone else set about them stays when they change or forget. While one
  * is secret, or not known not to be, they also see and change only what they said themselves and what you learned in
  * rooms they spoke in, since the rest can give away what it keeps. Whoever said something about someone else: that.
  * Anyone else is refused. */
-async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, act: Act, current?: Impression[]): Promise<Refusal | ((item: { id: string; saidBy?: PartyRef }) => boolean)> {
+async function mayAccess(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, now: Date, act: Act, current?: Impression[]): Promise<Refusal | Access> {
   const asker = askedBy === undefined ? AGENT : await resolveParty(friends, askedBy)
   if (asker === AGENT) return () => true
   const all = current ?? await living.getImpressions(subject)
@@ -196,20 +198,39 @@ async function mayAccess(friends: FriendStore, living: LivingStore, subject: Sub
     return { ok: false, status: "refused", message: "what the agent thinks of someone is theirs to ask about: only that person can see or change it" }
   }
   const theirRooms = new Set((await living.listRooms()).filter((room) => room.observations.some((o) => o.from === asker)).map((room) => room.id))
-  if ("room" in subject && !theirRooms.has(subject.room)) return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
+  const setters = "room" in subject
+    ? (await Promise.all(all.filter((item) => item.kind === "limit").map(async (item) => ({
+      item, setter: item.saidBy ? await resolveParty(friends, item.saidBy) : undefined,
+    }))))
+    : []
+  if ("room" in subject && !theirRooms.has(subject.room)) {
+    const mine = new Set(setters.filter(({ setter }) => setter === asker).map(({ item }) => item.id))
+    if (act !== "forget_all" && act !== "clock" && mine.size) return Object.assign(
+      (item: { id: string }) => mine.has(item.id),
+      { refusal: { ok: false, status: "refused", message: "Your recorded messages have left the room. You can still read, change or lift your own limits. Ask a current room member to edit ordinary impressions; another setter's limits remain theirs to change or lift." } satisfies Refusal },
+    )
+    return { ok: false, status: "refused", message: "only someone who has been in this room can see or change what the agent thinks of it" }
+  }
+  const roomLimits = act !== "see" ? setters.filter(({ setter }) => setter !== asker).map(({ item }) => item) : []
+  if (act === "forget_all" && roomLimits.length) return {
+    ok: false, status: "refused",
+    message: `Nothing was forgotten. The room stays: ${stays(roomLimits)}. Ask the setter to lift their limit, or the agent's owner to review a limit whose setter is unknown. To forget an ordinary impression, call impressions, then forget with its impression id and version; that does not forget the whole room.`,
+  }
   const others = ("person" in subject ? all : await living.getImpressions({ person: asker })).filter((item) => item.kind === "limit" && item.saidBy && item.saidBy !== asker)
   const limits = others.filter((item) => limitHolds(item, now))
   const safe = (item: Impression) => item.saidBy === asker || ((!item.saidBy || item.saidBy === AGENT) && item.evidence.length > 0 && item.evidence.every((e) => theirRooms.has(e.room)))
   const guarded = act !== "forget_all" && limits.some((item) => item.secret !== false) ? all.filter((item) => !safe(item)) : []
   // Expiry lifts the restriction, but doesn't let the subject read the original words through an edit.
-  const held = new Set([...guarded, ...(act === "see" ? [] : act === "change" ? others : limits)].map((item) => item.id))
+  const held = new Set([...guarded, ...roomLimits, ...(act === "see" ? [] : act === "change" ? others : limits)].map((item) => item.id))
   return (item) => !held.has(item.id)
 }
 
 /** What to tell someone about what they may not see or change, when any of it is secret. */
 const kept = (held: readonly Impression[]) =>
   held.some((item) => item.secret !== false && (item.kind === "limit" || "room" in item.about)) ? ". Tell them something is being kept back, not what it is, and never that there is nothing" : ""
-const stays = (held: readonly Impression[]) => `only whoever said it can change or lift it${kept(held)}`
+const stays = (held: readonly Impression[]) =>
+  `only whoever said it can change or lift it${kept(held)}` +
+  (held.some((item) => item.kind === "limit" && "room" in item.about && !item.saidBy) ? ". Ask the agent's owner to review a room limit whose setter was not recorded" : "")
 
 async function checkSubject(friends: FriendStore, living: LivingStore, subject: Subject): Promise<Refusal | null> {
   if ("person" in subject) {
@@ -327,13 +348,13 @@ export function sameText(a: string, b: string): boolean {
 const saysSame = (a: Impression, b: Impression) => rootOf(a) !== rootOf(b) && a.kind === b.kind && a.saidBy === b.saidBy && a.with === b.with && sameText(a.text, b.text)
 
 /** A saved id may now name another copy's wording. Offer only the versions this caller can change, never their evidence. */
-function stale(list: Impression[], held: Impression[], root: string, action: "correct" | "forget", now: Date): Stale | Refusal {
-  const family = list.filter((item) => rootOf(item) === root && (item.kind !== "limit" || limitHolds(item, now)))
+function stale(list: Impression[], held: Impression[], root: string, action: "correct" | "forget", now: Date, refusal?: Refusal): Stale | Refusal {
+  const family = list.filter((item) => rootOf(item) === root && ("room" in item.about || item.kind !== "limit" || limitHolds(item, now)))
   if (!family.length) return { ok: false, status: "not_found", message: `no impression '${root}' about this subject; call impressions to see their ids` }
   const choices = family.filter((item) => !held.includes(item)).map((item) => ({
     id: item.id, version: versionOf(item), text: item.text, ...pick(item, ["saidBy", "validFrom", "validUntil", "endsWhen"]),
   }))
-  if (!choices.length) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
+  if (!choices.length) return refusal ?? { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
   const field = action === "correct" ? "replaces" : "impression"
   return { ok: false, status: "stale", message: `I couldn't match that id to the words you saw. Nothing changed. Pick the wording you meant from choices and call ${action} again with its id as ${field} and its version.`, choices }
 }
@@ -352,28 +373,35 @@ async function prepareEdit(friends: FriendStore, living: LivingStore, input: { a
   if (action === "forget" && typeof may !== "function") return may
   const held = current.filter((item) => typeof may !== "function" || !may(item))
   const named = current.find((item) => item.id === id)
+  if (named && typeof may === "function" && !may(named) && may.refusal) return may.refusal
   if (id) {
     const split = named?.of || current.some((item) => item.of === id)
-    if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action, now)
+    if (!named || held.includes(named) || (version === undefined ? split : version !== versionOf(named))) return stale(current, held, named?.of ?? id, action, now, typeof may === "function" ? may.refusal : undefined)
   }
 
   // Access, duplicate detection and the evidence to erase all depend on the same snapshot.
-  const snapshot = named && JSON.stringify(current)
+  const snapshot = (named || "room" in about) && JSON.stringify(current)
   const update = async (change: (list: Impression[]) => Impression[]) => {
     let moved: string | undefined
+    let roomChanged = false
     const saved = await living.updateImpressions(about, (list, hadOtherWording) => {
+      if (!named && "room" in about && JSON.stringify(list) !== snapshot) {
+        roomChanged = true
+        return list
+      }
       if (named && (JSON.stringify(list) !== snapshot || (version === undefined && hadOtherWording?.(named)))) {
         moved = rootOf(named)
         return list
       }
       return change(list)
     })
+    if (roomChanged) return { ok: false, status: "refused", message: `The room's impressions changed while you were asking. Nothing changed. Call impressions, then retry ${action}.` } satisfies Refusal
     if (!moved) return saved
     const allowed = await mayAccess(friends, living, about, askedBy, now, "change", saved)
     if (typeof allowed !== "function") return allowed
-    return stale(saved, saved.filter((item) => !allowed(item)), moved, action, now)
+    return stale(saved, saved.filter((item) => !allowed(item)), moved, action, now, allowed.refusal)
   }
-  return { current, named, held, update }
+  return { current, named, held, may, update }
 }
 
 /** The same for the same words out of the same message, so what two copies of the agent both learned is one impression. */
@@ -467,7 +495,7 @@ export const TELLS_ABOUT_OTHERS: ReadonlySet<string> = new Set(["friend", "famil
 
 /** Who is telling, and whether they may: the agent, the subject themselves, someone in the room, or someone trusted
  * (friend or family) telling about another person. */
-async function teller(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined): Promise<{ saidBy?: PartyRef; aboutOther: boolean } | Refusal> {
+async function teller(friends: FriendStore, living: LivingStore, subject: Subject, askedBy: string | undefined, act: "change" | "clock" = "change"): Promise<{ saidBy?: PartyRef; aboutOther: boolean } | Refusal> {
   if (askedBy === undefined) return { aboutOther: false }
   const asker = await resolveParty(friends, askedBy)
   if (asker === AGENT) return { aboutOther: false }
@@ -476,7 +504,7 @@ async function teller(friends: FriendStore, living: LivingStore, subject: Subjec
     if (trust && TELLS_ABOUT_OTHERS.has(trust)) return { saidBy: asker, aboutOther: true }
     return { ok: false, status: "refused", message: "only the person themselves, or someone you trust as a friend or family, can tell you about them" }
   }
-  const may = await mayAccess(friends, living, subject, askedBy, new Date(), "change")
+  const may = await mayAccess(friends, living, subject, askedBy, new Date(), act)
   return typeof may === "function" ? { saidBy: asker, aboutOther: false } : may
 }
 
@@ -495,7 +523,11 @@ export function lastDay(validUntil: string): string {
 
 /** Someone's word for what is true becomes a stated impression: strong, and slow to fade or (a relation, a limit, a
  * span) not fading at all. The impression it replaces goes. */
-export async function correctImpression(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
+export function correctImpression(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
+  return withLivingEdit(living, input.about, () => correctNow(friends, living, input))
+}
+
+async function correctNow(friends: FriendStore, living: LivingStore, input: CorrectInput): Promise<CorrectResult> {
   const invalid = invalidTarget(input.replaces, input.version)
   if (invalid) return invalid
   const text = typeof input.text === "string" ? input.text.trim() : ""
@@ -514,7 +546,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   if (validFrom && validUntil && validUntil <= validFrom) return { ok: false, status: "invalid", message: "until must be after from" }
   const notFound = await checkSubject(friends, living, input.about)
   if (notFound) return notFound
-  const who = await teller(friends, living, input.about, input.askedBy)
+  const who = await teller(friends, living, input.about, input.askedBy, input.kind === "time_zone" ? "clock" : "change")
   if ("ok" in who) return who
   const now = input.now ?? new Date()
   if (input.kind === "time_zone") {
@@ -524,7 +556,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   }
   const edit = await prepareEdit(friends, living, input, now, "correct", input.replaces)
   if ("ok" in edit) return edit
-  const { current, named: replaced, held } = edit
+  const { current, named: replaced, held, may } = edit
   const heldIds = new Set(held.map((impression) => impression.id))
   const kind = input.kind ?? replaced?.kind ?? (input.secret === undefined && endsWhen === undefined ? "trait" : "limit")
   if (endsWhen !== undefined && kind !== "limit") return { ok: false, status: "invalid", message: "endsWhen is only for a limit; omit it for other kinds" }
@@ -554,7 +586,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
   // With no time zone known, a day just over in UTC can still be today where they are.
   if (day && !zone && until! <= now.toISOString() && now.getTime() - Date.parse(until!) < 12 * 3_600_000) until = endOfDay(dayIn(now, "UTC"), "UTC")
   const extra: Partial<Impression> = {
-    ...(who.saidBy ? { saidBy: who.saidBy } : {}),
+    ...(who.saidBy ? { saidBy: who.saidBy } : "room" in input.about && replaced?.saidBy ? { saidBy: replaced.saidBy } : {}),
     ...(validFrom ? { validFrom } : {}),
     ...(until ? { validUntil: until } : {}),
     ...(endsWhen ? { endsWhen } : {}),
@@ -600,6 +632,10 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
     if (kind === "limit" && replaced?.kind === "limit") after.id = replaced.id
     status = replaced ? "corrected" : "added"
   }
+  const previous = current.find((item) => item.id === after.id)
+  if ("room" in input.about && !who.saidBy && after.kind === "limit" && previous?.saidBy) after = { ...after, saidBy: previous.saidBy }
+  if (typeof may === "function" && !may(after) && may.refusal) return may.refusal
+  if (heldIds.has(after.id)) return { ok: false, status: "refused", message: `it stays: ${stays(held)}` }
   const written = await edit.update((list) => [
     ...list.filter((impression) => impression.id !== after.id && !(replaced && (impression.id === replaced.id || (saysSame(impression, replaced) && !heldIds.has(impression.id))))),
     after,
@@ -710,7 +746,11 @@ export type ForgetResult =
 
 /** Forget one impression and the observations behind it, or everything about a person (their impressions and what
  * they said) or a room (its impressions and its log). Their friend record, notes and trust stay. */
-export async function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
+export function forget(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
+  return withLivingEdit(living, input.about, () => forgetNow(friends, living, input))
+}
+
+async function forgetNow(friends: FriendStore, living: LivingStore, input: ForgetInput): Promise<ForgetResult> {
   const invalid = invalidTarget(input.impression, input.version)
   if (invalid) return invalid
   const now = input.now ?? new Date()

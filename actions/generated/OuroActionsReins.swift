@@ -262,7 +262,7 @@ extension ReinsAction {
         ReinsAction("impressions", "Impressions", input: ImpressionsInput.self) { input in _ = try await ImpressionsAction.run(input) }
     }
 
-    /// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set.
+    /// Correct impression: Take someone's word for what is true: about them, their room, where someone is, who someone is to them, or a limit they set. A room limit is only its setter's or the agent's to change.
     public static func correct() -> ReinsAction {
         ReinsAction("correct", "Correct impression", input: CorrectInput.self) { input in _ = try await CorrectAction.run(input) }
     }
