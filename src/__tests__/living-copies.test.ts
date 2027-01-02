@@ -37,8 +37,8 @@ class Copy {
   friends!: FileFriendStore
   constructor(name: string, from?: Copy) {
     this.dir = join(root, name)
-    if (from) execFileSync("git", ["clone", "-q", from.dir, this.dir])
-    else execFileSync("git", ["init", "-q", "-b", "main", this.dir])
+    if (from) execFileSync("git", ["clone", "-q", "--template=", from.dir, this.dir])
+    else execFileSync("git", ["init", "-q", "--template=", "-b", "main", this.dir])
     this.friendsDir = join(this.dir, "friends")
     mkdirSync(this.friendsDir, { recursive: true })
   }
@@ -110,6 +110,7 @@ async function agree() {
 
 describe("what two copies each heard", () => {
   it("keeps both sides' messages, in the order they were said, over several rounds", async () => {
+    for (const copy of [a, b]) expect(existsSync(join(copy.dir, ".git", "hooks"))).toBe(false)
     for (const round of [1, 2, 3]) {
       await a.say([{ type: "message", from: "pat", text: `a${round}`, at: at(round * 10) }], round * 10)
       await b.say([{ type: "message", from: "pat", text: `b${round}`, at: at(round * 10 + 1) }], round * 10 + 1)
@@ -1013,6 +1014,23 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     expect(sync(a, b)).toEqual([])
     expect(await reflect(a.friends, a.living, { room: ROOM }, think)).toMatchObject({ status: "nothing_new" })
     await agree()
+  })
+
+  it("counts only observations its marks cover when a merged copy supplies earlier duplicates (#1145)", async () => {
+    await reflect(a.friends, a.living, { room: ROOM }, async () => "[]")
+    expect(sync(a, b)).toEqual([])
+    const messages = (start: number) => Array.from({ length: 50 }, (_, n): ObserveEvent => ({
+      type: "message", from: "pat", messageId: `duplicate-${n}`, text: `message ${n}`, at: at(start + n),
+    }))
+    await a.say(messages(100), 150)
+    await b.say(messages(10), 60)
+    let attempts = 0
+    const result = await reflect(a.friends, a.living, { room: ROOM, depth: "quick" }, async () => {
+      if (++attempts === 1) expect(sync(a, b)).toEqual([])
+      return "[]"
+    })
+    expect(result).toMatchObject({ read: 0, proposed: 0, attempts: 2, unreflected: 50 })
+    expect(await reflect(a.friends, a.living, { room: ROOM }, async () => "[]")).toMatchObject({ read: 50, unreflected: 0 })
   })
 
   it("keeps the dream rhythm someone chose, not the other copy's default", async () => {

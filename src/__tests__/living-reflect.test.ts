@@ -445,6 +445,102 @@ describe("thinking it through yourself", () => {
   })
 })
 
+describe("empty quick reflections (#1145)", () => {
+  const fill = (count: number) => say(Array.from({ length: count - 4 }, (_, k): ObserveEvent => ({
+    type: "message", from: "theo", text: `message ${k}`, at: at(10 + k),
+  })))
+
+  it("retries an empty large batch before marking it read, and keeps arrivals out of both attempts", async () => {
+    await fill(125)
+    const asked: ThinkRequest[] = []
+    const think: Think = async (request) => {
+      asked.push(request)
+      expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
+      if (asked.length === 1) {
+        await say([{ type: "message", from: "juno", text: "a later message", at: at(200) }])
+        return "[]"
+      }
+      expect(request.prompt).toContain(asked[0].prompt)
+      expect(request.prompt).not.toContain("a later message")
+      expect(request.prompt).toContain("Return []")
+      return JSON.stringify([{ op: "add", about: { person: "theo" }, kind: "preference", text: "no emojis", evidence: ev("o4") }])
+    }
+    const result = await reflect(friends, living, { depth: "quick", now: T0 }, think)
+    expect(result).toMatchObject({ status: "reflected", read: 120, proposed: 1, attempts: 2, applied: { added: 1 }, rejected: [], unreflected: 6 })
+    expect(asked).toHaveLength(2)
+    expect(await living.getImpressions({ person: "theo" })).toMatchObject([{ text: "no emojis" }])
+    const next = await reflect(friends, living, { depth: "quick", now: T0 }, lane([]).think)
+    expect(next).toMatchObject({ read: 6, proposed: 0, attempts: 1, unreflected: 0 })
+  })
+
+  it.each([[49, 1], [50, 2]])("finishes a genuinely empty %i-observation batch after %i attempts", async (count, attempts) => {
+    await fill(count)
+    const { think, asked } = lane([])
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({
+      status: "reflected", read: count, proposed: 0, attempts, unreflected: 0, rejected: [],
+    })
+    expect(asked).toHaveLength(attempts)
+    expect(await living.listImpressions()).toEqual([])
+    expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ status: "nothing_new" })
+    expect(asked).toHaveLength(attempts)
+  })
+
+  it.each([null, "not an array", '[{"op":"add"'])("leaves the batch unread when the retry returns %s", async (answer) => {
+    await fill(50)
+    let attempts = 0
+    const result = await reflect(friends, living, { room: ROOM, now: T0 }, async () => ++attempts === 1 ? "[]" : answer)
+    expect(result).toMatchObject({ status: "needs_thought", read: 0, attempts: 2, next: expect.stringContaining("proposed nothing for 50 observations") })
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
+    expect(await living.listImpressions()).toEqual([])
+    expect(await reflect(friends, living, { room: ROOM, now: T0, proposals: [] })).toMatchObject({ read: 50, proposed: 0, attempts: 0, unreflected: 0 })
+  })
+
+  it("preserves a thrown retry error and leaves every observation unread", async () => {
+    await fill(50)
+    let attempts = 0
+    await expect(reflect(friends, living, { room: ROOM, now: T0 }, async () => {
+      if (++attempts === 1) return "[]"
+      throw new Error("model unavailable")
+    })).rejects.toThrow("model unavailable")
+    expect(attempts).toBe(2)
+    expect((await living.getRoom(ROOM))!.lastReflectedAt).toBeUndefined()
+  })
+
+  it("keeps deep passes and explicit proposals at one decision", async () => {
+    await fill(50)
+    const { think, asked } = lane([])
+    expect(await reflect(friends, living, { depth: "deep", now: T0 }, think)).toMatchObject({ read: 50, proposed: 0, attempts: 1 })
+    expect(asked).toHaveLength(1)
+    await fill(54)
+    const brief = await reflect(friends, living, { room: ROOM, now: T0 })
+    expect(brief).toMatchObject({ status: "needs_thought", read: 0, attempts: 0 })
+    expect(await reflect(friends, living, { room: ROOM, now: T0, proposals: [] }, think)).toMatchObject({ read: 50, proposed: 0, attempts: 0 })
+    expect(asked).toHaveLength(1)
+  })
+
+  it("checks the retry's proposals against real evidence", async () => {
+    await fill(50)
+    let attempts = 0
+    const result = await reflect(friends, living, { room: ROOM, now: T0 }, async () => ++attempts === 1 ? "[]" : JSON.stringify([
+      { op: "add", about: { person: "theo" }, kind: "preference", text: "invented", evidence: ev("missing") },
+    ]))
+    expect(result).toMatchObject({ read: 50, proposed: 1, attempts: 2, applied: { added: 0 }, rejected: [{ reason: expect.stringContaining("needs evidence") }] })
+    expect(await living.listImpressions()).toEqual([])
+  })
+
+  it("counts only its own newly read observations when another pass finishes first", async () => {
+    await fill(50)
+    let attempts = 0
+    const result = await reflect(friends, living, { room: ROOM, now: T0 }, async () => {
+      if (++attempts === 1) {
+        expect(await reflect(friends, living, { room: ROOM, now: T0 }, lane([]).think)).toMatchObject({ read: 50, unreflected: 0 })
+      }
+      return "[]"
+    })
+    expect(result).toMatchObject({ read: 0, proposed: 0, attempts: 2, unreflected: 0 })
+  })
+})
+
 describe("a room with more new observations than a pass reads", () => {
   const read = (prompt: string) => [...prompt.matchAll(/^(o\d+) /gm)].map((m) => Number(m[1].slice(1)))
   const messages = (count: number, when: (k: number) => number) => Array.from({ length: count }, (_, k): ObserveEvent => ({ type: "message", from: "theo", text: `message ${k}`, at: at(when(k)) }))
@@ -458,8 +554,9 @@ describe("a room with more new observations than a pass reads", () => {
       const { think, asked } = lane([])
       expect(await reflect(friends, living, { depth, now: T0 }, think)).toMatchObject({ status: "reflected", unreflected: 30 })
       expect(await reflect(friends, living, { depth, now: T0 }, think)).toMatchObject({ status: "reflected", unreflected: 0 })
-      expect(asked.map(({ prompt }) => read(prompt).length)).toEqual([budget, 30])
-      expect(asked.flatMap(({ prompt }) => read(prompt))).toEqual(Array.from({ length: budget + 30 }, (_, k) => 5 + k))
+      expect(asked.map(({ prompt }) => read(prompt).length)).toEqual(depth === "quick" ? [budget, budget, 30] : [budget, 30])
+      const passes = depth === "quick" ? [asked[0], asked[2]] : asked
+      expect(passes.flatMap(({ prompt }) => read(prompt))).toEqual(Array.from({ length: budget + 30 }, (_, k) => 5 + k))
     })
   }
 
@@ -478,8 +575,9 @@ describe("a room with more new observations than a pass reads", () => {
     const { think, asked } = lane([])
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 6 })
     expect(await reflect(friends, living, { room: ROOM, now: T0 }, think)).toMatchObject({ unreflected: 0 })
-    expect(read(asked[1].prompt)[0]).toBe(130)
-    expect(asked.flatMap(({ prompt }) => read(prompt)).sort((a, b) => a - b)).toEqual(Array.from({ length: 126 }, (_, k) => 5 + k))
+    expect(read(asked[1].prompt)).toEqual(read(asked[0].prompt))
+    expect(read(asked[2].prompt)[0]).toBe(130)
+    expect([asked[0], asked[2]].flatMap(({ prompt }) => read(prompt)).sort((a, b) => a - b)).toEqual(Array.from({ length: 126 }, (_, k) => 5 + k))
   })
 
   it("reads what it is told of late, whoever said it, once", async () => {
@@ -502,9 +600,9 @@ describe("a room with more new observations than a pass reads", () => {
   it("doesn't count what arrived while the agent thought over its brief as read", async () => {
     await reflect(friends, living, { room: ROOM, now: T0 })
     await say(messages(2, (k) => 30 + k))
-    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ status: "reflected", unreflected: 2 })
+    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ status: "reflected", read: 4, unreflected: 2 })
     // Proposals nobody asked for mark nothing as read.
-    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ unreflected: 2 })
+    expect(await reflect(friends, living, { room: ROOM, proposals: [], now: T0 })).toMatchObject({ read: 0, unreflected: 2 })
     const { think, asked } = lane([])
     await reflect(friends, living, { room: ROOM, now: T0 }, think)
     expect(read(asked[0].prompt)).toEqual([5, 6])
