@@ -1043,7 +1043,7 @@
         },
         {
           "code": "refused",
-          "means": "askedBy may not say it: not the person, not trusted, never seen in the room; or evidence is someone else's words; or what they would replace, or the clock, is not theirs to change. A room limit belongs to its setter even after it expires.",
+          "means": "askedBy lacks person, trust or room authority; evidence belongs to someone else; or the impression or clock is not theirs to change. Room limits stay with their setter, including after expiry.",
           "fix": "Ask a room limit's setter to change it; if the setter is unknown, ask the agent's owner to review it. For other impressions, save someone's words on whoever said them, or pass that person as askedBy."
         },
         {
