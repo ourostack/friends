@@ -55,7 +55,7 @@
       "consent": "read",
       "label": "Describe trust",
       "description": "Explain how much a friend is trusted and why.",
-      "agent": "Explain the trust context for a friend: level; whether anybody chose it (chosen yes/no/unknown) and who set it, when and how (setBy, basis); what the level means for telling them things (tells); what it permits and constrains. When chosen is no or unknown and they ask for something that matters, ask the owner. setBy.words is what the owner said, for you and the owner only: never show it to the person.",
+      "agent": "Explain the trust context for a friend: level; whether anybody chose it (chosen yes/no/unknown) and who set it, when and how (setBy, basis); what the level means for telling them things (tells); what it permits and constrains. When chosen is no or unknown and they ask for something that matters, ask the owner. setBy.words is what the owner said, private to you and the owner.",
       "when": "Deciding how openly to talk with someone: their trust level, whether the owner chose it, and what you may tell them",
       "errors": [
         {
@@ -419,7 +419,7 @@
       "consent": "write",
       "label": "Set trust",
       "description": "Set how much a friend is trusted.",
-      "agent": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. Pass ownerSaid with the owner's own words when the owner said so, so the record can say who chose it. Pass vouchedBy instead when it rests on somebody else's word: that gives a level only to someone who has none, and never changes one somebody chose. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
+      "agent": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. Pass ownerSaid with the owner's own words when the owner said so, so the record can say who chose it. Pass vouchedBy instead when it rests on somebody else's word: that gives a level only to someone who has none, and is refused when somebody chose the one they have. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
       "when": "The owner decided a person's or peer's coarse trust tier, which their role follows; for admission, initiative, or capabilities, use set_access",
       "errors": [
         {
@@ -463,7 +463,7 @@
         },
         "ownerSaid": {
           "label": "Owner said",
-          "description": "the owner's own words, when the owner chose this level; never shown to the person",
+          "description": "the owner's own words, when the owner chose this level; private to you and the owner",
           "optional": true,
           "kind": "string"
         },
@@ -737,7 +737,7 @@
       "consent": "write",
       "label": "Connect to",
       "description": "Link one of your own agents into this agent's fleet.",
-      "agent": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger for a new peer, and a known one keeps its level; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
+      "agent": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger for a new peer, and an existing one keeps its level; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
       "when": "The owner, on this machine, links one of their own agents into this agent's fleet, by handle, DID or a name already known",
       "errors": [
         {
@@ -783,7 +783,7 @@
         },
         "trustLevel": {
           "label": "Trust level",
-          "description": "the trust to link at (default stranger for a new peer, unchanged for a known one; family needs operatorConfirmed)",
+          "description": "the trust to link at (default stranger for a new peer, unchanged for an existing one; family needs operatorConfirmed)",
           "values": [
             "family",
             "friend",

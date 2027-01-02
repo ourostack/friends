@@ -1380,7 +1380,7 @@ public struct SetTrustIntent: AppIntent {
     public var friendId: String
     @Parameter(title: "Trust level", description: "the trust level to set")
     public var trustLevel: SetTrustTrustLevelValue
-    @Parameter(title: "Owner said", description: "the owner's own words, when the owner chose this level; never shown to the person")
+    @Parameter(title: "Owner said", description: "the owner's own words, when the owner chose this level; private to you and the owner")
     public var ownerSaid: String?
     @Parameter(title: "Vouched by", description: "who vouched for them, when the owner didn't choose this level")
     public var vouchedBy: String?
@@ -2122,7 +2122,7 @@ public struct ConnectToIntent: AppIntent {
     public var did: String?
     @Parameter(title: "Name", description: "the peer's colloquial name (resolves ONLY by matching an existing record — never fabricated)")
     public var name: String?
-    @Parameter(title: "Trust level", description: "the trust to link at (default stranger for a new peer, unchanged for a known one; family needs operatorConfirmed)")
+    @Parameter(title: "Trust level", description: "the trust to link at (default stranger for a new peer, unchanged for an existing one; family needs operatorConfirmed)")
     public var trustLevel: ConnectToTrustLevelValue?
     @Parameter(title: "Operator confirmed", description: "set true only after the owner has explicitly approved linking this agent as family")
     public var operatorConfirmed: Bool?
