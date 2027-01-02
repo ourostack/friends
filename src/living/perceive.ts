@@ -14,6 +14,7 @@ import type { PartyRef, RoomKind } from "./types"
 import { AGENT } from "./types"
 import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
+import { dueSoon } from "./math"
 import { ago, describeDue, describeImpression, nameLookup, promised, secondsSince, zoneOf } from "./impressions"
 import { describeWhereabouts, isWhereKind, touchesPhysical, whereaboutsAround } from "./whereabouts"
 import type { PersonWhereabouts } from "./whereabouts"
@@ -25,7 +26,6 @@ const SHOWN = 4
 const TOLD = 3
 /** Promises due within a day that are shown; the rest are counted. */
 const DUE_SHOWN = 8
-const DAY_MS = 86_400_000
 /** One thing thought of somebody or the room that can wait: no norm, and nothing due soon. */
 const CAN_WAIT = { waits: "about", count: 1 } as const
 
@@ -154,7 +154,6 @@ export async function perceive(
   }
   const observations = log?.observations ?? []
 
-  const soon = ({ dueAt }: { dueAt?: string }) => dueAt !== undefined && Date.parse(dueAt) <= now.getTime() + DAY_MS
   const members: PerceivedMember[] = []
   const about = new Map<PerceivedMember, PicturePart[]>()
   const untold = new Map<string, number>()
@@ -174,6 +173,7 @@ export async function perceive(
       : undefined
     const name = friend?.name ?? member?.displayName ?? member?.externalId ?? party
     promises.push(...views.filter(promised).map((v) => ({ ...brief(v), to: name, zone: clock?.timeZone, about: `person ${JSON.stringify(friend!.id)}` })))
+    const soon = (v: ImpressionView) => dueSoon(v, now, clock?.timeZone)
     const known = views.filter((v) => !promised(v))
     const shown = [...known.filter(soon), ...known.filter((v) => !soon(v))].slice(0, TOLD)
     const left = known.length - shown.filter((v) => told(v) === v.text).length
@@ -231,6 +231,7 @@ export async function perceive(
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
       (landing.reactions.length > 0 ? ` Reactions to you: ${landing.reactions.join(" ")}.` : ""),
   )
+  const soon = (v: { dueAt?: string }) => dueSoon(v, now, roomClock?.timeZone)
   const comingUp = norms.filter((norm) => norm.everyDays && soon(norm))
   const settled = norms.filter((norm) => !comingUp.includes(norm) && (norm.band === "strong" || norm.basis === "stated"))
   const shownNorms = [...comingUp, ...settled].slice(0, SHOWN)
@@ -244,7 +245,7 @@ export async function perceive(
   for (const item of shownOther) push(`About the room (${line(item, now, roomClock?.timeZone)})`, soon(item) ? undefined : CAN_WAIT)
   const more = [countMore("norm", moreNorms), countMore("impression", otherViews.filter((v) => !shownOther.includes(v)))].filter((part) => part !== "")
   if (more.length > 0) push(`${more.join(" and ")}: call impressions with room ${JSON.stringify(roomId)}.`)
-  const duePromises = promises.filter(soon)
+  const duePromises = promises.filter((promise) => dueSoon(promise, now, promise.zone))
   const shownPromises = duePromises.slice(0, DUE_SHOWN)
   for (const { id, to, text: what, zone, ...item } of shownPromises) {
     push(`You promised ${to} (${describeDue(item, now, zone)}): ${what} (observe followed_up with impressionId ${id} when done)`)

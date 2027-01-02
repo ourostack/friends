@@ -542,6 +542,16 @@ describe("the picture in parts, for a turn with no room for all of it", () => {
     for (const said of ["One emoji at most", "no photos here", "Write in the morning", "don't ring before ten", "Opens his show", "The glaze arrives", "Theo (family)", "owed by you"]) expect(stays).toContain(said)
   })
 
+  it("keeps what is due tomorrow where somebody is, when that day is still further off in UTC", async () => {
+    const now = new Date("2026-12-29T22:00:00.000Z")
+    await observe(friends, living, { room: { id: "imessage:theo", kind: "direct" }, now, events: [{ type: "message", from: "theo", text: "morning!", at: now.toISOString() }] })
+    await living.updateRhythm("theo", () => ({ friendId: "theo", timeZone: "Asia/Tokyo", timeZoneBasis: "stated", timeZoneSource: "agent", updatedAt: now.toISOString(), utcHourCounts: [], messages: 0, activeDays: 0, schemaVersion: 1 }))
+    await put(THEO, { kind: "follow_up", text: "Sits his driving test", dueAt: "2026-12-31T00:00:00.000Z", strength: 0.9 })
+    await put(THEO, { kind: "follow_up", text: "Flies home", dueAt: "2027-01-01T00:00:00.000Z", strength: 0.9 })
+    const { parts } = await perceive(friends, living, { room: "imessage:theo", parts: true, now }) as Perception
+    expect(parts!.filter((p) => p.waits).map((p) => p.text)).toEqual([expect.stringContaining("Flies home")])
+  })
+
   it("keeps where people are when the talk is physical", async () => {
     const parts = await split("could you lock the door at home?")
     expect(parts.filter((p) => p.waits === "where")).toEqual([])

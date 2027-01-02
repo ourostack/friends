@@ -108,6 +108,12 @@ type Repeating = { dueAt: string; everyDays: number }
 const dueAllDay = (dueAt: string): boolean => dueAt.endsWith("T00:00:00.000Z")
 export const dueTime = (at: string): string => at.replace("T00:00:00.000Z", "T00:00:00Z")
 
+/** Due by this time tomorrow. One with no time of day is due on its day in `zone`, where it is about. */
+export const dueSoon = ({ dueAt }: { dueAt?: string }, now: Date, zone = "UTC"): boolean => {
+  const tomorrow = new Date(now.getTime() + DAY_MS)
+  return dueAt !== undefined && (dueAllDay(dueAt) ? dueAt.slice(0, 10) <= dayIn(tomorrow, zone) : Date.parse(dueAt) <= tomorrow.getTime())
+}
+
 /** The day something is due, where it is. */
 export const dueDay = (dueAt: string, zone = "UTC"): string => (dueAllDay(dueAt) ? dueAt.slice(0, 10) : dayIn(new Date(dueAt), zone))
 
