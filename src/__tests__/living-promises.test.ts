@@ -515,6 +515,7 @@ describe("the picture in parts, for a turn with no room for all of it", () => {
     await put({ room: "imessage:theo" }, { kind: "norm", text: "One emoji at most" }, "stated")
     await put({ room: "imessage:theo" }, { kind: "limit", text: "no photos here", saidBy: "theo", secret: false }, "stated")
     await put({ room: "imessage:theo" }, { kind: "trait", text: "Lively after six", strength: 0.9 })
+    await put({ room: "imessage:theo" }, { kind: "follow_up", text: "The glaze arrives", dueAt: new Date(T0.getTime() + 3_600_000).toISOString(), strength: 0.9 })
     await put(THEO, { kind: "trait", text: "Throws big bowls", strength: 0.9 })
     await put(THEO, { kind: "follow_up", text: "Opens his show", dueAt: new Date(T0.getTime() + 3_600_000).toISOString(), strength: 0.3 })
     await put(THEO, { kind: "norm", text: "Write in the morning" }, "stated")
@@ -538,7 +539,7 @@ describe("the picture in parts, for a turn with no room for all of it", () => {
       { text: expect.stringMatching(/^\nWho is where now .*\n- Theo: .*At the kiln/), waits: "where", count: 1 },
     ])
     const stays = parts.filter((p) => !p.waits).map((p) => p.text).join("")
-    for (const said of ["One emoji at most", "no photos here", "Write in the morning", "don't ring before ten", "Opens his show", "Theo (family)", "owed by you"]) expect(stays).toContain(said)
+    for (const said of ["One emoji at most", "no photos here", "Write in the morning", "don't ring before ten", "Opens his show", "The glaze arrives", "Theo (family)", "owed by you"]) expect(stays).toContain(said)
   })
 
   it("keeps where people are when the talk is physical", async () => {
