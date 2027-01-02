@@ -37,8 +37,8 @@ class Copy {
   friends!: FileFriendStore
   constructor(name: string, from?: Copy) {
     this.dir = join(root, name)
-    if (from) execFileSync("git", ["clone", "-q", from.dir, this.dir])
-    else execFileSync("git", ["init", "-q", "-b", "main", this.dir])
+    if (from) execFileSync("git", ["clone", "-q", "--template=", from.dir, this.dir])
+    else execFileSync("git", ["init", "-q", "--template=", "-b", "main", this.dir])
     this.friendsDir = join(this.dir, "friends")
     mkdirSync(this.friendsDir, { recursive: true })
   }
@@ -110,6 +110,7 @@ async function agree() {
 
 describe("what two copies each heard", () => {
   it("keeps both sides' messages, in the order they were said, over several rounds", async () => {
+    for (const copy of [a, b]) expect(existsSync(join(copy.dir, ".git", "hooks"))).toBe(false)
     for (const round of [1, 2, 3]) {
       await a.say([{ type: "message", from: "pat", text: `a${round}`, at: at(round * 10) }], round * 10)
       await b.say([{ type: "message", from: "pat", text: `b${round}`, at: at(round * 10 + 1) }], round * 10 + 1)
