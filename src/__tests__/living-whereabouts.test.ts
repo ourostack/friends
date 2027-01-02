@@ -409,9 +409,9 @@ describe("room limits keep their setter's authority", () => {
     expect((await living.getRoom(GROUP))!.observations).toHaveLength(2)
   })
 
-  it("orders a new limit after whole-room forgetting has finished, across stores for the same directory", async () => {
+  it.each(["same directory", "store adapter"])("orders a new limit after whole-room forgetting has finished (%s)", async (backend) => {
     await members()
-    const other = new FileLivingStore(dir)
+    const other = backend === "same directory" ? new FileLivingStore(dir) : new Proxy(living, {})
     const read = other.getRoom.bind(other)
     let started = false
     vi.spyOn(other, "getRoom").mockImplementation(async (id) => {
@@ -422,12 +422,13 @@ describe("room limits keep their setter's authority", () => {
     let correction: ReturnType<typeof correctImpression> | undefined
     vi.spyOn(living, "updateImpressions").mockImplementationOnce(async (subject, change) => {
       const saved = await write(subject, change)
+      started = false
       correction = correctImpression(friends, other, { about, kind: "limit", text: "no photos", askedBy: "vera", evidence: { room: GROUP, observationId: "o2" }, now: NOW })
       await Promise.resolve()
       if (started) await correction
       return saved
     })
-    expect(await forget(friends, living, { about, askedBy: "theo", now: NOW })).toMatchObject({ ok: true, observations: 2 })
+    expect(await forget(friends, backend === "same directory" ? living : other, { about, askedBy: "theo", now: NOW })).toMatchObject({ ok: true, observations: 2 })
     expect(await correction).toMatchObject({ ok: false, status: "refused" })
     expect(await living.getImpressions(about)).toEqual([])
   })
