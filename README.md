@@ -128,7 +128,7 @@ Knowing who someone is isn't the same as knowing them. This layer is how relatio
   its own, and doing it once moves a repeating one to its next date. friends never owns a provider. Pass `think` to `createFriendsMcpServer`'s `living`,
   or let the client answer `sampling/createMessage` (quick asks for a cheap model, deep for a
   capable one). With neither, `reflect` returns the brief so the agent can think it through and
-  send its proposals back.
+  send its proposals back. A quick pass whose model returns `[]` for at least 50 new observations asks once more about the same brief before marking anything read. A second valid `[]` finishes normally; a cut-off or invalid retry returns `needs_thought` and leaves the observations unread. Smaller batches, deep passes and the agent's own proposals keep their existing behavior. A reflected result reports `read` (new observations covered by its read marks), `proposed` (items in the answer, including rejected items), `attempts` (model calls, zero for the agent's own proposals) and `unreflected` (observations still waiting). Arrivals after a returned brief stay unread when its proposals are supplied. `needs_thought` reports `read: 0` and the attempts made. Counts-only reflection events record these counts and empty-answer retries.
 - **Temporary things end.** When someone says a pause, a repair or a visit is over, either pass ends
   everything that rested on it in one go, and `perceive` stops showing it. What would hold anyway
   stays, and so does what rests on a part that goes on. Something said outright ends only when
