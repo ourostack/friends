@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.85",
+      "changes": [
+        "perceive reads each friend record and each handle claim at most once per call. Before, every record it read went back through every claim, so a picture of a room took seconds for an agent that knows a few hundred people, and longest in a group. Listing everyone and finding a friend by handle or name read the claims once too. What the picture says is unchanged."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.84",
       "changes": [
         "perceive takes `parts: true` and then also gives its text in pieces, in order, with `waits` on each that a turn with no room can leave out: what the agent thinks of a person or the room that is not a norm or due within a day, and where people are while the talk is not physical. Joined, the pieces are the text. Limits, norms, promises, what is owed, trust and local times are never marked. In a person's line, norms and what is due come first. Something due on a day counts as due within a day by the calendar where the person or room is, so in Tokyo tomorrow's is no longer missed before 9am."

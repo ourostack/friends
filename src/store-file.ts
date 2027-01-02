@@ -141,6 +141,22 @@ export class FileFriendStore implements ExternalIdClaimStore {
     })
   }
 
+  /** This store, reading each record and claim the first time it is needed and never again. Only for looking people up. */
+  readingOnce(): FileFriendStore {
+    const records = new Map<string, Promise<FriendRecord | null>>()
+    let claims: Promise<ExternalIdClaimJournal[]> | undefined
+    const once: FileFriendStore = Object.assign(Object.create(this) as FileFriendStore, {
+      readingOnce: () => once,
+      readJson: (file: string) => {
+        const read = records.get(file) ?? this.readJson(file)
+        records.set(file, read)
+        return read
+      },
+      readAllClaims: () => (claims ??= this.readAllClaims()),
+    })
+    return once
+  }
+
   async get(id: string): Promise<FriendRecord | null> {
     // An empty id names nobody: without this it would match a record whose name is empty.
     if (id === "") return null
@@ -161,19 +177,11 @@ export class FileFriendStore implements ExternalIdClaimStore {
     let match: FriendRecord | null = null
     /* v8 ignore start -- name fallback: exercised by live proactive sends @preserve */
     try {
-      this.assertFriendsDirectoryIdentity()
-      const entries = await fsPromises.readdir(this.friendsPath)
-      for (const entry of entries) {
-        if (!entry.endsWith(".json")) continue
-        const raw = await this.readJson(path.join(this.friendsPath, entry))
-        if (!raw) continue
-        const normalized = await this.normalizeWithClaims(raw)
-        if (normalized.name?.toLowerCase() === id.toLowerCase()) {
-          if (match) return null
-          match = normalized
-        }
+      for (const record of await this.listAll()) {
+        if (record.name?.toLowerCase() !== id.toLowerCase()) continue
+        if (match) return null
+        match = record
       }
-      this.assertFriendsDirectoryIdentity()
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
       throw error
@@ -222,34 +230,12 @@ export class FileFriendStore implements ExternalIdClaimStore {
     externalId: string,
     tenantId?: string,
   ): Promise<FriendRecord | null> {
-    let entries: string[]
-    try {
-      this.assertFriendsDirectoryIdentity()
-      entries = await fsPromises.readdir(this.friendsPath)
-      this.assertFriendsDirectoryIdentity()
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-      throw error
-    }
-
-    const matches: FriendRecord[] = []
-    for (const entry of entries) {
-      if (!entry.endsWith(".json")) continue
-      const raw = await this.readJson(path.join(this.friendsPath, entry))
-      if (!raw) continue
-      const record = await this.normalizeWithClaims(raw)
-
-      const match = record.externalIds.some(
-        (ext) =>
-          ext.provider === provider &&
-          ext.externalId === externalId &&
-          (tenantId === undefined || ext.tenantId === tenantId),
-      )
-
-      if (match) {
-        matches.push(record)
-      }
-    }
+    const matches = (await this.listAll()).filter((record) => record.externalIds.some(
+      (ext) =>
+        ext.provider === provider &&
+        ext.externalId === externalId &&
+        (tenantId === undefined || ext.tenantId === tenantId),
+    ))
     if (matches.length > 1) throw new AmbiguousIdentityError()
     return matches[0] ?? null
   }
@@ -285,10 +271,11 @@ export class FileFriendStore implements ExternalIdClaimStore {
     for (const entry of entries) {
       if (!entry.endsWith(".json")) continue
       const raw = await this.readJson(path.join(this.friendsPath, entry))
-      if (!raw) continue
-      records.push(await this.normalizeWithClaims(raw))
+      if (raw) records.push(raw)
     }
-    return records
+    // Claims last: one read before its record could give back a handle that was unlinked in between.
+    const once = this.readingOnce()
+    return Promise.all(records.map((record) => once.normalizeWithClaims(record)))
   }
 
   async releaseExternalId(friendId: string, externalId: ExternalId): Promise<void> {
@@ -946,6 +933,10 @@ export class FileFriendStore implements ExternalIdClaimStore {
   }
 
   private async readAllClaimsForTarget(friendId: string, recordIncarnation: string): Promise<ExternalIdClaimJournal[]> {
+    return (await this.readAllClaims()).filter((claim) => claim.friendId === friendId && claim.recordIncarnation === recordIncarnation)
+  }
+
+  private async readAllClaims(): Promise<ExternalIdClaimJournal[]> {
     const claimsDir = path.join(this.friendsPath, CLAIMS_DIR_NAME)
     try {
       if (this.claimsDirectoryFd === undefined) {
@@ -965,8 +956,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
     const claims: ExternalIdClaimJournal[] = []
     for (const entry of entries) {
       if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue
-      const claim = await this.readPendingClaim(path.join(claimsDir, entry), entry.slice(0, -5))
-      if (claim.friendId === friendId && claim.recordIncarnation === recordIncarnation) claims.push(claim)
+      claims.push(await this.readPendingClaim(path.join(claimsDir, entry), entry.slice(0, -5)))
     }
     return claims
   }

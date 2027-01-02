@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "../observability"
 import { isSafeRecordId } from "../util/safe-id"
-import type { FriendStore } from "../store"
+import type { FriendReader, FriendStore } from "../store"
 import { bandOf, comingTime, confirm, dueDay, inSpan, lapsed, lastSaid, limitHolds, movedOn, startStrength, strengthAt, upcoming } from "./math"
 import { resolveParty } from "./observe"
 import { dayIn, endOfDay, isTimeZone } from "./clock"
@@ -151,7 +151,7 @@ function holds(item: ImpressionView, now: Date): Holds {
 /** Live impressions about a subject, strongest first: future limits stay; faded ones and done follow-ups are left out. Stated
  * relationship preferences already on the friend record appear as stated lines, so there is one picture.
  * `outside`: also what doesn't hold yet, and what held only for a while and has run out. */
-export async function liveImpressions(friends: FriendStore, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
+export async function liveImpressions(friends: FriendReader, living: LivingStore, subject: Subject, now: Date, outside = false): Promise<ImpressionView[]> {
   const saved = await living.getImpressions(subject)
   const zone = saved.some((impression) => impression.everyDays) ? await dueZone(friends, living, subject) : undefined
   const views = saved
@@ -617,7 +617,7 @@ export async function correctImpression(friends: FriendStore, living: LivingStor
 }
 
 /** A friend's name by id, cached for one call. */
-export async function nameLookup(friends: FriendStore): Promise<(id: string) => Promise<string>> {
+export async function nameLookup(friends: FriendReader): Promise<(id: string) => Promise<string>> {
   const cache = new Map<string, string>()
   return async (id: string) => {
     if (!cache.has(id)) cache.set(id, (await friends.get(id))?.name ?? id)

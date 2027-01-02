@@ -1,5 +1,5 @@
 // Which time zone a room keeps: the one it states, else the one most people in it share, else a guess from when it's busy.
-import type { FriendStore } from "../store"
+import type { FriendReader } from "../store"
 import type { FriendRecord } from "../types"
 import { emptyActivity, inferTimeZone } from "./clock"
 import { speakerZone, zoneOf } from "./impressions"
@@ -9,7 +9,7 @@ import type { PartyRef, RoomLog, RosterMember, Subject } from "./types"
 import { AGENT } from "./types"
 
 /** Who is in a room: on its roster, or without one, linked to it or seen in it. */
-export async function roomParties(friends: FriendStore, roomId: string, log: RoomLog | null): Promise<Map<PartyRef, { friend: FriendRecord | null; member?: RosterMember }>> {
+export async function roomParties(friends: FriendReader, roomId: string, log: RoomLog | null): Promise<Map<PartyRef, { friend: FriendRecord | null; member?: RosterMember }>> {
   if (log?.roster) return rosterParties(friends, log.roster.members)
   const linked = (await friends.listAll?.())?.filter((f) => f.externalIds.some((e) => e.externalId === roomId)) ?? []
   const parties = new Map<PartyRef, { friend: FriendRecord | null }>(linked.map((friend) => [friend.id, { friend }]))
@@ -40,7 +40,7 @@ export function busyZone(observations: readonly { type: string; at: string }[]):
 }
 
 /** The zone something is due in: `zoneOf`, or for a room that states none, the one `perceive` shows for it. */
-export async function dueZone(friends: FriendStore, living: LivingStore, about: Subject, saidBy?: string): Promise<string | undefined> {
+export async function dueZone(friends: FriendReader, living: LivingStore, about: Subject, saidBy?: string): Promise<string | undefined> {
   const known = await zoneOf(living, about, saidBy)
   if (known || "person" in about) return known
   const log = await living.getRoom(about.room)
