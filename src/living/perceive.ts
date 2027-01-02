@@ -3,6 +3,7 @@
 // the agent thinks of each person, strong impressions prominent and weak ones faint. For the agent's own eyes only.
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
+import { isHearsay } from "../trust-source"
 import type { TrustLevel } from "../types"
 import { liveImpressions } from "./impressions"
 import type { ImpressionView } from "./impressions"
@@ -62,6 +63,8 @@ export interface PerceivedMember {
   name: string
   friendId?: string
   trust?: TrustLevel
+  /** Set when nobody chose `trust`: it came from a shared group or somebody's word. */
+  trustByDefault?: true
   kind?: "human" | "agent"
   lastSpokeAt?: string
   /** Their local time, when their time zone is known or can be guessed. */
@@ -182,7 +185,7 @@ export async function perceive(
     const entry: PerceivedMember = {
       party,
       name,
-      ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", kind: friend.kind ?? "human" } : {}),
+      ...(friend ? { friendId: friend.id, trust: friend.trustLevel ?? "stranger", ...(isHearsay(friend) ? { trustByDefault: true as const } : {}), kind: friend.kind ?? "human" } : {}),
       ...(!friend && member ? { trust: "stranger" as const, kind: member.kind ?? (member.provider === "a2a-agent" ? "agent" : "human") } : {}),
       ...(spoke.length > 0 ? { lastSpokeAt: spoke[spoke.length - 1].at } : {}),
       ...(clock ? { clock } : {}),
@@ -261,7 +264,7 @@ export async function perceive(
   if (nowLine) push(nowLine)
   for (const member of members) {
     const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
-    push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}`)
+    push(`${member.name}${member.trust ? ` (${member.trust}${member.trustByDefault ? " by default, nobody chose it" : ""})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}`)
     parts.push(...about.get(member)!)
   }
   if (untold.size > 0) {

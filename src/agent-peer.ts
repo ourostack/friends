@@ -8,6 +8,8 @@ import { retryOnStale } from "./record-update"
 import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "./observability"
+import { canTakeDefaultTrust, isDefaultHow, nextTrustSource } from "./trust-source"
+import type { TrustSourceInput } from "./trust-source"
 import type { FriendStore } from "./store"
 import { resolveAgentIdentity } from "./identity"
 import type { AgentMeta, FriendRecord, TrustLevel, TrustReset } from "./types"
@@ -18,6 +20,9 @@ export interface UpsertAgentPeerInput {
   name: string
   agentId: string
   trustLevel?: TrustLevel
+  /** How `trustLevel` was decided. Absent means a direct choice; ignored without a level.
+   * A level that came by default only goes to a peer that has none. */
+  source?: TrustSourceInput
   a2a?: AgentMeta["a2a"]
   /** Optional A2A git-mailbox coords — the ergonomic top-level path the MCP
    * `onboard_agent` tool uses. Folded into the rebuilt `a2a`; if also set inside
@@ -78,6 +83,9 @@ export async function upsertAgentPeer(
         previousTrust: existing!.trustLevel ?? "stranger",
       }
     : undefined
+  const keepsLevel = input.source !== undefined && isDefaultHow(input.source.how) &&
+    existing !== null && !existing.trustReset && !canTakeDefaultTrust(existing)
+  const asked = keepsLevel ? undefined : input.trustLevel
   // While a DID-change reset marker is set, the stored trust level wins in both
   // directions: an onboard can neither raise nor lower it. Changing it goes through
   // setFriendTrust, which clears the marker on a raise.
@@ -85,7 +93,7 @@ export async function upsertAgentPeer(
     ? "stranger"
     : existing?.trustReset
       ? existing.trustLevel ?? "stranger"
-      : input.trustLevel ?? existing?.trustLevel ?? "stranger"
+      : asked ?? existing?.trustLevel ?? "stranger"
   const baseMeta: AgentMeta = existing?.agentMeta ?? {
     bundleName: bundleName ?? name,
     familiarity: 0,
@@ -116,6 +124,9 @@ export async function upsertAgentPeer(
     name,
     role: "agent-peer",
     trustLevel,
+    ...(asked !== undefined && !didChanged && !existing?.trustReset
+      ? { trustSource: nextTrustSource(existing, trustLevel, now, input.source) }
+      : {}),
     ...(didChanged
       ? { admissionState: "unverified" as const, initiativePolicy: "none" as const, trustReset }
       : {}),
@@ -139,6 +150,7 @@ export async function upsertAgentPeer(
   }
 
   if (didChanged) {
+    delete record.trustSource
     delete record.capabilityProfileId
     delete record.delegationGrant
   }
@@ -160,7 +172,7 @@ export async function upsertAgentPeer(
     meta: { friendId: settled.id, trustLevel },
   })
   const trustRaiseIgnored =
-    input.trustLevel !== undefined && TRUST_ORDER[input.trustLevel] > TRUST_ORDER[trustLevel]
+    asked !== undefined && TRUST_ORDER[asked] > TRUST_ORDER[trustLevel]
   return {
     ...settled,
     ...(didChanged ? { didChanged: true as const, previousDid } : {}),

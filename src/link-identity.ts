@@ -10,6 +10,7 @@
 // (`conflict_requires_operator`). A missing friend is a normal `not_found` result.
 import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
+import { isChosen, trustSourceOf } from "./trust-source"
 import type { FriendStore } from "./store"
 import type { ExternalId, FriendRecord, IdentityProvider } from "./types"
 import type { FriendOpResult } from "./results"
@@ -156,9 +157,12 @@ export async function linkExternalId(
     }
   }
 
+  // Every orphan here is at the target's level. If nobody chose the target's but somebody
+  // chose an orphan's, the merged person's level was chosen.
+  const chosen = [current, ...orphans].map(trustSourceOf).find(isChosen)
   // The target keeps its own trust. Write the merged target BEFORE deleting the
   // orphans, so a failure between the two steps leaves both records, not neither.
-  const updated: FriendRecord = { ...current, externalIds: mergedIds, notes: mergedNotes, updatedAt: now }
+  const updated: FriendRecord = { ...current, externalIds: mergedIds, notes: mergedNotes, ...(chosen ? { trustSource: chosen } : {}), updatedAt: now }
   await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })
   for (const orphan of orphans) await store.delete(orphan.id)
 

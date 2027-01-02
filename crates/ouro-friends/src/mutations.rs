@@ -99,6 +99,19 @@ pub fn set_friend_trust(
         updated.trust_level = level;
         updated.role = level.as_str().to_string();
         updated.updated_at = now_iso();
+        // Setting a chosen level to what it already is keeps who chose it and their words.
+        let already_chosen = current
+            .trust_source
+            .as_ref()
+            .is_some_and(|source| source.is_chosen() && source.level == level)
+            && current.trust_level == level;
+        if !already_chosen {
+            updated.trust_source = Some(TrustSource::new(
+                level,
+                TrustSourceHow::Direct,
+                &updated.updated_at,
+            ));
+        }
         save(store, &current, &updated)?;
         let mut result = OpResult::done(OpStatus::Updated, updated);
         result.delegation_suspended = suspends;

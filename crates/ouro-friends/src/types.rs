@@ -153,6 +153,55 @@ pub struct ImportedExternalId {
     pub imported_at: String,
 }
 
+/// How a record got its trust level. `Owner` and `Direct` were chosen by somebody; the rest
+/// are defaults nobody chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustSourceHow {
+    Owner,
+    Direct,
+    SharedGroup,
+    Vouched,
+    FirstContact,
+    MachineOwner,
+    AccountRoster,
+    OwnAgent,
+}
+
+/// Who set a record's trust level, when and how. It only speaks for `level`: a record that now
+/// holds another level has no known source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustSource {
+    pub level: TrustLevel,
+    pub how: TrustSourceHow,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// What the owner said. For the owner and the agent: never shown to the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+impl TrustSource {
+    pub fn new(level: TrustLevel, how: TrustSourceHow, at: &str) -> TrustSource {
+        TrustSource {
+            level,
+            how,
+            at: at.to_string(),
+            by: None,
+            words: None,
+            from: None,
+        }
+    }
+
+    pub fn is_chosen(&self) -> bool {
+        matches!(self.how, TrustSourceHow::Owner | TrustSourceHow::Direct)
+    }
+}
+
 /// Why and when a record's trust was reset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -314,6 +363,8 @@ pub struct FriendRecord {
     pub imported_outcomes: Option<Map<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_reset: Option<TrustReset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_source: Option<TrustSource>,
     pub total_tokens: Number,
     pub created_at: String,
     pub updated_at: String,
@@ -347,6 +398,7 @@ impl FriendRecord {
             imported_external_ids: None,
             imported_outcomes: None,
             trust_reset: None,
+            trust_source: None,
             total_tokens: Number::from(0),
             created_at: now.to_string(),
             updated_at: now.to_string(),

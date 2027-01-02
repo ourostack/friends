@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "crypto"
 import { capStructuredRecordString } from "./util/cap-string"
 import { withCleanUp } from "./util/with-clean-up"
 import { emitNervesEvent } from "./observability"
+import { normalizeTrustSource } from "./trust-source"
 import { isIdentityProvider } from "./types"
 import { isSafeRecordId } from "./util/safe-id"
 import { AmbiguousIdentityError, StaleRecordError } from "./store"
@@ -381,6 +382,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
 
     const delegationGrant = this.normalizeDelegationGrant(raw.delegationGrant)
     const trustReset = this.normalizeTrustReset(raw.trustReset)
+    const trustSource = normalizeTrustSource(raw.trustSource)
     const importedExternalIds = this.normalizeImportedExternalIds(raw.importedExternalIds)
 
     return {
@@ -426,6 +428,7 @@ export class FileFriendStore implements ExternalIdClaimStore {
         ? { importedOutcomes: Object.fromEntries(Object.entries(raw.importedOutcomes).filter(([, outcomes]) => Array.isArray(outcomes))) }
         : {}),
       ...(trustReset ? { trustReset } : {}),
+      ...(trustSource ? { trustSource } : {}),
       totalTokens: typeof raw.totalTokens === "number" ? raw.totalTokens : 0,
       createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),

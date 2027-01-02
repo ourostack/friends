@@ -122,6 +122,18 @@ fn normalize_relationship_policy(raw: Option<&Value>) -> RelationshipPolicy {
     }
 }
 
+fn normalize_trust_source(raw: Option<&Value>) -> Option<TrustSource> {
+    let r = obj(raw?)?;
+    Some(TrustSource {
+        level: parse_enum(r.get("level"))?,
+        how: serde_json::from_value(r.get("how")?.clone()).ok()?,
+        at: str_of(r, "at")?,
+        by: str_of(r, "by"),
+        words: str_of(r, "words"),
+        from: str_of(r, "from"),
+    })
+}
+
 fn normalize_trust_reset(raw: Option<&Value>) -> Option<TrustReset> {
     let r = obj(raw?)?;
     let reason = match r.get("reason")?.as_str()? {
@@ -323,6 +335,7 @@ pub fn normalize_friend_record(raw: &Value, now: &str) -> Option<FriendRecord> {
         imported_external_ids: normalize_imported_external_ids(r.get("importedExternalIds")),
         imported_outcomes,
         trust_reset: normalize_trust_reset(r.get("trustReset")),
+        trust_source: normalize_trust_source(r.get("trustSource")),
         total_tokens: r
             .get("totalTokens")
             .and_then(Value::as_number)

@@ -43,7 +43,7 @@
     {
       "name": "describe_trust",
       "title": "Describe trust",
-      "description": "Explain the trust context for a friend: level, basis (direct/shared_group/unknown), what it permits and constrains.",
+      "description": "Explain the trust context for a friend: level; whether anybody chose it (chosen yes/no/unknown) and who set it, when and how (setBy, basis); what the level means for telling them things (tells); what it permits and constrains. When chosen is no or unknown and they ask for something that matters, ask the owner. setBy.words is what the owner said, for you and the owner only: never show it to the person.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -291,7 +291,7 @@
     {
       "name": "set_trust",
       "title": "Set trust",
-      "description": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
+      "description": "Set a friend's coarse trust level (family, friend, acquaintance, or stranger) and mirror it onto the record's role. Pass ownerSaid with the owner's own words when the owner said so, so the record can say who chose it. Pass vouchedBy instead when it rests on somebody else's word: that gives a level only to someone who has none, and never changes one somebody chose. For admissionState, initiativePolicy, or capabilityProfileId, use set_access.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -308,6 +308,14 @@
               "acquaintance",
               "stranger"
             ]
+          },
+          "ownerSaid": {
+            "type": "string",
+            "description": "the owner's own words, when the owner chose this level; never shown to the person"
+          },
+          "vouchedBy": {
+            "type": "string",
+            "description": "who vouched for them, when the owner didn't choose this level"
           }
         },
         "required": [
@@ -469,6 +477,10 @@
               "stranger"
             ]
           },
+          "ownerSaid": {
+            "type": "string",
+            "description": "the owner's own words, when the owner chose trustLevel"
+          },
           "a2a": {
             "type": "object",
             "description": "a2a coordinates { cardUrl?, endpointUrl?, protocolVersion? }"
@@ -495,7 +507,7 @@
     {
       "name": "connect_to",
       "title": "Connect to",
-      "description": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
+      "description": "Management-sense control plane (brick 8): the owner links one of their OWN agents into this agent's fleet — introduce a peer by agentId/did/name at a trust level (default stranger for a new peer, and a known one keeps its level; family needs operatorConfirmed). Authority-gated: commits inline ONLY from a local (owner-only stdio) or roster-verified same-account closed sense; from an open sense it downgrades to a confirm-prompt instead; a bare name with no resolvable handle/DID, no record hit, or more than one agent of that name returns needs_handle_or_introduction (it links only a target it can find). Writes one control-plane audit record (action:'connect') through the wired sink. Returns { ok:true, status:'connected', record } or { ok:false, status:'downgraded'|'needs_handle_or_introduction', downgrade? }.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -513,7 +525,7 @@
           },
           "trustLevel": {
             "type": "string",
-            "description": "the trust to link at (default stranger; family needs operatorConfirmed)",
+            "description": "the trust to link at (default stranger for a new peer, unchanged for a known one; family needs operatorConfirmed)",
             "enum": [
               "family",
               "friend",

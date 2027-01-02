@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
 
 import { emitNervesEvent } from "./observability"
+import { canTakeDefaultTrust } from "./trust-source"
 import type { FriendStore } from "./store"
-import type { AgentMeta, FriendRecord, IdentityProvider, TrustLevel } from "./types"
+import type { AgentMeta, FriendRecord, IdentityProvider, TrustLevel, TrustSource } from "./types"
 
 const CURRENT_SCHEMA_VERSION = 1
 
@@ -76,9 +77,14 @@ function buildDefaultAgentMeta(bundleName: string, participant: GroupContextPart
 }
 
 function shouldPromoteToAcquaintance(friend: FriendRecord, participant: GroupContextParticipant): boolean {
-  // Cold agents and records whose DID reset is pending stay at stranger until the owner raises trust.
+  // Cold agents, records whose DID reset is pending, and strangers somebody chose to keep as
+  // strangers stay at stranger until the owner raises trust.
   if (isAgentParticipant(participant, friend)) return false
-  return (friend.trustLevel ?? "stranger") === "stranger" && friend.trustReset === undefined
+  return canTakeDefaultTrust(friend)
+}
+
+function sharedGroupSource(groupExternalId: string, at: string): TrustSource {
+  return { level: "acquaintance", how: "shared_group", at, from: groupExternalId }
 }
 
 function createAcquaintanceRecord(
@@ -92,6 +98,7 @@ function createAcquaintanceRecord(
     name,
     role: "acquaintance",
     trustLevel: "acquaintance",
+    trustSource: sharedGroupSource(groupExternalId, linkedAt),
     connections: [],
     externalIds: [
       {
@@ -212,6 +219,7 @@ export async function upsertGroupContextParticipants(input: {
           ...existing,
           role,
           trustLevel,
+          ...(promoteToAcquaintance ? { trustSource: sharedGroupSource(groupExternalId, linkedAt) } : {}),
           ...(isAgent
             ? {
                 kind: "agent" as const,

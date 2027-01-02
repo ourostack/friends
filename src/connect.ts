@@ -29,6 +29,7 @@ import type { AuditSink, ControlPlaneAuditRecord } from "./audit"
 import { authorizeConnect } from "./connect-authority"
 import type { ConnectAuthorization } from "./connect-authority"
 import { upsertAgentPeer } from "./agent-peer"
+import type { TrustSourceInput } from "./trust-source"
 import { findFriendByDid } from "./friend-lookup"
 import { resolveAgentIdentity } from "./identity"
 import type { AccountMembershipResult } from "./account-roster"
@@ -51,8 +52,13 @@ export interface ConnectAgentsInput {
   /** The PRE-COMPUTED account-roster membership for the `closed` branch (the caller
    * runs evaluateAccountMembership). Absent ⇒ no membership proven. */
   membership?: AccountMembershipResult
-  /** The trust to link the peer at. Own-fleet linked agents default to `family`. */
+  /** The trust to link the peer at, when somebody chose one. */
   trustLevel?: TrustLevel
+  /** How `trustLevel` was decided. Absent means a direct choice. */
+  source?: TrustSourceInput
+  /** The level for a peer that has none when `trustLevel` is absent: `family` by default,
+   * for own-fleet agents. It never changes a level the peer already has. */
+  defaultTrustLevel?: TrustLevel
 }
 
 export interface ConnectAgentsDeps {
@@ -181,12 +187,17 @@ export async function connectAgents(
   // │ `trustLevel` against the authority decision. The current `family` default +           │
   // │ unconstrained target are safe only for the owner-only-stdio path.                     │
   // └──────────────────────────────────────────────────────────────────────────────────────┘
-  const trustLevel: TrustLevel = input.trustLevel ?? "family"
+  const defaultTrust = input.defaultTrustLevel ?? "family"
+  const seat = input.trustLevel !== undefined
+    ? { trustLevel: input.trustLevel, source: input.source }
+    : defaultTrust !== "stranger"
+      ? { trustLevel: defaultTrust, source: { how: "own_agent" as const, by: deps.actor } }
+      : {}
   const a2a: AgentMeta["a2a"] | undefined = resolved.existing?.agentMeta?.a2a
   const record = await upsertAgentPeer(store, {
     name: resolved.name,
     agentId: resolved.agentId,
-    trustLevel,
+    ...seat,
     ...(a2a ? { a2a } : {}),
   })
   // Audit and report the trust level the record actually holds: a pending DID reset

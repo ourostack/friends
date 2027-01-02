@@ -245,6 +245,7 @@ const fullRecord = {
     { provider: "email-address", externalId: "peer@example.com", assertedBy: { agentId: "agent-2", agentName: "Agent Two" }, importedAt: "2026-01-05T00:00:00.000Z" },
   ],
   trustReset: { at: "2026-01-06T00:00:00.000Z", reason: "did_changed", previousDid: "did:key:zold", previousTrust: "family" },
+  trustSource: { level: "friend", how: "owner", at: "2026-01-06T00:00:00.000Z", by: "agent:stdio", words: "we climb together", from: "sam" },
   totalTokens: 12345,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-06T00:00:00.000Z",
@@ -317,20 +318,25 @@ async function generateFriends() {
   await addNormalization("malformed delegationGrant is dropped", { ...minimalRecord, id: "bad-grant", delegationGrant: { scope: "everything", grantedAt: "nope", source: "x" } })
   await addNormalization("well-formed delegationGrant is kept", { ...minimalRecord, id: "good-grant", trustLevel: "family", role: "family", delegationGrant: { scope: "principal_commands", grantedAt: "2026-01-01T00:00:00.000Z", source: "operator" } })
 
+  await addNormalization("trustSource with an unknown how is dropped", { ...minimalRecord, id: "bad-source", trustSource: { level: "friend", how: "guessed", at: NOW } })
+
   const trustTransitions = []
-  for (const [from, to, hasGrant] of [
+  for (const [from, to, hasGrant, source] of [
     ["stranger", "friend", false],
     ["friend", "family", false],
     ["family", "acquaintance", true],
     ["family", "stranger", false],
+    ["friend", "friend", false, { level: "friend", how: "owner", at: NOW, words: "we climb together" }],
+    ["acquaintance", "acquaintance", false, { level: "acquaintance", how: "shared_group", at: NOW, from: "group:g1" }],
   ]) {
     const raw = { ...minimalRecord, id: "transition", trustLevel: from, role: from }
+    if (source) raw.trustSource = source
     if (hasGrant) raw.delegationGrant = { scope: "principal_commands", grantedAt: "2026-01-01T00:00:00.000Z", source: "operator" }
     const outcome = await withStore(async (_dir, store) => {
       await store.put("transition", raw)
       const result = await setFriendTrust(store, "transition", to)
       const after = await store.get("transition")
-      return { status: result.status, ok: result.ok, trustLevel: after.trustLevel, role: after.role, hasDelegationGrant: after.delegationGrant !== undefined, recordGeneration: after.recordGeneration }
+      return { status: result.status, ok: result.ok, trustLevel: after.trustLevel, role: after.role, hasDelegationGrant: after.delegationGrant !== undefined, recordGeneration: after.recordGeneration, trustSourceHow: after.trustSource.how, trustSourceWords: after.trustSource.words ?? null }
     })
     trustTransitions.push({ from, to, hadDelegationGrant: hasGrant, raw, outcome })
   }

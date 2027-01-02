@@ -132,6 +132,8 @@ describe("golden vectors: friends", () => {
         role: after.role,
         hasDelegationGrant: after.delegationGrant !== undefined,
         recordGeneration: after.recordGeneration,
+        trustSourceHow: after.trustSource?.how,
+        trustSourceWords: after.trustSource?.words ?? null,
       }).toEqual(outcome)
     }
     const missing = await setFriendTrust(new FileFriendStore(tmp()), "absent", "friend")

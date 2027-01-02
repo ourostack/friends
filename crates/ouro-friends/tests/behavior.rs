@@ -12,7 +12,7 @@ use ouro_friends::resolver::{FriendResolver, ResolverContext, ResolverParams};
 use ouro_friends::store::{FileFriendStore, FriendStore, PutOptions};
 use ouro_friends::types::{
     AdmissionState, FriendRecord, IdentityProvider, InitiativePolicy, ShareScope, TrustLevel,
-    TrustReset, TrustResetReason,
+    TrustReset, TrustResetReason, TrustSourceHow,
 };
 use ouro_friends::FriendsError;
 
@@ -42,6 +42,10 @@ fn first_imprint_is_family_then_strangers() {
         (first.role.as_str(), first.trust_level),
         ("primary", TrustLevel::Family)
     );
+    assert_eq!(
+        first.trust_source.unwrap().how,
+        TrustSourceHow::FirstContact
+    );
     assert_eq!(first.record_generation, 0);
     assert!(first.record_incarnation.is_some());
 
@@ -53,6 +57,7 @@ fn first_imprint_is_family_then_strangers() {
     .resolve()
     .unwrap();
     assert_eq!(second.trust_level, TrustLevel::Stranger);
+    assert!(second.trust_source.is_none());
 
     let again = FriendResolver::new(
         &store,

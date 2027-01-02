@@ -6,6 +6,7 @@
 import { emitNervesEvent } from "../observability"
 import type { FriendStore } from "../store"
 import type { GrantStore } from "../grant-store"
+import type { TrustSourceInput } from "../trust-source"
 import type { MissionStore } from "../mission-store"
 import type { AuditSink, ControlPlaneAuditRecord } from "../audit"
 import { resolveAgentIdentity } from "../identity"
@@ -149,6 +150,12 @@ export function coerceOptionalString(v: unknown): string | undefined {
 
 // A malformed selector must reach validation: absence can mean forget everything.
 const selector = (value: unknown) => value === undefined ? undefined : coerceString(value)
+
+/** The source of a level the owner gave in words; undefined when the call carries none. */
+function ownerSaid(args: Args, by: string): TrustSourceInput | undefined {
+  const words = coerceString(args.ownerSaid).trim()
+  return words ? { how: "owner", by, words } : undefined
+}
 
 /** Parse a value that may be a JSON-string-encoded object/array. Returns
  * undefined when the value is absent or the string fails to parse (guarded). */
@@ -500,8 +507,13 @@ export async function dispatchTool(
       // SECURITY (finding 3): thread the audit sink + owner/sense context so the LIVE
       // trust mutation actually writes a control-plane record. With no sink wired,
       // setFriendTrust treats the ctx as a no-op (back-compat).
+      const said = ownerSaid(args, auditActor)
+      const vouchedBy = coerceString(args.vouchedBy).trim()
+      const vouched = !said && vouchedBy !== ""
       const result = await setFriendTrust(store, coerceString(args.friendId), trustLevel as TrustLevel, {
         ...(audit ? { sink: audit } : {}),
+        ...(said ? { source: said } : {}),
+        ...(vouched ? { basis: "vouched" as const, source: { how: "vouched" as const, from: vouchedBy } } : {}),
         actor: auditActor,
         originSense: auditOriginSense,
       })
@@ -585,6 +597,7 @@ export async function dispatchTool(
         name,
         agentId,
         trustLevel: explicitTrustLevel,
+        source: ownerSaid(args, auditActor) ?? { how: "direct", by: auditActor },
         a2a: parseMaybeJson<AgentMeta["a2a"]>(args.a2a),
         mailbox: parseMaybeJson<{ repo: string; selfOutboxAgentId: string }>(args.mailbox),
         bundleName: coerceOptionalString(args.bundleName),
@@ -621,8 +634,8 @@ export async function dispatchTool(
 
     case "connect_to": {
       if (args.trustLevel !== undefined && !TRUST_LEVELS.has(coerceString(args.trustLevel))) return invalidTrustLevel(String(args.trustLevel))
-      // An LLM-driven call links at stranger unless the owner has explicitly confirmed a higher level for family.
-      const connectTrust = coerceOptionalString(args.trustLevel) ?? "stranger"
+      // An LLM-driven call links a new peer at stranger, keeps the level of one already known, and links at family only when the owner has explicitly confirmed it.
+      const connectTrust = coerceOptionalString(args.trustLevel) as TrustLevel | undefined
       if (connectTrust === "family" && args.operatorConfirmed !== true) {
         return {
           result: { ok: false, status: "invalid", message: "linking an agent as family needs the owner's explicit approval: pass operatorConfirmed true once they have given it, or link at a lower level" },
@@ -647,7 +660,9 @@ export async function dispatchTool(
           // real senseType via controlContext. The proof's stdio path commits.
           senseType: controlContext?.senseType ?? "local",
           ...(controlContext?.membership ? { membership: controlContext.membership } : {}),
-          trustLevel: connectTrust as TrustLevel | undefined,
+          trustLevel: connectTrust,
+          source: { how: args.operatorConfirmed === true ? "owner" : "direct", by: auditActor },
+          defaultTrustLevel: "stranger",
         },
         {
           ...(audit ? { audit } : {}),

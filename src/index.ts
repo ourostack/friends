@@ -15,6 +15,8 @@ export type {
   Integration,
   Channel,
   TrustLevel,
+  TrustSource,
+  TrustSourceHow,
   AdmissionState,
   InitiativePolicy,
   RelationshipPolicyProvenance,
@@ -43,6 +45,7 @@ export type {
 
 export type { Facing } from "./channel"
 export type { TrustExplanation, TrustBasis } from "./trust-explanation"
+export type { TrustSourceInput } from "./trust-source"
 export type {
   Standing,
   StandingTier,

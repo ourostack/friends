@@ -425,13 +425,13 @@ A thin 1:1 mapping over the library (no domain logic in the server):
 | Tool | What it does |
 |---|---|
 | `resolve_party` | Resolve an external identity into a friend record (creating one on first contact); returns `{ friend, channel, created }`. |
-| `describe_trust` | Explain a friend's trust context (level, basis, permits, constraints). |
+| `describe_trust` | Explain a friend's trust context: level, whether anybody chose it and who set it, what you may tell them, permits, constraints. |
 | `get_friend` | Fetch one friend record by uuid or name. |
 | `list_friends` | List friends, optionally filtered by trust / kind and limited. |
 | `save_note` | Save a friend's name, a tool preference, or a general note (with `override`). |
 | `record_interaction` | Accumulate token usage and/or append a shared-mission outcome. |
 | `upsert_group` | Link participants to a shared group, promoting strangers to acquaintances, or replace its roster without changing trust. |
-| `set_trust` | Set a friend's trust level (mirrored onto `role`). |
+| `set_trust` | Set a friend's trust level (mirrored onto `role`), with the owner's words (`ownerSaid`) or who vouched for them (`vouchedBy`). |
 | `link_identity` | Link an external identity, merging any orphan record that holds it. |
 | `unlink_identity` | Remove an external identity from a friend. |
 | `onboard_agent` | Upsert an agent-peer record from resolved coordinates (no HTTP fetch). |
@@ -488,10 +488,25 @@ This is the differentiator. The whole package is built so that **what you know s
 |---|---|---|
 | `family` | The machine owner and those closest. | Passes legacy trusted-relationship consent gates. Capabilities and initiative remain separately authorized. |
 | `friend` | A directly-trusted relationship. | Passes legacy trusted-relationship consent gates. Capabilities and initiative remain separately authorized. |
-| `acquaintance` | Known through a **shared group** context, not direct endorsement. | Group-safe coordination; guarded local actions. |
+| `acquaintance` | Somebody the agent knows a little, often only through a **shared group**. | Group-safe coordination; guarded local actions. |
 | `stranger` | Cold first contact. | Safe orientation only; no privileged actions. |
 
 `family` and `friend` are the **trusted** levels for legacy coarse consent checks (`TRUSTED_LEVELS` / `isTrustedLevel`). They do not independently grant tools, effects, or proactive sends. Those decisions belong to `capabilityProfileId` and `initiativePolicy`; `admissionState` must also be active. `acquaintance` and `stranger` remain outside the legacy trusted set.
+
+What each level means for telling people things (`tells` in `describe_trust`):
+
+- `family`: more or less anything.
+- `friend`: what the owner would be fine with this person having. When that isn't clear, the agent asks.
+- `acquaintance`: nothing from elsewhere, unless the owner has said yes to that very thing.
+- `stranger`: nothing.
+
+A record also says **who set its level, when and how** (`trustSource`): the owner, with their words when
+the agent passes them, or the default that did it, such as a shared group or somebody's word for them.
+`describe_trust` reports it as `chosen` (`yes`, `no` or `unknown`) and `setBy`, and `perceive` marks a level
+that came from a group or somebody's word as `by default, nobody chose it`. Records from before this existed
+say `unknown`. A default gives a level only to somebody who has none, and never changes one somebody chose.
+The owner's words are for the owner and the agent: no share carries them, and the agent must not show them to
+the person.
 
 Trust is **assigned, not guessed**:
 

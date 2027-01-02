@@ -492,6 +492,35 @@ export interface TrustReset {
   previousTrust: TrustLevel
 }
 
+/** How a record got its trust level. `owner`: the owner said so. `direct`: somebody set it
+ * through a tool or the library and the owner's words weren't recorded. The rest are
+ * defaults nobody chose: a group they share, somebody's word for them, being the first
+ * person the agent met, being the user of its machine, the owner's signed account roster,
+ * and linking one of the owner's own agents. */
+export type TrustSourceHow =
+  | "owner"
+  | "direct"
+  | "shared_group"
+  | "vouched"
+  | "first_contact"
+  | "machine_owner"
+  | "account_roster"
+  | "own_agent"
+
+/** Who set a record's trust level, when and how. */
+export interface TrustSource {
+  /** The level this is about. It says nothing about a record that now has another one. */
+  level: TrustLevel
+  how: TrustSourceHow
+  at: string
+  /** The session or process that wrote it. */
+  by?: string
+  /** What the owner said. For the owner and the agent: never shown to the person. */
+  words?: string
+  /** The group they share, or who vouched for them. */
+  from?: string
+}
+
 /** An external id asserted by another agent, held as an unverified claim. */
 export interface ImportedExternalId {
   provider: IdentityProvider
@@ -546,6 +575,9 @@ export interface FriendRecord {
   importedOutcomes?: Record<string, ImportedOutcome[]>
   /** Set when the record's authority was reset because the peer's DID changed. */
   trustReset?: TrustReset
+  /** Who set `trustLevel`, when and how. Absent on older records and on a stranger nobody
+   * has given a level. */
+  trustSource?: TrustSource
   totalTokens: number                     // cumulative token usage across all turns
   createdAt: string                       // ISO date
   updatedAt: string

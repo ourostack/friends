@@ -79,19 +79,23 @@ impl<'a> FriendResolver<'a> {
             p.provider == IdentityProvider::ImessageHandle && p.external_id.starts_with("group:");
 
         let mut record = FriendRecord::new(&crate::random_uuid(), &p.display_name, &now);
-        let (role, trust) = if self.context.roster_family {
-            ("family", TrustLevel::Family)
+        let (role, family_by) = if self.context.roster_family {
+            ("family", Some(TrustSourceHow::AccountRoster))
         } else if is_agent {
-            ("agent-peer", TrustLevel::Stranger)
+            ("agent-peer", None)
         } else if first_imprint {
-            ("primary", TrustLevel::Family)
+            ("primary", Some(TrustSourceHow::FirstContact))
         } else if owner {
-            ("family", TrustLevel::Family)
+            ("family", Some(TrustSourceHow::MachineOwner))
         } else {
-            ("stranger", TrustLevel::Stranger)
+            ("stranger", None)
         };
         record.role = role.to_string();
-        record.trust_level = trust;
+        record.trust_level = match family_by {
+            Some(_) => TrustLevel::Family,
+            None => TrustLevel::Stranger,
+        };
+        record.trust_source = family_by.map(|how| TrustSource::new(TrustLevel::Family, how, &now));
         record.external_ids.push(ExternalId {
             provider: p.provider,
             external_id: p.external_id.clone(),

@@ -78,6 +78,7 @@ const FRIEND: FriendRecord = {
   notes: { tea: { value: "likes tea", savedAt: NOW, provenance: PROVENANCE, shareable: true } }, importedNotes: { "agent-b": { tea: IMPORTED } },
   importedExternalIds: [{ provider: "aad", externalId: "pat@example.org", tenantId: "tenant", assertedBy: AGENT_B, importedAt: NOW }],
   importedOutcomes: { "agent-b": [{ ...OUTCOME, importedAt: NOW, assertedBy: AGENT_B }] }, trustReset: { at: NOW, reason: "did_changed", previousDid: "did:key:a", previousTrust: "friend" },
+  trustSource: { level: "friend", how: "owner", at: NOW, by: "agent:stdio", words: "we climb together", from: "sam" },
   agentMeta: {
     bundleName: "pat", familiarity: 1, sharedMissions: ["hike"], outcomes: [{ ...OUTCOME, provenance: PROVENANCE }],
     identity: { did: "did:key:b", pinnedKey: "key", handle: "pat", pinnedAt: NOW },
