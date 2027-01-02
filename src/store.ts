@@ -60,7 +60,12 @@ export interface FriendStore {
   releaseExternalId?(friendId: string, externalId: ExternalId): Promise<void>
   hasAnyFriends?(): Promise<boolean>
   listAll?(): Promise<FriendRecord[]>
+  /** The same people for one answer that looks them up many times: what it has read once it doesn't read again. */
+  readingOnce?(): FriendReader
 }
+
+/** What looking people up needs of a store. */
+export type FriendReader = Pick<FriendStore, "get" | "findByExternalId" | "listAll">
 
 export interface ExternalIdClaimStore extends FriendStore {
   claimExternalId(input: ExternalIdClaimInput): Promise<ExternalIdClaimResult>

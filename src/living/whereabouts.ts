@@ -2,7 +2,7 @@
 // physically get to it right now?". Everyone around the room gets a line, unknowns included, so silence never reads as
 // "nobody's there". A limit is only ever the quote its speaker gave; nothing here turns it into where someone is or
 // whether they can be reached.
-import type { FriendStore } from "../store"
+import type { FriendReader } from "../store"
 import type { FriendRecord } from "../types"
 import { clockOf, describeClock } from "./clock"
 import type { Clock } from "./clock"
@@ -76,7 +76,7 @@ const sinceOf = (item: ImpressionView) => (item.validFrom && item.validFrom > it
 /** Everyone around a room: its members, people one relation away from them, and people named in its recent messages.
  * Something someone else said about a person shows only when the teller or that person is in the room. */
 export async function whereaboutsAround(
-  friends: FriendStore,
+  friends: FriendReader,
   living: LivingStore,
   input: { memberIds: readonly string[]; observations: readonly Observation[]; now: Date; direct: boolean; rosterRoom?: string },
 ): Promise<PersonWhereabouts[]> {

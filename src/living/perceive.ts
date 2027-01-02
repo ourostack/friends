@@ -140,13 +140,14 @@ function line(item: Pick<ImpressionView, "kind" | "band" | "basis" | "text" | "d
 }
 
 export async function perceive(
-  friends: FriendStore,
+  store: FriendStore,
   living: LivingStore,
   input: PerceiveInput,
 ): Promise<Perception | { ok: false; status: "invalid" | "not_found"; message: string }> {
   const roomId = typeof input.room === "string" ? input.room.trim() : ""
   if (roomId === "") return { ok: false, status: "invalid", message: "room is required: the group's external id, or the 1:1 chat's id" }
   const now = input.now ?? new Date()
+  const friends = store.readingOnce?.() ?? store
   const log = await living.getRoom(roomId)
   const parties = await roomParties(friends, roomId, log)
   if (!log && parties.size === 0) {

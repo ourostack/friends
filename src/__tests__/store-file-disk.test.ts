@@ -4,7 +4,7 @@ import { tmpdir } from "os"
 import { join } from "path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { FileFriendStore, FileGrantStore, FileMissionStore } from "../index"
+import { FileFriendStore, FileGrantStore, FileLivingStore, FileMissionStore, perceive, replaceRoster, unlinkExternalId } from "../index"
 import type { FriendRecord, MissionRecord, ShareGrant } from "../index"
 
 const onWindows = process.platform === "win32"
@@ -51,6 +51,71 @@ describe("FileFriendStore on disk", () => {
   async function claim(friendId = "rec-1"): Promise<unknown> {
     return store.claimExternalId({ externalId, target: { kind: "link", friendId } })
   }
+
+  /** Three people with an address each, and one more address each that only a claim holds. */
+  async function threePeople(): Promise<void> {
+    for (const id of ["rec-1", "rec-2", "rec-3"]) {
+      await store.put(id, { ...record(0), id, name: `Person ${id}`, externalIds: [{ ...externalId, externalId: `${id}-own` }] })
+      await store.claimExternalId({ externalId: { ...externalId, externalId: `${id}-claimed` }, target: { kind: "link", friendId: id } })
+      await store.put(id, { ...(await store.get(id))!, externalIds: [] })
+    }
+  }
+
+  /** How often each file is opened from now on. */
+  function countOpens(): () => number[] {
+    const opened = new Map<string, number>()
+    const { open } = fs.promises
+    patch(fs.promises, { open: (file: string, ...rest: []) => {
+      opened.set(file, (opened.get(file) ?? 0) + 1)
+      return open(file, ...rest)
+    } })
+    return () => [...opened.values()]
+  }
+
+  it("reads each claim once to list everyone or find one of them", async () => {
+    await threePeople()
+    const opened = countOpens()
+    expect((await store.listAll()).map((friend) => friend.externalIds.map((e) => e.externalId))).toEqual([["rec-1-claimed"], ["rec-2-claimed"], ["rec-3-claimed"]])
+    expect(opened()).toEqual([1, 1, 1, 1, 1, 1])
+    expect((await store.findByExternalId("local", "rec-2-claimed"))?.id).toBe("rec-2")
+    expect((await store.get("PERSON REC-3"))?.id).toBe("rec-3")
+    expect(Math.max(...opened())).toBeLessThanOrEqual(4)
+  })
+
+  it.each([
+    ["listing everyone", () => store.listAll()],
+    ["finding an address", () => store.findByExternalId("local", "rec-2-claimed")],
+    ["finding a name", () => store.get("PERSON REC-2")],
+  ])("never gives a friend back an address that is unlinked while %s", async (_, look) => {
+    await threePeople()
+    const { open } = fs.promises
+    let unlinked: unknown
+    patch(fs.promises, { open: async (file: string, ...rest: []) => {
+      if (file.endsWith("rec-2.json") && !unlinked) {
+        unlinked = true
+        unlinked = await unlinkExternalId(store, "rec-2", { provider: "local", externalId: "rec-2-claimed" })
+      }
+      return open(file, ...rest)
+    } })
+    const found = [await look()].flat().find((friend) => friend?.id === "rec-2")
+    expect(unlinked).toMatchObject({ ok: true })
+    expect(found?.externalIds ?? []).toEqual([])
+  })
+
+  it("reads each record and claim once for a picture of a room, and again for the next one", async () => {
+    const living = new FileLivingStore(friendsPath)
+    await replaceRoster(living, "room", ["rec-1-claimed", "rec-2-claimed", "nobody"].map((id) => ({ provider: "local", externalId: id })))
+    await threePeople()
+    const opened = countOpens()
+    const here = async () => {
+      const picture = await perceive(store, living, { room: "room" })
+      return picture.ok && picture.members.map((member) => member.name)
+    }
+    expect(await here()).toEqual(["Person rec-1", "Person rec-2", "nobody"])
+    expect(opened()).toEqual([1, 1, 1, 1, 1, 1])
+    await store.put("rec-1", { ...(await store.get("rec-1"))!, name: "Jordan" })
+    expect(await here()).toEqual(["Jordan", "Person rec-2", "nobody"])
+  })
 
   it("saves, replaces and deletes a friend, and leaves no temporary file", async () => {
     await store.put("rec-1", record(1))
