@@ -623,6 +623,10 @@
           "self": {
             "type": "string",
             "description": "your own name, so a message that names you counts as addressed to you"
+          },
+          "parts": {
+            "type": "boolean",
+            "description": "for a harness: also give text in parts, each that can wait marked"
           }
         },
         "required": [

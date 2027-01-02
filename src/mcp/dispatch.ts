@@ -691,7 +691,7 @@ export async function dispatchTool(
 
     case "perceive": {
       if (!living) return NO_LIVING
-      return outcome(await perceive(store, living.store, { room: coerceString(args.room), self: coerceOptionalString(args.self) }))
+      return outcome(await perceive(store, living.store, { room: coerceString(args.room), self: coerceOptionalString(args.self), parts: args.parts === true }))
     }
 
     case "impressions": {

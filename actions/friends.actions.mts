@@ -379,6 +379,7 @@ export default defineActions(
       input: {
         room: field.string({ label: "Room", description: "the room's id, as given to observe" }),
         self: field.string({ label: "Self", description: "your own name, so a message that names you counts as addressed to you", optional: true }),
+        parts: field.boolean({ label: "Parts", description: "for a harness: also give text in parts, each that can wait marked", optional: true, protocolOnly: true }),
       },
       output: {},
     }),
