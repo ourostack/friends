@@ -218,6 +218,22 @@ fn a_record_keeps_its_incarnation_across_updates() {
 }
 
 #[test]
+fn a_trust_source_that_is_not_well_formed_is_dropped() {
+    let read = |how: serde_json::Value| {
+        let raw = serde_json::json!({
+            "id": "a", "name": "A", "schemaVersion": 1, "trustLevel": "friend",
+            "trustSource": { "level": "friend", "how": how, "at": NOW },
+        });
+        ouro_friends::normalize::normalize_friend_record(&raw, NOW)
+            .unwrap()
+            .trust_source
+    };
+    assert!(read("owner".into()).is_some());
+    assert!(read("guess".into()).is_none());
+    assert!(read(serde_json::json!({ "owner": null })).is_none());
+}
+
+#[test]
 fn a_record_id_must_match_its_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileFriendStore::new(dir.path()).unwrap();

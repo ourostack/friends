@@ -126,7 +126,7 @@ fn normalize_trust_source(raw: Option<&Value>) -> Option<TrustSource> {
     let r = obj(raw?)?;
     Some(TrustSource {
         level: parse_enum(r.get("level"))?,
-        how: serde_json::from_value(r.get("how")?.clone()).ok()?,
+        how: serde_json::from_value(r.get("how")?.as_str()?.into()).ok()?,
         at: str_of(r, "at")?,
         by: str_of(r, "by"),
         words: str_of(r, "words"),

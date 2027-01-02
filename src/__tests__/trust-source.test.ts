@@ -95,6 +95,22 @@ describe("who set a trust level", () => {
     }
   })
 
+  it("a shared group never overwrites a level chosen while it was working", async () => {
+    await add("ana")
+    const find = store.findByExternalId.bind(store)
+    let chosen = false
+    store.findByExternalId = async (...args) => {
+      const found = await find(...args)
+      if (!chosen) {
+        chosen = true
+        await call("set_trust", { friendId: "ana", trustLevel: "friend", ownerSaid: WORDS })
+      }
+      return found
+    }
+    expect(await meetInGroup("ana")).toMatchObject([{ trustLevel: "friend", addedGroupExternalId: true }])
+    expect(await store.get("ana")).toMatchObject({ trustLevel: "friend", trustSource: { how: "owner", words: WORDS } })
+  })
+
   it("family and friend are explained differently", () => {
     const tells = (["family", "friend", "acquaintance", "stranger"] as const).map((trustLevel) => describeTrustContext({ friend: person("x", { trustLevel }), channel: "cli" }).tells)
     expect(tells[0]).toMatch(/more or less anything/)
