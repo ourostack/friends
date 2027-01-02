@@ -8,8 +8,9 @@ import { AGENT, FileLivingStore, askImpressions, correctImpression, keepUp, perc
 import { newImpression } from "../living/impressions"
 import { joinImpressions, versionOf } from "../living/join"
 import { agentLanding } from "../living/room-read"
+import { dispatchTool } from "../mcp/dispatch"
 import { FileFriendStore } from "../store-file"
-import type { FriendRecord, Impression, Observation, Subject } from "../index"
+import type { FriendRecord, Impression, Observation, Perception, Subject } from "../index"
 import { observe } from "./_told"
 
 vi.mock("../living/observation-id", () => import("./_numbered-observations"))
@@ -505,5 +506,44 @@ describe("a picture that stays short", () => {
     const { text } = await picture()
     expect(text).not.toContain("You promised")
     expect(text).toContain(`2 more promises, none due within a day: call impressions with room "${ROOM}" (1) and person "theo" (1).`)
+  })
+})
+
+describe("the picture in parts, for a turn with no room for all of it", () => {
+  const split = async (said: string) => {
+    await observe(friends, living, { room: { id: "imessage:theo", kind: "direct" }, now: T0, events: [{ type: "message", from: "theo", text: said, at: T0.toISOString() }] })
+    await put({ room: "imessage:theo" }, { kind: "norm", text: "One emoji at most" }, "stated")
+    await put({ room: "imessage:theo" }, { kind: "limit", text: "no photos here", saidBy: "theo", secret: false }, "stated")
+    await put({ room: "imessage:theo" }, { kind: "trait", text: "Lively after six", strength: 0.9 })
+    await put(THEO, { kind: "trait", text: "Throws big bowls", strength: 0.9 })
+    await put(THEO, { kind: "follow_up", text: "Opens his show", dueAt: new Date(T0.getTime() + 3_600_000).toISOString(), strength: 0.3 })
+    await put(THEO, { kind: "norm", text: "Write in the morning" }, "stated")
+    await put(THEO, { kind: "limit", text: "don't ring before ten", saidBy: "theo", secret: false }, "stated")
+    await put(THEO, { kind: "whereabouts", text: "At the kiln", saidBy: "theo" }, "stated")
+    const asked = async (parts?: boolean) => await perceive(friends, living, { room: "imessage:theo", parts, now: T0 }) as Perception
+    expect((await asked()).parts).toBeUndefined()
+    const { text, parts } = await asked(true)
+    expect(parts!.map((p) => p.text).join("")).toBe(text)
+    return parts!
+  }
+
+  it("marks what can wait, and never a limit, a norm, somebody's trust or what is due", async () => {
+    const parts = await split("morning! how are you?")
+    const call = await dispatchTool(friends, "perceive", { room: "imessage:theo", parts: true }, undefined, undefined, undefined, undefined, { store: living })
+    expect((call.result as Perception).parts).toEqual(expect.any(Array))
+    const waits = parts.filter((p) => p.waits)
+    expect(waits).toEqual([
+      { text: "\nAbout the room (strong: Lively after six)", waits: "about", count: 1 },
+      { text: "; strong: Throws big bowls", waits: "about", count: 1 },
+      { text: expect.stringMatching(/^\nWho is where now .*\n- Theo: .*At the kiln/), waits: "where", count: 1 },
+    ])
+    const stays = parts.filter((p) => !p.waits).map((p) => p.text).join("")
+    for (const said of ["One emoji at most", "no photos here", "Write in the morning", "don't ring before ten", "Opens his show", "Theo (family)", "owed by you"]) expect(stays).toContain(said)
+  })
+
+  it("keeps where people are when the talk is physical", async () => {
+    const parts = await split("could you lock the door at home?")
+    expect(parts.filter((p) => p.waits === "where")).toEqual([])
+    expect(parts.map((p) => p.text).join("")).toContain("At the kiln")
   })
 })

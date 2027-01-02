@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.1.0-alpha.84",
+      "changes": [
+        "perceive takes `parts: true` and then also gives its text in pieces, in order, with `waits` on each that a turn with no room can leave out: what the agent thinks of a person or the room that is not a norm or due within a day, and where people are while the talk is not physical. Joined, the pieces are the text. Limits, norms, promises, what is owed, trust and local times are never marked. In a person's line, norms and what is due come first."
+      ]
+    },
+    {
       "version": "0.1.0-alpha.83",
       "changes": [
         "Limits can name an ending event without guessing a date; reflection ends them on cited completion, and requests for information are described as preferences rather than limits."

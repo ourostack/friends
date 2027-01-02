@@ -26,6 +26,8 @@ const TOLD = 3
 /** Promises due within a day that are shown; the rest are counted. */
 const DUE_SHOWN = 8
 const DAY_MS = 86_400_000
+/** One thing thought of somebody or the room that can wait: no norm, and nothing due soon. */
+const CAN_WAIT = { waits: "about", count: 1 } as const
 
 /** Another agent's world: what it works on and cares about, in the words these lead with. */
 const WORLD: Partial<Record<ImpressionView["kind"], string>> = { works_on: "works on ", matters: "cares about: " }
@@ -95,12 +97,25 @@ export interface Perception {
   dreamDue: boolean
   /** The picture as a few lines, ready for the turn context. */
   text: string
+  /** `text` in pieces, when asked for: joined as they are, they are `text`. */
+  parts?: PicturePart[]
+}
+
+/** A piece of the picture. One that can wait says so, for a turn with no room for everything. */
+export interface PicturePart {
+  text: string
+  /** What may be left out: a thing thought of a person or the room, or where people are while nothing physical is talked of. */
+  waits?: "about" | "where"
+  /** How many things it tells. */
+  count?: number
 }
 
 export interface PerceiveInput {
   room: string
   /** The agent's name, so a message that names it counts as addressed to it. */
   self?: string
+  /** Give the text in parts too. */
+  parts?: boolean
   now?: Date
 }
 
@@ -141,7 +156,7 @@ export async function perceive(
 
   const soon = ({ dueAt }: { dueAt?: string }) => dueAt !== undefined && Date.parse(dueAt) <= now.getTime() + DAY_MS
   const members: PerceivedMember[] = []
-  const about = new Map<PerceivedMember, string>()
+  const about = new Map<PerceivedMember, PicturePart[]>()
   const untold = new Map<string, number>()
   let promises: (PerceivedPromise & { zone?: string; about: string })[] = []
   // A message kept under a handle stays the handle's, because it may have been someone else's then. It only stops us
@@ -173,7 +188,12 @@ export async function perceive(
       impressions: known.slice(0, SHOWN).map(brief),
     }
     members.push(entry)
-    about.set(entry, shown.map((v) => line({ ...v, text: told(v) }, now, clock?.timeZone)).join("; "))
+    // Those that stay come first, so the line still reads when the rest is left out.
+    const stays = (v: ImpressionView) => soon(v) || v.kind === "norm"
+    about.set(entry, [...shown.filter(stays), ...shown.filter((v) => !stays(v))].map((v, n) => ({
+      text: `${n === 0 ? ": " : "; "}${line({ ...v, text: told(v) }, now, clock?.timeZone)}`,
+      ...(stays(v) ? {} : CAN_WAIT),
+    })))
   }
   members.sort((a, b) => (b.lastSpokeAt ?? "").localeCompare(a.lastSpokeAt ?? ""))
   const namesByParty = new Map<string, string>(members.map((m) => [m.party, m.name]))
@@ -202,9 +222,10 @@ export async function perceive(
   const names = await nameLookup(friends)
   const said = await describeWhereabouts(living, around, names, physical, now)
 
-  const text: string[] = []
-  text.push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}${log?.roster ? "" : " known from messages or links, membership is unknown"}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. People concerned can ask to see impressions.`)
-  text.push(
+  const parts: PicturePart[] = []
+  const push = (text: string, waits?: Omit<PicturePart, "text">) => parts.push({ text: parts.length > 0 ? `\n${text}` : text, ...waits })
+  push(`Room: ${room.name ?? room.id} (${room.kind === "direct" ? "1:1" : `group, ${count(members.length, "person", "people")}${log?.roster ? "" : " known from messages or links, membership is unknown"}`})${roomClock && room.kind === "group" ? `, ${describeClock(roomClock)} there` : ""}. People concerned can ask to see impressions.`)
+  push(
     `Pace: ${count(pace.messagesLastHour, "message")} in the last hour; you said ${pace.agentShare.agent} of the last ${pace.agentShare.of}` +
       (pace.share && pace.share !== "usual" ? ` (${pace.share === "more" ? "more" : "quieter"} than usual for you here).` : ".") +
       (landing.ignored > 0 ? ` ${landing.ignored} of your recent messages got no direct reply.` : "") +
@@ -213,41 +234,41 @@ export async function perceive(
   const comingUp = norms.filter((norm) => norm.everyDays && soon(norm))
   const settled = norms.filter((norm) => !comingUp.includes(norm) && (norm.band === "strong" || norm.basis === "stated"))
   const shownNorms = [...comingUp, ...settled].slice(0, SHOWN)
-  for (const norm of shownNorms) text.push(`Norm (${line(norm, now, roomClock?.timeZone)})`)
+  for (const norm of shownNorms) push(`Norm (${line(norm, now, roomClock?.timeZone)})`)
   const moreNorms = norms.filter((norm) => !shownNorms.includes(norm))
   for (const item of roomLimits) {
     const zone = roomClock?.timeZone ?? await zoneOf(living, { room: roomId }, item.saidBy)
-    text.push(`About the room, ${item.saidBy ? "" : "setter unknown; "}${item.holds === "later" ? "next: " : ""}${await describeImpression(item, names, now, zone, "time")}.`)
+    push(`About the room, ${item.saidBy ? "" : "setter unknown; "}${item.holds === "later" ? "next: " : ""}${await describeImpression(item, names, now, zone, "time")}.`)
   }
   const shownOther = otherViews.filter((v) => v.band !== "faint" || v.basis === "stated" || soon(v)).slice(0, SHOWN)
-  for (const item of shownOther) text.push(`About the room (${line(item, now, roomClock?.timeZone)})`)
+  for (const item of shownOther) push(`About the room (${line(item, now, roomClock?.timeZone)})`, soon(item) ? undefined : CAN_WAIT)
   const more = [countMore("norm", moreNorms), countMore("impression", otherViews.filter((v) => !shownOther.includes(v)))].filter((part) => part !== "")
-  if (more.length > 0) text.push(`${more.join(" and ")}: call impressions with room ${JSON.stringify(roomId)}.`)
+  if (more.length > 0) push(`${more.join(" and ")}: call impressions with room ${JSON.stringify(roomId)}.`)
   const duePromises = promises.filter(soon)
   const shownPromises = duePromises.slice(0, DUE_SHOWN)
   for (const { id, to, text: what, zone, ...item } of shownPromises) {
-    text.push(`You promised ${to} (${describeDue(item, now, zone)}): ${what} (observe followed_up with impressionId ${id} when done)`)
+    push(`You promised ${to} (${describeDue(item, now, zone)}): ${what} (observe followed_up with impressionId ${id} when done)`)
   }
   const morePromises = promises.filter((promise) => !shownPromises.includes(promise))
   if (morePromises.length > 0) {
     const due = duePromises.length - shownPromises.length
     const calls = tally(morePromises.map(({ about }) => about)).map(([about, n]) => `${about} (${n})`)
-    text.push(`${count(morePromises.length, "more promise")}, ${due > 0 ? `${due} of them due` : "none due within a day"}: call impressions with ${calls.join(" and ")}.`)
+    push(`${count(morePromises.length, "more promise")}, ${due > 0 ? `${due} of them due` : "none due within a day"}: call impressions with ${calls.join(" and ")}.`)
   }
   const nowLine = describeNow(current, nameOf, now, room.kind, observations.filter((o) => o.type === "message").at(-1)?.id)
-  if (nowLine) text.push(nowLine)
+  if (nowLine) push(nowLine)
   for (const member of members) {
-    const known = about.get(member)
     const quiet = log?.roster && !member.lastSpokeAt && !wroteByHandle.has(member.party)
-    text.push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}${known ? `: ${known}` : ""}`)
+    push(`${member.name}${member.trust ? ` (${member.trust})` : ""}${quiet ? ", no recent message" : ""}${member.clock ? `, ${describeClock(member.clock)}` : ""}`)
+    parts.push(...about.get(member)!)
   }
   if (untold.size > 0) {
     const calls = [...untold].map(([id, n]) => `person ${JSON.stringify(id)} (${n})`)
-    text.push(`${count([...untold.values()].reduce((sum, n) => sum + n, 0), "thing")} about people not shown in full: call impressions with ${calls.join(" and ")}.`)
+    push(`${count([...untold.values()].reduce((sum, n) => sum + n, 0), "thing")} about people not shown in full: call impressions with ${calls.join(" and ")}.`)
   }
 
-  if (said.where.length > 0) text.push("Who is where now (for anything physical):", ...said.where)
-  text.push(...said.limits)
+  if (said.where.length > 0) push(["Who is where now (for anything physical):", ...said.where].join("\n"), physical ? undefined : { waits: "where", count: said.where.length })
+  for (const limit of said.limits) push(limit)
 
   emitNervesEvent({ component: "friends", event: "friends.perceived", message: "perceived a room", meta: { members: members.length, speak: current.speak?.verdict ?? "none" } })
 
@@ -271,7 +292,8 @@ export async function perceive(
     whereabouts: around,
     physical,
     dreamDue: dreamDue(await living.getState(), now),
-    text: text.join("\n"),
+    text: parts.map((part) => part.text).join(""),
+    ...(input.parts ? { parts } : {}),
   }
 }
 

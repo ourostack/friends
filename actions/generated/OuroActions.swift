@@ -2547,9 +2547,11 @@ extension ObserveButton where Label == Text {
 public struct PerceiveInput: Codable, Sendable, Hashable {
     public var room: String
     public var `self`: String?
-    public init(room: String, `self`: String? = nil) {
+    public var parts: Bool?
+    public init(room: String, `self`: String? = nil, parts: Bool? = nil) {
         self.room = room
         self.self = `self`
+        self.parts = parts
     }
 }
 
