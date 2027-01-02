@@ -1319,9 +1319,13 @@ public enum SetTrustTrustLevelValue: String, Codable, Sendable, Hashable, CaseIt
 public struct SetTrustInput: Codable, Sendable, Hashable {
     public var friendId: String
     public var trustLevel: SetTrustTrustLevelValue
-    public init(friendId: String, trustLevel: SetTrustTrustLevelValue) {
+    public var ownerSaid: String?
+    public var vouchedBy: String?
+    public init(friendId: String, trustLevel: SetTrustTrustLevelValue, ownerSaid: String? = nil, vouchedBy: String? = nil) {
         self.friendId = friendId
         self.trustLevel = trustLevel
+        self.ownerSaid = ownerSaid
+        self.vouchedBy = vouchedBy
     }
 }
 
@@ -1376,6 +1380,10 @@ public struct SetTrustIntent: AppIntent {
     public var friendId: String
     @Parameter(title: "Trust level", description: "the trust level to set")
     public var trustLevel: SetTrustTrustLevelValue
+    @Parameter(title: "Owner said", description: "the owner's own words, when the owner chose this level; private to you and the owner")
+    public var ownerSaid: String?
+    @Parameter(title: "Vouched by", description: "who vouched for them, when the owner didn't choose this level")
+    public var vouchedBy: String?
 
     public init() {}
 
@@ -1383,10 +1391,12 @@ public struct SetTrustIntent: AppIntent {
         self.init()
         self.friendId = input.friendId
         self.trustLevel = input.trustLevel
+        self.ownerSaid = input.ownerSaid
+        self.vouchedBy = input.vouchedBy
     }
 
     public var input: SetTrustInput {
-        SetTrustInput(friendId: friendId, trustLevel: trustLevel)
+        SetTrustInput(friendId: friendId, trustLevel: trustLevel, ownerSaid: ownerSaid, vouchedBy: vouchedBy)
     }
 
     @MainActor
@@ -1895,11 +1905,13 @@ public struct OnboardAgentInput: Codable, Sendable, Hashable {
     public var name: String
     public var agentId: String
     public var trustLevel: OnboardAgentTrustLevelValue?
+    public var ownerSaid: String?
     public var bundleName: String?
-    public init(name: String, agentId: String, trustLevel: OnboardAgentTrustLevelValue? = nil, bundleName: String? = nil) {
+    public init(name: String, agentId: String, trustLevel: OnboardAgentTrustLevelValue? = nil, ownerSaid: String? = nil, bundleName: String? = nil) {
         self.name = name
         self.agentId = agentId
         self.trustLevel = trustLevel
+        self.ownerSaid = ownerSaid
         self.bundleName = bundleName
     }
 }
@@ -1957,6 +1969,8 @@ public struct OnboardAgentIntent: AppIntent {
     public var agentId: String
     @Parameter(title: "Trust level", description: "trust level (default stranger (cold contact))")
     public var trustLevel: OnboardAgentTrustLevelValue?
+    @Parameter(title: "Owner said", description: "the owner's own words, when the owner chose trustLevel")
+    public var ownerSaid: String?
     @Parameter(title: "Bundle", description: "optional bundle name")
     public var bundleName: String?
 
@@ -1967,11 +1981,12 @@ public struct OnboardAgentIntent: AppIntent {
         self.name = input.name
         self.agentId = input.agentId
         self.trustLevel = input.trustLevel
+        self.ownerSaid = input.ownerSaid
         self.bundleName = input.bundleName
     }
 
     public var input: OnboardAgentInput {
-        OnboardAgentInput(name: name, agentId: agentId, trustLevel: trustLevel, bundleName: bundleName)
+        OnboardAgentInput(name: name, agentId: agentId, trustLevel: trustLevel, ownerSaid: ownerSaid, bundleName: bundleName)
     }
 
     @MainActor
@@ -2107,7 +2122,7 @@ public struct ConnectToIntent: AppIntent {
     public var did: String?
     @Parameter(title: "Name", description: "the peer's colloquial name (resolves ONLY by matching an existing record — never fabricated)")
     public var name: String?
-    @Parameter(title: "Trust level", description: "the trust to link at (default stranger; family needs operatorConfirmed)")
+    @Parameter(title: "Trust level", description: "the trust to link at (default stranger for a new peer, unchanged for an existing one; family needs operatorConfirmed)")
     public var trustLevel: ConnectToTrustLevelValue?
     @Parameter(title: "Operator confirmed", description: "set true only after the owner has explicitly approved linking this agent as family")
     public var operatorConfirmed: Bool?

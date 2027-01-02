@@ -102,6 +102,14 @@
           "previousDid": "did:key:zold",
           "previousTrust": "family"
         },
+        "trustSource": {
+          "level": "friend",
+          "how": "owner",
+          "at": "2026-01-06T00:00:00.000Z",
+          "by": "agent:stdio",
+          "words": "we climb together",
+          "from": "sam"
+        },
         "totalTokens": 12345,
         "createdAt": "2026-01-01T00:00:00.000Z",
         "updatedAt": "2026-01-06T00:00:00.000Z",
@@ -225,6 +233,14 @@
           "reason": "did_changed",
           "previousDid": "did:key:zold",
           "previousTrust": "family"
+        },
+        "trustSource": {
+          "level": "friend",
+          "how": "owner",
+          "at": "2026-01-06T00:00:00.000Z",
+          "by": "agent:stdio",
+          "words": "we climb together",
+          "from": "sam"
         },
         "totalTokens": 12345,
         "createdAt": "2026-01-01T00:00:00.000Z",
@@ -523,6 +539,14 @@
           "previousDid": "did:key:zold",
           "previousTrust": "family"
         },
+        "trustSource": {
+          "level": "friend",
+          "how": "owner",
+          "at": "2026-01-06T00:00:00.000Z",
+          "by": "agent:stdio",
+          "words": "we climb together",
+          "from": "sam"
+        },
         "totalTokens": 12345,
         "createdAt": "2026-01-01T00:00:00.000Z",
         "updatedAt": "2026-01-06T00:00:00.000Z",
@@ -629,6 +653,14 @@
           "reason": "did_changed",
           "previousDid": "did:key:zold",
           "previousTrust": "family"
+        },
+        "trustSource": {
+          "level": "friend",
+          "how": "owner",
+          "at": "2026-01-06T00:00:00.000Z",
+          "by": "agent:stdio",
+          "words": "we climb together",
+          "from": "sam"
         },
         "totalTokens": 12345,
         "createdAt": "2026-01-01T00:00:00.000Z",
@@ -814,6 +846,50 @@
         "schemaVersion": 1,
         "kind": "human"
       }
+    },
+    {
+      "description": "trustSource with an unknown how is dropped",
+      "raw": {
+        "id": "bad-source",
+        "name": "Plain Friend",
+        "externalIds": [],
+        "tenantMemberships": [],
+        "toolPreferences": {},
+        "notes": {},
+        "totalTokens": 0,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "schemaVersion": 1,
+        "trustSource": {
+          "level": "friend",
+          "how": "guessed",
+          "at": "2026-02-03T04:05:06.000Z"
+        }
+      },
+      "expected": {
+        "id": "bad-source",
+        "recordGeneration": 0,
+        "name": "Plain Friend",
+        "role": "friend",
+        "trustLevel": "friend",
+        "admissionState": "unverified",
+        "initiativePolicy": "none",
+        "relationshipPolicy": {
+          "schemaVersion": 1,
+          "version": 0,
+          "preferences": {}
+        },
+        "connections": [],
+        "externalIds": [],
+        "tenantMemberships": [],
+        "toolPreferences": {},
+        "notes": {},
+        "totalTokens": 0,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "schemaVersion": 1,
+        "kind": "human"
+      }
     }
   ],
   "trustTransitions": [
@@ -841,7 +917,9 @@
         "trustLevel": "friend",
         "role": "friend",
         "hasDelegationGrant": false,
-        "recordGeneration": 1
+        "recordGeneration": 1,
+        "trustSourceHow": "direct",
+        "trustSourceWords": null
       }
     },
     {
@@ -868,7 +946,9 @@
         "trustLevel": "family",
         "role": "family",
         "hasDelegationGrant": false,
-        "recordGeneration": 1
+        "recordGeneration": 1,
+        "trustSourceHow": "direct",
+        "trustSourceWords": null
       }
     },
     {
@@ -900,7 +980,9 @@
         "trustLevel": "acquaintance",
         "role": "acquaintance",
         "hasDelegationGrant": false,
-        "recordGeneration": 1
+        "recordGeneration": 1,
+        "trustSourceHow": "direct",
+        "trustSourceWords": null
       }
     },
     {
@@ -927,7 +1009,79 @@
         "trustLevel": "stranger",
         "role": "stranger",
         "hasDelegationGrant": false,
-        "recordGeneration": 1
+        "recordGeneration": 1,
+        "trustSourceHow": "direct",
+        "trustSourceWords": null
+      }
+    },
+    {
+      "from": "friend",
+      "to": "friend",
+      "hadDelegationGrant": false,
+      "raw": {
+        "id": "transition",
+        "name": "Plain Friend",
+        "externalIds": [],
+        "tenantMemberships": [],
+        "toolPreferences": {},
+        "notes": {},
+        "totalTokens": 0,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "schemaVersion": 1,
+        "trustLevel": "friend",
+        "role": "friend",
+        "trustSource": {
+          "level": "friend",
+          "how": "owner",
+          "at": "2026-02-03T04:05:06.000Z",
+          "words": "we climb together"
+        }
+      },
+      "outcome": {
+        "status": "updated",
+        "ok": true,
+        "trustLevel": "friend",
+        "role": "friend",
+        "hasDelegationGrant": false,
+        "recordGeneration": 1,
+        "trustSourceHow": "owner",
+        "trustSourceWords": "we climb together"
+      }
+    },
+    {
+      "from": "acquaintance",
+      "to": "acquaintance",
+      "hadDelegationGrant": false,
+      "raw": {
+        "id": "transition",
+        "name": "Plain Friend",
+        "externalIds": [],
+        "tenantMemberships": [],
+        "toolPreferences": {},
+        "notes": {},
+        "totalTokens": 0,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "schemaVersion": 1,
+        "trustLevel": "acquaintance",
+        "role": "acquaintance",
+        "trustSource": {
+          "level": "acquaintance",
+          "how": "shared_group",
+          "at": "2026-02-03T04:05:06.000Z",
+          "from": "group:g1"
+        }
+      },
+      "outcome": {
+        "status": "updated",
+        "ok": true,
+        "trustLevel": "acquaintance",
+        "role": "acquaintance",
+        "hasDelegationGrant": false,
+        "recordGeneration": 1,
+        "trustSourceHow": "direct",
+        "trustSourceWords": null
       }
     }
   ],

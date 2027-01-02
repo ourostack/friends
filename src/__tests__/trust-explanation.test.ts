@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 
 import { describeTrustContext, setNervesEmitter } from "../index"
-import type { FriendRecord, NervesEvent } from "../index"
+import type { FriendRecord, NervesEvent, TrustLevel, TrustSource } from "../index"
 
 function friend(overrides: Partial<FriendRecord> = {}): FriendRecord {
   return {
@@ -19,29 +19,31 @@ function friend(overrides: Partial<FriendRecord> = {}): FriendRecord {
   }
 }
 
+const set = (level: TrustLevel, how: TrustSource["how"] = "direct"): Partial<FriendRecord> => ({ trustLevel: level, trustSource: { level, how, at: "2026-01-01T00:00:00.000Z" } })
+
 describe("describeTrustContext", () => {
   it("describes family as direct trust with no constraints", () => {
-    const e = describeTrustContext({ friend: friend({ trustLevel: "family" }), channel: "cli" })
+    const e = describeTrustContext({ friend: friend(set("family")), channel: "cli" })
     expect(e.level).toBe("family")
     expect(e.basis).toBe("direct")
-    expect(e.summary).toBe("direct family trust")
+    expect(e.summary).toBe("family, set directly")
     expect(e.constraints).toEqual([])
     expect(e.permits.length).toBeGreaterThan(0)
   })
 
   it("describes friend as direct trust", () => {
-    const e = describeTrustContext({ friend: friend({ trustLevel: "friend" }), channel: "teams" })
+    const e = describeTrustContext({ friend: friend(set("friend")), channel: "teams" })
     expect(e.level).toBe("friend")
     expect(e.basis).toBe("direct")
-    expect(e.summary).toBe("direct trusted relationship")
+    expect(e.summary).toBe("friend, set directly")
     expect(e.constraints).toEqual([])
   })
 
   it("describes acquaintance as shared_group trust with guarded constraints", () => {
-    const e = describeTrustContext({ friend: friend({ trustLevel: "acquaintance" }), channel: "bluebubbles" })
+    const e = describeTrustContext({ friend: friend(set("acquaintance", "shared_group")), channel: "bluebubbles" })
     expect(e.level).toBe("acquaintance")
     expect(e.basis).toBe("shared_group")
-    expect(e.summary).toBe("known through a shared group context")
+    expect(e.summary).toBe("acquaintance by default: nobody chose it")
     expect(e.constraints.length).toBeGreaterThan(0)
     expect(e.relatedGroupId).toBeUndefined()
   })
@@ -49,21 +51,20 @@ describe("describeTrustContext", () => {
   it("surfaces the related group id for an acquaintance linked to a group", () => {
     const e = describeTrustContext({
       friend: friend({
-        trustLevel: "acquaintance",
+        ...set("acquaintance", "shared_group"),
         externalIds: [{ provider: "imessage-handle", externalId: "group:any;+;g1", linkedAt: "2026-01-01T00:00:00.000Z" }],
       }),
       channel: "bluebubbles",
     })
     expect(e.relatedGroupId).toBe("group:any;+;g1")
-    expect(e.summary).toBe("known through the shared project group")
-    expect(e.why).toContain("group:any;+;g1")
+    expect(e.summary).toBe("acquaintance by default: nobody chose it")
   })
 
   it("describes stranger as unknown first-contact trust", () => {
     const e = describeTrustContext({ friend: friend({ trustLevel: "stranger" }), channel: "mail" })
     expect(e.level).toBe("stranger")
     expect(e.basis).toBe("unknown")
-    expect(e.summary).toBe("truly unknown first-contact context")
+    expect(e.summary).toBe("stranger: nobody is recorded as giving them a level")
     expect(e.constraints.length).toBeGreaterThan(0)
   })
 
@@ -94,16 +95,15 @@ describe("describeTrustContext — same_account basis", () => {
     expect(e.permits.length).toBeGreaterThan(0)
   })
 
-  it("leaves family as direct (byte-for-byte) when no hint is supplied", () => {
-    const e = describeTrustContext({ friend: friend({ trustLevel: "family" }), channel: "cli" })
+  it("leaves family as direct when no hint is supplied", () => {
+    const e = describeTrustContext({ friend: friend(set("family")), channel: "cli" })
     expect(e.basis).toBe("direct")
-    expect(e.summary).toBe("direct family trust")
-    expect(e.why).toBe("this relationship is directly trusted rather than inferred through a shared group or cold first contact.")
+    expect(e.summary).toBe("family, set directly")
   })
 
   it("ignores the same_account hint for a non-family (acquaintance) friend", () => {
     const e = describeTrustContext({
-      friend: friend({ trustLevel: "acquaintance" }),
+      friend: friend(set("acquaintance", "shared_group")),
       channel: "teams",
       basisHint: "same_account",
     })

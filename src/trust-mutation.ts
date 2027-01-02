@@ -7,6 +7,8 @@ import { retryOnStale } from "./record-update"
 import { emitNervesEvent } from "./observability"
 import type { FriendStore } from "./store"
 import type { FriendRecord, TrustLevel } from "./types"
+import { canTakeDefaultTrust, isDefaultHow, nextTrustSource } from "./trust-source"
+import type { TrustSourceInput } from "./trust-source"
 import type { FriendOpResult } from "./results"
 import type { AuditSink, ControlPlaneAuditRecord } from "./audit"
 import type { TrustBasis } from "./trust-explanation"
@@ -21,6 +23,9 @@ export interface SetFriendTrustContext {
   originSense?: string
   basis?: TrustBasis
   sink?: AuditSink
+  /** How the level was set. Absent means a direct choice whose words weren't recorded.
+   * Anything but `owner` or `direct` is a default, which only a record with no level takes. */
+  source?: TrustSourceInput
 }
 
 const TRUST_RANK: Record<TrustLevel, number> = { stranger: 1, acquaintance: 2, friend: 3, family: 4 }
@@ -47,6 +52,18 @@ export async function setFriendTrust(
   }
 
   const updatedAt = new Date().toISOString()
+  const trustSource = nextTrustSource(current, level, updatedAt, {
+    how: "direct",
+    ...(ctx?.actor !== undefined ? { by: ctx.actor } : {}),
+    ...ctx?.source,
+  })
+  if (isDefaultHow(trustSource.how) && !canTakeDefaultTrust(current)) {
+    return {
+      ok: false,
+      status: "conflict_requires_operator",
+      message: `"${current.name}" (${current.id}) already has a level, or one somebody chose, or was reset after an identity change; a default can't change it, so ask the owner`,
+    }
+  }
   // Finding 10: a legacy record grant must not survive a move below family, or a
   // later re-promotion would silently revive it. Drop it on any such change.
   const suspendsDelegation = level !== "family" && current.delegationGrant !== undefined
@@ -59,6 +76,7 @@ export async function setFriendTrust(
     ...(raised ? baseWithoutReset : base),
     trustLevel: level,
     role: level,
+    trustSource,
     updatedAt,
   }
   await store.put(updated.id, updated, { expectedGeneration: current.recordGeneration })

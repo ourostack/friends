@@ -42,7 +42,7 @@ extension UpsertGroupInput: ReinsInput {
 }
 
 extension SetTrustInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"])], required: ["friendId", "trustLevel"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["friendId": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"]), "ownerSaid": .string, "vouchedBy": .string], required: ["friendId", "trustLevel"]) }
 }
 
 extension SetAccessInput: ReinsInput {
@@ -58,7 +58,7 @@ extension UnlinkIdentityInput: ReinsInput {
 }
 
 extension OnboardAgentInput: ReinsInput {
-    public static var reinsSchema: ReinsSchema { .object(properties: ["name": .string, "agentId": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"]), "bundleName": .string], required: ["name", "agentId"]) }
+    public static var reinsSchema: ReinsSchema { .object(properties: ["name": .string, "agentId": .string, "trustLevel": .oneOf(["family", "friend", "acquaintance", "stranger"]), "ownerSaid": .string, "bundleName": .string], required: ["name", "agentId"]) }
 }
 
 extension ConnectToInput: ReinsInput {

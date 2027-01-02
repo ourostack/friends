@@ -227,6 +227,7 @@ export class FriendResolver {
       notes.autoCreatedGroup = { value: "true", savedAt: now }
     }
 
+    const familyBy = isRosterFamily ? "account_roster" : isA2AAgent ? undefined : isFirstImprint ? "first_contact" : isLocalMachineOwner ? "machine_owner" : undefined
     const friend: FriendRecord = {
       id: randomUUID(),
       name: this.params.displayName,
@@ -234,7 +235,8 @@ export class FriendResolver {
       // the cold-A2A `agent-peer`/`stranger` default. Otherwise the matrix is
       // unchanged: a2a ⇒ agent-peer/stranger; first imprint or machine owner ⇒ family.
       role: isRosterFamily ? "family" : isA2AAgent ? "agent-peer" : isFirstImprint ? "primary" : isLocalMachineOwner ? "family" : "stranger",
-      trustLevel: isRosterFamily ? "family" : isA2AAgent ? "stranger" : (isFirstImprint || isLocalMachineOwner) ? "family" : "stranger",
+      trustLevel: familyBy ? "family" : "stranger",
+      ...(familyBy ? { trustSource: { level: "family" as const, how: familyBy, at: now } } : {}),
       connections: [],
       externalIds: [externalId],
       tenantMemberships,

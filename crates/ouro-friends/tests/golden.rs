@@ -391,6 +391,9 @@ fn trust_transitions_match_typescript() {
             after.record_generation,
             expected["recordGeneration"].as_u64().unwrap()
         );
+        let source = serde_json::to_value(after.trust_source.unwrap()).unwrap();
+        assert_eq!(source["how"], expected["trustSourceHow"]);
+        assert_eq!(source["words"], expected["trustSourceWords"]);
     }
     let dir = tempfile::tempdir().unwrap();
     let store = FileFriendStore::new(dir.path()).unwrap();

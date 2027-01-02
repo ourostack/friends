@@ -271,6 +271,32 @@
           ]
         }
       },
+      "trustSource?": {
+        "at": "string",
+        "by?": "string",
+        "from?": "string",
+        "how": {
+          "one of": [
+            "\"account_roster\"",
+            "\"direct\"",
+            "\"first_contact\"",
+            "\"machine_owner\"",
+            "\"own_agent\"",
+            "\"owner\"",
+            "\"shared_group\"",
+            "\"vouched\""
+          ]
+        },
+        "level": {
+          "one of": [
+            "\"acquaintance\"",
+            "\"family\"",
+            "\"friend\"",
+            "\"stranger\""
+          ]
+        },
+        "words?": "string"
+      },
       "updatedAt": "string"
     },
     "_audit/control.jsonl": {
@@ -291,10 +317,12 @@
       },
       "basis?": {
         "one of": [
+          "\"default\"",
           "\"direct\"",
           "\"same_account\"",
           "\"shared_group\"",
-          "\"unknown\""
+          "\"unknown\"",
+          "\"vouched\""
         ]
       },
       "capabilityProfileId?": {
@@ -597,6 +625,32 @@
                   "\"did_changed\""
                 ]
               }
+            },
+            "trustSource?": {
+              "at": "string",
+              "by?": "string",
+              "from?": "string",
+              "how": {
+                "one of": [
+                  "\"account_roster\"",
+                  "\"direct\"",
+                  "\"first_contact\"",
+                  "\"machine_owner\"",
+                  "\"own_agent\"",
+                  "\"owner\"",
+                  "\"shared_group\"",
+                  "\"vouched\""
+                ]
+              },
+              "level": {
+                "one of": [
+                  "\"acquaintance\"",
+                  "\"family\"",
+                  "\"friend\"",
+                  "\"stranger\""
+                ]
+              },
+              "words?": "string"
             },
             "updatedAt": "string"
           },
@@ -1730,6 +1784,14 @@
       "    \"reason\": \"did_changed\",",
       "    \"previousDid\": \"did:key:a\",",
       "    \"previousTrust\": \"friend\"",
+      "  },",
+      "  \"trustSource\": {",
+      "    \"level\": \"friend\",",
+      "    \"how\": \"owner\",",
+      "    \"at\": \"2026-01-02T03:04:05.000Z\",",
+      "    \"by\": \"agent:stdio\",",
+      "    \"words\": \"we climb together\",",
+      "    \"from\": \"sam\"",
       "  },",
       "  \"totalTokens\": 1,",
       "  \"createdAt\": \"2026-01-02T03:04:05.000Z\",",
