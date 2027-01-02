@@ -816,6 +816,22 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await agree()
   })
 
+  it.each([undefined, "vera"])("keeps an unsynced room limit set by %s when a member forgets the room", async (saidBy) => {
+    const about = { room: ROOM }
+    await b.say([{ type: "message", from: "vera", text: "no photos", at: at(3) }], 3)
+    const saved = await correctImpression(b.friends, b.living, { about, kind: "limit", text: "no photos", askedBy: saidBy, now: new Date(at(3)) })
+    if (!saved.ok || !("after" in saved)) throw new Error("limit was not saved")
+    expect(await forget(a.friends, a.living, { about, askedBy: "pat", now: new Date(at(10)) })).toMatchObject({ ok: true })
+    expect(sync(a, b)).toEqual([])
+    expect(await a.living.getImpressions(about)).toMatchObject([{ id: saved.after.id, text: "no photos" }])
+    await agree()
+    if (saidBy) expect(await correctImpression(a.friends, a.living, { about, replaces: saved.after.id, text: "no photos please", askedBy: saidBy, now: new Date(at(15)) })).toMatchObject({ ok: true })
+    expect(await forget(a.friends, a.living, { about, now: new Date(at(20)) })).toMatchObject({ ok: true, impressions: 1 })
+    expect(sync(a, b)).toEqual([])
+    expect(await b.living.getImpressions(about)).toEqual([])
+    await agree()
+  })
+
   it("forgets a message that had already left a full log", async () => {
     const heard = (await a.living.getRoom(ROOM))!.observations[0]
     await shared(thought("plans Sundays", { id: "i-sundays", evidence: [{ room: ROOM, observationId: heard.id, at: heard.at }, { room: "group:unknown", observationId: "x", at: at(0) }] }))

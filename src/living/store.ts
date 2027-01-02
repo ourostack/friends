@@ -51,6 +51,24 @@ const MOVED = /^(utcHourCounts|messages|activeDays|lastDay|lastSeenAt|(quiet|act
 
 /** Work on a file waits for the work before it, from any store of this process. */
 const queues = new Map<string, Promise<unknown>>()
+const editKeys = new WeakMap<LivingStore, string>()
+
+function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(work, work)
+  const done = run.catch(() => undefined).then(() => {
+    if (queues.get(key) === done) queues.delete(key)
+  })
+  queues.set(key, done)
+  return run
+}
+
+/** A room's correction and forgetting must finish together with their evidence and tombstones. */
+export function withLivingEdit<T>(living: LivingStore, subject: Subject, work: () => Promise<T>): Promise<T> {
+  if ("person" in subject) return work()
+  let key = editKeys.get(living)
+  if (!key) editKeys.set(living, key = randomUUID())
+  return serial(`edit:${key}:${subject.room}`, work)
+}
 
 /** Each room's log, read once for everything that quotes it. */
 type Rooms = Map<string, Promise<StoredRoom | null>>
@@ -76,7 +94,9 @@ export class FileLivingStore implements LivingStore {
     this.rhythmsDir = path.join(dir, "_rhythms")
     for (const folder of [this.rhythmsDir, path.dirname(this.statePath), this.roomsDir, this.impressionsDir]) fs.mkdirSync(folder, { recursive: true })
     const { ino, birthtimeMs } = fs.statSync(dir)
-    this.copy = shortHash(`${fs.realpathSync(dir)} ${ino} ${birthtimeMs}`)
+    const real = fs.realpathSync(dir)
+    editKeys.set(this, real)
+    this.copy = shortHash(`${real} ${ino} ${birthtimeMs}`)
     keepBothSides(path.join(dir, ".gitattributes"))
   }
 
@@ -302,12 +322,7 @@ export class FileLivingStore implements LivingStore {
   }
 
   private serial<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const run = (queues.get(key) ?? Promise.resolve()).then(work, work)
-    const done = run.catch(() => undefined).then(() => {
-      if (queues.get(key) === done) queues.delete(key)
-    })
-    queues.set(key, done)
-    return run
+    return serial(key, work)
   }
 
   private async text(file: string): Promise<string | null> {
