@@ -59,7 +59,7 @@ export interface ReflectInput {
 
 export type ReflectResult =
   | { ok: true; status: "rhythm"; every: string; nextDreamAt?: string }
-  | { ok: true; status: "needs_thought"; depth: ThinkDepth; system: string; prompt: string; next: string }
+  | { ok: true; status: "needs_thought"; depth: ThinkDepth; read: 0; attempts: number; system: string; prompt: string; next: string }
   | { ok: true; status: "nothing_new"; depth: ThinkDepth; room?: string }
   | {
       ok: true
@@ -69,6 +69,12 @@ export type ReflectResult =
       applied: { added: number; confirmed: number; contradicted: number; merged: number; dropped: number; marked: number; ruledOut: number; ended: number }
       letGo: number
       rejected: Array<{ index: number; reason: string }>
+      /** New observations covered by this pass's read marks. */
+      read: number
+      /** Items proposed, including those rejected by the checks. */
+      proposed: number
+      /** Model calls made by this pass; zero for the agent's own proposals. */
+      attempts: number
       /** Observations no pass has read yet, in the rooms this one covered. */
       unreflected: number
       nextDreamAt?: string
@@ -77,6 +83,8 @@ export type ReflectResult =
 
 /** How much of the log a pass reads. */
 const QUICK_OBSERVATIONS = 120
+/** Recheck an empty quick answer before consuming a substantial batch (#1145). */
+const QUICK_EMPTY_RECHECK = 50
 const DEEP_OBSERVATIONS = 400
 const DEEP_IMPRESSIONS = 300
 /** Read again: the newest this many that could settle a follow-up, and as many that could end a limit, so somebody who
@@ -139,7 +147,17 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
   if (brief.observations === 0 && depth === "quick" && input.proposals === undefined) return { ok: true, status: "nothing_new", depth, ...(brief.room ? { room: brief.room } : {}) }
 
   const own = input.proposals === undefined
-  const proposals = parseProposals(own ? await think?.({ depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }) : input.proposals)
+  const request = { depth, system: brief.system, prompt: brief.prompt, maxTokens: MAX_TOKENS }
+  let attempts = own && think ? 1 : 0
+  let proposals = parseProposals(own ? await think?.(request) : input.proposals)
+  if (own && think && depth === "quick" && brief.observations >= QUICK_EMPTY_RECHECK && proposals?.length === 0) {
+    attempts += 1
+    emitNervesEvent({ component: "friends", event: "friends.reflection_retry", message: "rechecking empty proposals", meta: { depth, observations: brief.observations, proposed: 0, attempts } })
+    proposals = parseProposals(await think({
+      ...request,
+      prompt: `${brief.prompt}\n\nYou proposed nothing for ${brief.observations} observations. Review them again against the current impressions and limits. Propose only changes supported by evidence. Return [] if none are worth remembering.`,
+    }))
+  }
   if (!proposals) {
     if (!own) return { ok: false, status: "invalid", message: "proposals must be a JSON array of add, confirm, contradict, merge, drop, mark, rule_out or end items" }
     for (const [id, briefedUntil] of brief.cutoff) await living.updateRoom(id, (room) => room && { ...room, briefedUntil, briefed: readUpTo(brief.logs.get(id)!, briefedUntil) })
@@ -147,9 +165,11 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
       ok: true,
       status: "needs_thought",
       depth,
+      read: 0,
+      attempts,
       system: brief.system,
       prompt: brief.prompt,
-      next: `${think ? "The model's answer was cut off or wasn't a JSON array, so nothing was changed." : "No model is wired to friends."} Think it through yourself, then call reflect again with${brief.room ? ` room "${brief.room}" and` : ""} depth "${depth}" and proposals: the JSON array.`,
+      next: `${attempts === 2 ? `The model proposed nothing for ${brief.observations} observations, so it was asked once more. ` : ""}${think ? "The model's answer was cut off or wasn't a JSON array, so nothing was changed." : "No model is wired to friends."} Think it through yourself, then call reflect again with${brief.room ? ` room "${brief.room}" and` : ""} depth "${depth}" and proposals: the JSON array.`,
     }
   }
 
@@ -169,9 +189,17 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
 
   // The agent's own answer covers the brief it was handed, not what has arrived since.
   let unreflected = 0
+  let read = 0
   for (const log of brief.logs.values()) {
-    const read = own ? brief.cutoff.get(log.id) : log.briefedUntil
-    const room = read ? await living.updateRoom(log.id, (current) => markRead(current, read, own ? readUpTo(log, read) : log.briefed)) : log
+    const until = own ? brief.cutoff.get(log.id) : log.briefedUntil
+    const seen = until && own ? readUpTo(log, until) : log.briefed
+    let newlyRead = 0
+    const room = until ? await living.updateRoom(log.id, (current) => {
+      const next = markRead(current, until, seen)
+      newlyRead = waitingIn(current).length - waitingIn(next).length
+      return next
+    }) : log
+    read += newlyRead
     unreflected += waitingIn(room).length
   }
   let next: string | undefined
@@ -181,7 +209,7 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     next = nextDreamAt(state)
   }
 
-  emitNervesEvent({ component: "friends", event: "friends.reflected", message: "reflected", meta: { depth, ...outcome.applied, rejected: outcome.rejected.length, letGo } })
+  emitNervesEvent({ component: "friends", event: "friends.reflected", message: "reflected", meta: { depth, read, proposed: proposals.length, attempts, ...outcome.applied, rejected: outcome.rejected.length, letGo } })
 
   return {
     ok: true,
@@ -191,6 +219,9 @@ export async function reflect(friends: FriendStore, living: LivingStore, input: 
     applied: outcome.applied,
     letGo,
     rejected: outcome.rejected,
+    read,
+    proposed: proposals.length,
+    attempts,
     unreflected,
     ...(next ? { nextDreamAt: next } : {}),
   }

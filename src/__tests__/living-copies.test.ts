@@ -999,6 +999,23 @@ describe("what one copy forgets or lets go while the other goes on", () => {
     await agree()
   })
 
+  it("counts only observations its marks cover when a merged copy supplies earlier duplicates (#1145)", async () => {
+    await reflect(a.friends, a.living, { room: ROOM }, async () => "[]")
+    expect(sync(a, b)).toEqual([])
+    const messages = (start: number) => Array.from({ length: 50 }, (_, n): ObserveEvent => ({
+      type: "message", from: "pat", messageId: `duplicate-${n}`, text: `message ${n}`, at: at(start + n),
+    }))
+    await a.say(messages(100), 150)
+    await b.say(messages(10), 60)
+    let attempts = 0
+    const result = await reflect(a.friends, a.living, { room: ROOM, depth: "quick" }, async () => {
+      if (++attempts === 1) expect(sync(a, b)).toEqual([])
+      return "[]"
+    })
+    expect(result).toMatchObject({ read: 0, proposed: 0, attempts: 2, unreflected: 50 })
+    expect(await reflect(a.friends, a.living, { room: ROOM }, async () => "[]")).toMatchObject({ read: 50, unreflected: 0 })
+  })
+
   it("keeps the dream rhythm someone chose, not the other copy's default", async () => {
     await reflect(b.friends, b.living, { every: "off" })
     await dream(a, 5)
